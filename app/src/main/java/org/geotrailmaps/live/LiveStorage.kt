@@ -34,6 +34,7 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
         .put("id", live.id)
         .put("gpsLostMuted", live.gpsLostMuted)
         .put("paused", live.paused)
+        .put("muted", live.muted)
         .put("where", p.where.name)
         .put("along", p.along)
         .put("direction", p.direction)
@@ -43,7 +44,7 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
         .put("arrived", p.arrived)
         .apply { p.joinedAt?.let { put("joinedAt", it) } }
         .apply { p.change?.let { put("change", JSONObject().put("from", it.from).put("at", it.at).put("jumped", it.jumped)) } }
-        .apply { p.wayBack?.let { put("wayBack", JSONObject().put("parts", partsToJson(it.parts)).put("rejoinAt", it.rejoinAt)) } }
+        .apply { p.wayBack?.let { put("wayBack", JSONObject().put("parts", partsToJson(it.parts)).put("rejoinAt", it.rejoinAt).put("auto", it.auto)) } }
         .toString()
 }
 
@@ -61,9 +62,9 @@ internal fun liveFromJson(id: String, route: LiveRoute, text: String): LiveNow {
         stopsDone = o.getJSONArray("stopsDone").map { getInt(it) }.toSet(),
         walked = o.getJSONArray("walked").map { i -> getJSONArray(i).let { Walked(it.getDouble(0), it.getDouble(1)) } },
         arrived = o.getBoolean("arrived"),
-        wayBack = o.optJSONObject("wayBack")?.let { WayBack(partsFromJson(it.getJSONArray("parts")), it.getDouble("rejoinAt")) },
+        wayBack = o.optJSONObject("wayBack")?.let { WayBack(partsFromJson(it.getJSONArray("parts")), it.getDouble("rejoinAt"), it.optBoolean("auto")) },
     )
-    return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"), o.optBoolean("paused"))
+    return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"), o.optBoolean("paused"), o.optBoolean("muted"))
 }
 
 /** Alerts by Feature id, each with the side of its edge someone was last on. */

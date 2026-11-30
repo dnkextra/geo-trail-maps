@@ -2,6 +2,7 @@ package org.geotrailmaps.live
 
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
+import org.geotrailmaps.geo.TrailRoute
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -20,8 +21,13 @@ data class LiveRoute(val parts: List<RoutePart>, val stops: List<Double>) {
     val line = wholeLine(parts)
 }
 
-/** A temporary way back to the route, joining it at [rejoinAt] along it. */
-data class WayBack(val parts: List<RoutePart>, val rejoinAt: Double) {
+fun TrailRoute.parts(): List<RoutePart> = pieces.filter { it.points.size >= 2 }.map { RoutePart(it.points, it.onTrail) }
+
+/**
+ * A temporary way back to the route, joining it at [rejoinAt] along it. [auto]: found by
+ * rerouting. Nobody chose it, so being on it is still being off the route: see [LiveProgress.on].
+ */
+data class WayBack(val parts: List<RoutePart>, val rejoinAt: Double, val auto: Boolean = false) {
     val line = wholeLine(parts)
 }
 
@@ -71,6 +77,9 @@ data class LiveProgress(
     /** Since when Positions have been on another part of the route only. */
     val jumpingSince: Long? = null,
 ) {
+    /** On the route, or a way back that was chosen. Buzzes and events are about this. */
+    val on: Boolean get() = where == Where.ON || where == Where.WAY_BACK && wayBack?.auto != true
+
     /** Something may be about to change: GPS stays on until it's clear. */
     val unsure: Boolean get() = leavingSince != null || joiningSince != null || jumpingSince != null
 
@@ -121,6 +130,8 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
     val close = passes.filter { it.distance <= reach / 2 }
     val pathDistance = s.wayBack?.line?.closest(p.at)?.distance ?: Double.MAX_VALUE
     val joiningPath = s.where == Where.OFF && pathDistance <= reach / 2
+    // Joining an automatic one is silent, so it needn't wait, and can't count towards joining the route.
+    if (close.isEmpty() && joiningPath && s.wayBack?.auto == true) return s.copy(where = Where.WAY_BACK, joiningSince = null, leavingSince = null)
     if (close.isNotEmpty() || joiningPath) {
         val since = s.joiningSince ?: p.time
         if (p.time - since < SETTLE_MS) return s.copy(joiningSince = since, leavingSince = null)
@@ -136,11 +147,11 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
             val at = close.first { it.distance <= nearest + SAME_PLACE_M }.along
             return joined.copy(along = at, furthest = at, joinedAt = at).reachStops(route, at, at, margin, happened)
         }
-        // The way back counted as on, so joining the route from it isn't news.
-        if (s.where == Where.OFF) happened(LiveEvent.BACK_ON_ROUTE, null)
+        // A way back they chose counted as on, so joining the route from it isn't news.
+        if (!s.on) happened(LiveEvent.BACK_ON_ROUTE, null)
         val at = rejoin(close, s)
         val ahead = (at - s.along) * s.direction > 0
-        val skipped = if (ahead && s.joinedAt == null) stopsBetween(route, s.along, at) else emptySet()
+        val skipped = if (ahead && s.joinedAt == null) stopsBetween(route, s.along, at).filterNot { route.close(route.stops[it], at, margin) } else emptySet()
         return joined.copy(
             along = at,
             furthest = at,
@@ -150,10 +161,11 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
             arrived = s.arrived && abs(at - s.along) < turn,
         ).reachStops(route, at, at, margin, happened).checkArrived(route, margin, happened)
     }
-    if (s.where == Where.WAY_BACK && passes.isEmpty() && pathDistance > reach) {
+    // Near the route isn't on an automatic one.
+    if (s.where == Where.WAY_BACK && (passes.isEmpty() || !s.on) && pathDistance > reach) {
         val since = s.leavingSince ?: p.time
         if (p.time - since < SETTLE_MS) return s.copy(leavingSince = since, joiningSince = null)
-        happened(LiveEvent.LEFT_ROUTE, null)
+        if (s.on) happened(LiveEvent.LEFT_ROUTE, null)
         return s.copy(where = Where.OFF, leavingSince = null, joiningSince = null)
     }
     return s.copy(leavingSince = null, joiningSince = null)
@@ -179,6 +191,20 @@ private fun turnedWithRoute(passes: List<LinePlace>, s: LiveProgress, nearest: D
     if (s.change != null || back < TURNED_M) return null
     return passes.map { it.along }.filter { (it - s.furthest) * s.direction in 0.0..back + 2 * margin }.minByOrNull { abs(it - s.furthest) }
 }
+
+/** On [way] from now on. */
+fun LiveProgress.using(way: WayBack) = copy(
+    where = Where.WAY_BACK,
+    wayBack = way,
+    leavingSince = null,
+    // Someone may be about to be back on the route, which an automatic way doesn't change. Off a chosen way, it could be about that.
+    joiningSince = joiningSince.takeIf { way.auto && wayBack?.auto != false },
+)
+
+/** Where along the route rerouting goes: the next Stop in the expected direction, or the end if there isn't one. */
+fun LiveRoute.nextStop(progress: LiveProgress): Double =
+    stops.filterIndexed { i, at -> i !in progress.stopsDone && (at - progress.along) * progress.direction > 0 }
+        .minByOrNull { abs(it - progress.along) } ?: if (progress.direction > 0) line.length else 0.0
 
 /** Where [tap] is along the route, on the pass closest to where it was left if there are several; null for a route with no points. */
 fun LiveRoute.rejoinPlace(tap: LatLon, progress: LiveProgress): Double? {
@@ -297,13 +323,12 @@ enum class Buzz(val label: String) { OFF("Off"), ON("On"), CHANGED_COURSE("Chang
  */
 fun liveBuzz(before: LiveProgress, after: LiveProgress, events: List<LiveEventAt>): Buzz? {
     fun happened(e: LiveEvent) = events.any { it.event == e }
-    fun on(s: LiveProgress) = s.where == Where.ON || s.where == Where.WAY_BACK
     return when {
-        !on(after) -> if (after.where == Where.OFF && before.where != Where.OFF) Buzz.OFF else null
+        !after.on -> if (after.where != Where.BEFORE && (before.on || before.where == Where.BEFORE)) Buzz.OFF else null
         happened(LiveEvent.ARRIVED) && after.arrived -> Buzz.ARRIVED
         before.where == Where.BEFORE -> Buzz.ARRIVED
         happened(LiveEvent.CHANGED_COURSE) && (after.change != null || after.direction != before.direction) -> Buzz.CHANGED_COURSE
-        !on(before) -> Buzz.ON
+        !before.on -> Buzz.ON
         before.change != null && after.change == null && happened(LiveEvent.BACK_ON_COURSE) -> Buzz.ON
         else -> null
     }

@@ -161,6 +161,24 @@ class Settings(context: Context) {
         _routeMargin.value = value
     }
 
+    private val _includeWayBack = MutableStateFlow(prefs.getBoolean("includeWayBack", false))
+    /** A Live Route's distance left always includes getting (back) to it. */
+    val includeWayBack: StateFlow<Boolean> = _includeWayBack
+
+    fun setIncludeWayBack(value: Boolean) {
+        prefs.edit { putBoolean("includeWayBack", value) }
+        _includeWayBack.value = value
+    }
+
+    private val _autoReroute = MutableStateFlow(prefs.getBoolean("autoReroute", false))
+    /** Looking at the map while off a Live Route finds a way to its next Stop. */
+    val autoReroute: StateFlow<Boolean> = _autoReroute
+
+    fun setAutoReroute(value: Boolean) {
+        prefs.edit { putBoolean("autoReroute", value) }
+        _autoReroute.value = value
+    }
+
     private val _alertsOn = MutableStateFlow(prefs.getBoolean("alertsOn", false))
     /** The main switch for every Alert. */
     val alertsOn: StateFlow<Boolean> = _alertsOn

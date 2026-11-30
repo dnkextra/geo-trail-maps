@@ -33,6 +33,19 @@ class AlertsTest {
     private fun stay(x: Int, times: Int = 6) = IntArray(times) { x }
 
     @Test
+    fun findsWhereARouteFirstGetsInside() {
+        val route = LiveRoute(listOf(RoutePart(listOf(at(-1000), at(0), at(1000)), onTrail = true)), emptyList())
+        assertEquals(900.0, route.firstInside(spring, 1)!!, 6.0)
+        assertEquals("from the other end", 1100.0, route.firstInside(spring, -1)!!, 6.0)
+        assertNull(route.firstInside(edge(feature(FeatureType.POINT, at(0, 150))), 1))
+        // Its line crosses the route.
+        assertEquals(1475.0, route.firstInside(edge(feature(FeatureType.LINE, at(500, -300), at(500, 300))), 1)!!, 6.0)
+        val gap = LiveRoute(listOf(RoutePart(listOf(at(-1000), at(-500)), true), RoutePart(listOf(at(500), at(1000)), true)), emptyList())
+        assertNull("only in the gap", gap.firstInside(spring, 1))
+        assertEquals("after the gap", 600.0, gap.firstInside(edge(feature(FeatureType.POINT, at(700))), 1)!!, 6.0)
+    }
+
+    @Test
     fun edgesOfEachKind() {
         assertEquals(50.0, spring.outside(at(150)), 1.0)
         assertEquals(-60.0, spring.outside(at(40)), 1.0)

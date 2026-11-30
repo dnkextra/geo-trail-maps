@@ -29,7 +29,14 @@ data class LiveNow(
     val gpsLostMuted: Boolean = false,
     /** Its progress stays as it is, and it doesn't buzz or need GPS. */
     val paused: Boolean = false,
-)
+    /** It doesn't buzz at all. Alerts still do. */
+    val muted: Boolean = false,
+    /** A way back was removed, so no other is found automatically until they've been back on the route. */
+    val noReroute: Boolean = false,
+) {
+    /** Off the route, so rerouting (if it's on) should find a way back. */
+    val needsReroute: Boolean get() = !paused && !noReroute && progress.where == Where.OFF
+}
 
 /** Something that happened, for the Recent list; [time] is the clock's, in epoch milliseconds. */
 data class RecentEvent(val time: Long, val text: String, val at: LatLon?)
@@ -149,12 +156,19 @@ object LiveChecks {
         val p = live.progress
         when {
             wayBack != null && (p.where == Where.OFF || p.where == Where.WAY_BACK) ->
-                live.copy(progress = p.copy(where = Where.WAY_BACK, wayBack = wayBack, leavingSince = null, joiningSince = null))
+                live.copy(progress = p.using(wayBack), noReroute = false)
             wayBack == null && p.wayBack != null ->
-                live.copy(progress = p.copy(where = if (p.where == Where.WAY_BACK) Where.OFF else p.where, wayBack = null, leavingSince = null, joiningSince = null))
+                live.copy(progress = p.copy(where = if (p.where == Where.WAY_BACK) Where.OFF else p.where, wayBack = null, leavingSince = null, joiningSince = null), noReroute = true)
             else -> live // back on the route meanwhile
         }
     }
+
+    fun setAutoReroute(on: Boolean) {
+        settings.value.setAutoReroute(on)
+        if (on) change { it.copy(noReroute = false) }
+    }
+
+    fun setMuted(muted: Boolean) = change { it.copy(muted = muted) }
 
     fun setGpsLostMuted(muted: Boolean) = change { it.copy(gpsLostMuted = muted) }
 
@@ -365,7 +379,7 @@ object LiveChecks {
         if (gps.lost) return true
         val live = following
         val s = settings.value
-        gps = gps.reported(now, canBuzz = live != null && s.buzzes(BuzzSwitch.LIVE_ROUTE).value && s.buzzes(BuzzSwitch.GPS_LOST).value && !live.gpsLostMuted)
+        gps = gps.reported(now, canBuzz = live != null && s.buzzes(BuzzSwitch.LIVE_ROUTE).value && s.buzzes(BuzzSwitch.GPS_LOST).value && !live.muted && !live.gpsLostMuted)
         addRecent(listOf(RecentEvent(System.currentTimeMillis(), "GPS lost", lastUsable?.at)))
         if (live != null) LiveNotifications.route(app, "Can't tell if you're on the route") else LiveNotifications.gpsLost(app)
         if (gps.buzzedAt == now) buzz(listOf(Buzz.OFF))
@@ -398,7 +412,7 @@ object LiveChecks {
         val s = settings.value
         val alertBuzz = fired.lastOrNull()?.let { (_, _, side) -> if (side == Side.INSIDE) Buzz.ON else Buzz.OFF }
         buzz(listOfNotNull(
-            routeBuzz.takeIf { s.buzzes(BuzzSwitch.LIVE_ROUTE).value },
+            routeBuzz.takeIf { s.buzzes(BuzzSwitch.LIVE_ROUTE).value && _live.value?.muted != true },
             alertBuzz.takeIf { s.buzzes(BuzzSwitch.ALERTS).value },
         ))
     }
@@ -414,7 +428,8 @@ object LiveChecks {
         }
         val last = usable.last()
         val (progress, events) = follow(before.route, before.progress, usable.filter { it.time >= startedAt }, settings.value.routeMargin.value.toDouble())
-        val live = before.copy(progress = progress)
+        val beenBack = progress.where != Where.OFF || events.any { it.event == LiveEvent.BACK_ON_ROUTE }
+        val live = before.copy(progress = progress, noReroute = before.noReroute && !beenBack)
         _live.value = live
         if (events.isNotEmpty() || last.time - progressSavedAt >= SAVE_EVERY_MS) saveProgress(live)
 
@@ -429,10 +444,10 @@ object LiveChecks {
         return buzz to events.map { it.toRecent() }
     }
 
-    private fun backBuzz(progress: LiveProgress) = when (progress.where) {
-        Where.ON, Where.WAY_BACK -> Buzz.ON
-        Where.OFF -> Buzz.OFF
-        Where.BEFORE -> null
+    private fun backBuzz(progress: LiveProgress) = when {
+        progress.where == Where.BEFORE -> null
+        progress.on -> Buzz.ON
+        else -> Buzz.OFF
     }
 
     private fun Buzz.text(before: LiveProgress) = when (this) {

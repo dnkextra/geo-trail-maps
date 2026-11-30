@@ -40,9 +40,10 @@ private fun trackText(units: Units) = TrackRecorder.state.value.let { Formats.di
 
 /** What's running (a recording, a Live Route, Alerts), with their buttons. */
 internal fun Context.ongoingNotification(): Notification {
-    val units = Settings(this).units.value
+    val settings = Settings(this)
+    val units = settings.units.value
     val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
-    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition)
+    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition, usable = true, settings.includeWayBack.value)
         ?.let { "${it.label} · ${it.value(units)}" }
     val alerts = LiveChecks.alertsActive
     // The first of these running is the title, and the rest go under it.
@@ -116,7 +117,7 @@ internal object PausedRouteNotification {
     private const val ID = 6
 
     fun show(context: Context) {
-        val status = LiveChecks.live.value?.status(null) ?: return
+        val status = LiveChecks.live.value?.status(null, usable = false, includeWayBack = false) ?: return
         context.gpsChannel()
         context.getSystemService(NotificationManager::class.java).notify(
             ID,

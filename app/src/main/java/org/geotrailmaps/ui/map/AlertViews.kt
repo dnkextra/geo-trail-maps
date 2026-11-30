@@ -32,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -67,7 +68,10 @@ import org.geotrailmaps.live.Alert
 import org.geotrailmaps.live.AlertKind
 import org.geotrailmaps.live.AlertRepeat
 import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.RecentEvent
+import org.geotrailmaps.live.alertEdge
+import org.geotrailmaps.live.firstInside
 import kotlin.math.roundToInt
 
 /** A Feature with its Alert; [everywhere] if it's in a global layer, so it doesn't depend on the map. */
@@ -379,25 +383,42 @@ private fun LazyListScope.section(
 ) {
     item { Title(title, Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)) }
     if (alerts.isEmpty()) item { Hint(empty) }
-    items(alerts, key = { it.feature.id }) { a ->
-        ListItem(
-            headlineContent = { Text(a.feature.name) },
-            supportingContent = {
-                val near = if (a.feature.type == FeatureType.POINT) ", " + Formats.distance(a.alert.distance.toDouble(), units) else ""
-                val kind = if (a.alert.kind == AlertKind.BOTH) "Arrive and leave" else a.alert.kind.label
-                Text("$kind$near · ${repeatText(a.alert)}")
-            },
-            trailingContent = {
-                Switch(
-                    checked = a.alert.canFire(System.currentTimeMillis()),
-                    onCheckedChange = { onTurn(a, it) },
-                    modifier = Modifier.semantics { contentDescription = "Alert for ${a.feature.name}" },
-                )
-            },
-            modifier = Modifier.clickable(onClickLabel = "Edit alert") { onEdit(a) },
-        )
-    }
+    items(alerts, key = { it.feature.id }) { a -> AlertItem(a, units, onTurn, onEdit) }
 }
+
+/** An Alert in a list: tapping it edits it. [note] goes on a line of its own. */
+@Composable
+fun AlertItem(
+    a: FeatureAlert,
+    units: Units,
+    onTurn: (FeatureAlert, Boolean) -> Unit,
+    onEdit: (FeatureAlert) -> Unit,
+    colors: ListItemColors = ListItemDefaults.colors(),
+    note: String = "",
+) {
+    ListItem(
+        headlineContent = { Text(a.feature.name) },
+        supportingContent = {
+            val near = if (a.feature.type == FeatureType.POINT) ", " + Formats.distance(a.alert.distance.toDouble(), units) else ""
+            val kind = if (a.alert.kind == AlertKind.BOTH) "Arrive and leave" else a.alert.kind.label
+            Text("$kind$near · ${repeatText(a.alert)}" + if (note.isEmpty()) "" else "\n$note")
+        },
+        trailingContent = {
+            Switch(
+                checked = a.alert.canFire(System.currentTimeMillis()),
+                onCheckedChange = { onTurn(a, it) },
+                modifier = Modifier.semantics { contentDescription = "Alert for ${a.feature.name}" },
+            )
+        },
+        colors = colors,
+        modifier = Modifier.clickable(onClickLabel = "Edit alert") { onEdit(a) },
+    )
+}
+
+/** Those of [alerts] that walking [route] in [direction] goes inside, in order, with how far along it each is. */
+fun alertsAlong(route: LiveRoute, direction: Int, alerts: List<FeatureAlert>, margin: Double): List<Pair<FeatureAlert, Double>> =
+    alerts.mapNotNull { a -> alertEdge(a.feature, a.alert, margin)?.let { route.firstInside(it, direction) }?.let { a to it } }
+        .sortedBy { (_, along) -> along * direction }
 
 @Composable
 private fun Title(text: String, modifier: Modifier) =

@@ -13,8 +13,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableLongStateOf
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.LiveRoute
+import org.geotrailmaps.live.MAX_ACCURACY_M
 import org.geotrailmaps.live.WayBack
 import org.geotrailmaps.live.Where
+import org.geotrailmaps.live.nextStop
+import org.geotrailmaps.live.parts
 import org.geotrailmaps.live.rejoinPlace
 import org.geotrailmaps.live.status
 import org.geotrailmaps.track.TrackRecorder
@@ -293,6 +296,8 @@ private fun MapContent(
     val onMap = geo != null && myLatLon != null && geo.contains(myLatLon)
     val fixAgeSeconds = rememberFixAge(location)
     val stale = fixAgeSeconds != null && fixAgeSeconds > STALE_FIX_SECONDS
+    /** As for buzzing, and recent. */
+    val usableFix = !stale && location?.let { it.hasAccuracy() && it.accuracy <= MAX_ACCURACY_M } == true
 
     var following by remember { mutableStateOf(false) }
     /** Heading-up: the map turns so the direction you face is at the top. */
@@ -360,6 +365,8 @@ private fun MapContent(
     var findingBack by remember { mutableStateOf(false) }
     var rejoinAt by remember { mutableStateOf<Double?>(null) }
     val live by LiveChecks.live.collectAsState()
+    val includeWayBack by settings.includeWayBack.collectAsState()
+    val autoReroute by settings.autoReroute.collectAsState()
     /** The Live Route's details are open. */
     var showLive by remember { mutableStateOf(false) }
     /** Waiting for a yes to replace the Live Route with this one. */
@@ -843,9 +850,35 @@ private fun MapContent(
     }
     // Back on the route, or it was paused (here or in the notification) or stopped: there's no need for a way back.
     LaunchedEffect(findingBack, live?.id, live?.paused, live?.progress?.where) {
-        if (!findingBack || live?.paused == false && live?.progress?.where == Where.OFF) return@LaunchedEffect
+        val where = live?.progress?.where
+        // Any way back there is stays in use until another is chosen.
+        if (!findingBack || live?.paused == false && (where == Where.OFF || where == Where.WAY_BACK)) return@LaunchedEffect
         closeTools()
         if (live?.paused == false) showMessage("You're back on the route.")
+    }
+    // Only while the map is on screen, and from a new Position: the last one could be from when it was last looked at.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val rerouting = autoReroute && !findingBack && live?.needsReroute == true
+    LaunchedEffect(rerouting, live?.id, geo, session.trailLines) {
+        val id = live?.id
+        if (!rerouting || geo == null) return@LaunchedEffect
+        // Checked again once there's a way: this may not have been cancelled yet.
+        fun current() = LiveChecks.live.value?.takeIf { it.id == id && it.needsReroute && !findingBack && settings.autoReroute.value }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val network = session.trailNetwork()
+            // Until there's a way (which ends this), as they may walk to where there is one.
+            while (true) {
+                val me = tracker.location.first { it != null && it.goodForRerouting() }!!.let { LatLon(it.latitude, it.longitude) }
+                val l = current() ?: break
+                if (geo.contains(me)) {
+                    val to = l.route.nextStop(l.progress)
+                    val found = withContext(Dispatchers.Default) { network.route(listOf(me, l.route.line.pointAt(to))) }
+                    // Not straight across country.
+                    if (current() != null && found.pieces.any { it.onTrail }) LiveChecks.setWayBack(WayBack(found.parts(), to, auto = true))
+                }
+                delay(REROUTE_RETRY_MS)
+            }
+        }
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {
@@ -985,7 +1018,8 @@ private fun MapContent(
                 liveDrawn?.let { drawWalked(it.walked, viewport) }
                 drawShapes(shown, selectedId, session.geometry!!, viewport, quietLineWidthDp(metersPerDp))
                 liveDrawn?.let { drawRouteParts(it.ahead, MapStyle.navigationLine, casing = true, viewport) }
-                wayBackDrawn?.let { drawRouteParts(it, MapStyle.wayBack, casing = true, viewport) }
+                // Hidden while finding another, which looks the same.
+                if (!findingBack) wayBackDrawn?.let { drawRouteParts(it, MapStyle.wayBack, casing = true, viewport) }
                 if (addingTrails) {
                     if (trailMode == TrailMode.PICK) mapLines?.let { drawPickableLines(it, usedLines, draft.picked.toSet(), viewport) }
                     drawTrails(session.trailFeatures, session.geometry, viewport)
@@ -1010,7 +1044,7 @@ private fun MapContent(
                     tapPoints.forEach { drawRejoin(it, proj) }
                     rejoinPoint?.let { drawRejoin(it, proj) }
                 }
-                live?.progress?.wayBack?.let { drawRejoin(live!!.route.line.pointAt(it.rejoinAt), proj) }
+                if (!findingBack) live?.progress?.wayBack?.let { drawRejoin(live!!.route.line.pointAt(it.rejoinAt), proj) }
                 searchPoint?.let { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
                 if (placing) drawCrosshair(viewport.toScreen(viewport.center))
@@ -1116,7 +1150,7 @@ private fun MapContent(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // With the bars hidden, a small chip keeps recording visible.
                     if (chromeHidden && recordingHere) RecordingChip(recording, units)
-                    if (chromeHidden) live?.let { LiveChip(it.status(myLatLon), units) }
+                    if (chromeHidden) live?.let { LiveChip(it.status(myLatLon, usableFix, includeWayBack), units) }
                     if (geo != null) ScaleBar(geo, viewport, units)
                 }
                 Spacer(Modifier.weight(1f))
@@ -1145,7 +1179,7 @@ private fun MapContent(
                     val liveNow = live
                     if (liveNow != null) {
                         LiveStatusRow(
-                            status = liveNow.status(myLatLon),
+                            status = liveNow.status(myLatLon, usableFix, includeWayBack),
                             track = recording.takeIf { recordingHere },
                             units = units,
                             onOpenRoute = { showLive = true },
@@ -1492,26 +1526,30 @@ private fun MapContent(
         RouteNoticeDialog(onOk = { settings.routeNoticeShown = true; routeNoticeShown = true })
     }
 
-    if (showAlerts) {
-        val alerts by LiveChecks.alerts.collectAsState()
-        val alertsOn by settings.alertsOn.collectAsState()
-        val onlyDuring by settings.alertsOnlyDuring.collectAsState()
-        val recent by LiveChecks.recent.collectAsState()
+    val alerts by LiveChecks.alerts.collectAsState()
+    val alertsOn by settings.alertsOn.collectAsState()
+    val featureAlerts = if (!showAlerts && !showLive) emptyList() else remember(alerts, global, session.features) {
         // All the global ones, not only those on this map. A global layer's features on this map are in both.
         val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
+        all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } }
+    }
+    fun turnAlert(a: FeatureAlert, on: Boolean) {
+        // One whose time is up needs a new time first.
+        if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
+        else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
+    }
+    if (showAlerts) {
+        val onlyDuring by settings.alertsOnlyDuring.collectAsState()
+        val recent by LiveChecks.recent.collectAsState()
         AlertsScreen(
             on = alertsOn,
             onlyDuring = onlyDuring,
-            alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
+            alerts = featureAlerts,
             recent = recent,
             units = units,
             onTurn = recordingControls::setAlertsOn,
             onTurnOnlyDuring = LiveChecks::setAlertsOnlyDuring,
-            onTurnAlert = { a, on ->
-                // One whose time is up needs a new time first.
-                if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
-                else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
-            },
+            onTurnAlert = ::turnAlert,
             onEdit = { alertFor = it.feature.id },
             onShow = { e ->
                 showAlerts = false
@@ -1526,10 +1564,28 @@ private fun MapContent(
 
     val details = live
     if (showLive && details != null) {
+        val margin by settings.routeMargin.collectAsState()
+        val direction = details.progress.direction
+        val along by produceState<List<Pair<FeatureAlert, Double>>?>(null, details.route, direction, featureAlerts, margin) {
+            value = withContext(Dispatchers.Default) { alertsAlong(details.route, direction, featureAlerts, margin.toDouble()) }
+        }
         LiveRouteSheet(
             live = details,
-            me = myLatLon,
+            status = details.status(myLatLon, usableFix, includeWayBack),
             units = units,
+            // As they are now, so a switch changes at once.
+            alerts = along?.mapNotNull { (a, at) -> featureAlerts.find { it.feature.id == a.feature.id }?.let { it to at } },
+            alertsOn = alertsOn,
+            includeWayBack = includeWayBack,
+            autoReroute = autoReroute,
+            onTurnAlert = { a, on ->
+                if (on && a.alert.expired(System.currentTimeMillis())) showLive = false // for the editor
+                turnAlert(a, on)
+            },
+            onEditAlert = { showLive = false; alertFor = it.feature.id },
+            onAllAlerts = { showLive = false; showAlerts = true },
+            onIncludeWayBack = settings::setIncludeWayBack,
+            onAutoReroute = LiveChecks::setAutoReroute,
             noWayBack = when {
                 geo == null -> "Open a map with location information to find a way back."
                 myLatLon == null -> "Waiting for GPS…"
@@ -1539,7 +1595,8 @@ private fun MapContent(
             onPauseResume = { showLive = false; pauseOrResumeRoute() },
             onFindWayBack = { findWayBack() },
             onRemoveWayBack = { LiveChecks.setWayBack(null) },
-            onMute = LiveChecks::setGpsLostMuted,
+            onMute = LiveChecks::setMuted,
+            onMuteGpsLost = LiveChecks::setGpsLostMuted,
             onSave = { showLive = false; saveLiveRoute() },
             onStop = { showLive = false; LiveChecks.stopAsked.value = true },
             onDismiss = { showLive = false },
@@ -2303,3 +2360,10 @@ private const val ROUTE_START_M = 10.0
 
 /** Height of the bottom panel's content in every mode (toolbar, adding, measuring, search). */
 private val PANEL_HEIGHT = 112.dp
+
+/** New and accurate enough to find a way back from. */
+private fun Location.goodForRerouting() =
+    hasAccuracy() && accuracy <= MAX_ACCURACY_M && SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos < 10_000_000_000L
+
+/** How often to look for a way back to a Live Route, until there is one. */
+private const val REROUTE_RETRY_MS = 15_000L

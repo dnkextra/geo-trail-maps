@@ -40,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,17 +90,15 @@ import org.geotrailmaps.live.LiveStatus
 import org.geotrailmaps.live.RouteLine
 import org.geotrailmaps.live.RoutePart
 import org.geotrailmaps.live.Where
-import org.geotrailmaps.live.status
+import org.geotrailmaps.live.LiveProgress
+import org.geotrailmaps.live.parts
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.theme.MapStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 // ---------------------------------------------------------------- making routes
-
-fun TrailRoute.parts(): List<RoutePart> = pieces.filter { it.points.size >= 2 }.map { RoutePart(it.points, it.onTrail) }
 
 fun TrailRoute.toLiveRoute() = LiveRoute(parts(), stops)
 
@@ -278,7 +278,7 @@ fun LiveStatusRow(
             val (back, front) = liveColors(status)
             StatusHalf(
                 Icons.Filled.Navigation, front, status.label,
-                if (short && status.distance != null) Formats.distance(status.distance, units) else status.value(units),
+                status.number(units)?.takeIf { short } ?: status.value(units),
                 !short, "Open live route", onOpenRoute, Modifier.weight(1f).background(back), front,
             )
             if (track == null) {
@@ -359,21 +359,31 @@ private fun liveColors(status: LiveStatus): Pair<Color, Color> = when {
 @Composable
 fun LiveRouteSheet(
     live: LiveNow,
-    me: LatLon?,
+    status: LiveStatus,
     units: Units,
+    /** The Alerts along the route, with how far along it each is; null until they're worked out. */
+    alerts: List<Pair<FeatureAlert, Double>>?,
+    alertsOn: Boolean,
+    includeWayBack: Boolean,
+    autoReroute: Boolean,
     /** Why a way back can't be found from here; null if it can. */
     noWayBack: String?,
     onPauseResume: () -> Unit,
     onFindWayBack: () -> Unit,
     onRemoveWayBack: () -> Unit,
+    onTurnAlert: (FeatureAlert, Boolean) -> Unit,
+    onEditAlert: (FeatureAlert) -> Unit,
+    onAllAlerts: () -> Unit,
+    onIncludeWayBack: (Boolean) -> Unit,
+    onAutoReroute: (Boolean) -> Unit,
     onMute: (Boolean) -> Unit,
+    onMuteGpsLost: (Boolean) -> Unit,
     onSave: () -> Unit,
     onStop: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val progress = live.progress
     val route = live.route
-    val status = live.status(me)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
@@ -387,17 +397,21 @@ fun LiveRouteSheet(
                     val length = Formats.distance(route.line.length, units)
                     Text(
                         if (live.paused) "It won't buzz, and your progress won't change until you resume." else when (progress.where) {
-                            Where.BEFORE -> "$length in all. It won't buzz until you reach it."
+                            Where.BEFORE -> "$length in all" + if (live.muted) "" else ". It won't buzz until you reach it."
                             Where.ON -> "$length in all"
-                            else -> "${Formats.distance(progress.remaining(route), units)} of $length left from where you left it"
+                            // With the way back included, what's left is above.
+                            else -> if (includeWayBack) "The route is $length in all"
+                            else "${Formats.distance(progress.remaining(route), units)} of $length left from where you left it"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
             OutlinedButton(onClick = onPauseResume, modifier = Modifier.fillMaxWidth()) { Text(if (live.paused) "Resume" else "Pause") }
-            if (!live.paused && progress.where == Where.OFF) {
-                Button(onClick = onFindWayBack, enabled = noWayBack == null, modifier = Modifier.fillMaxWidth()) { Text("Find way back") }
+            if (!live.paused && (progress.where == Where.OFF || progress.where == Where.WAY_BACK)) {
+                Button(onClick = onFindWayBack, enabled = noWayBack == null, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (progress.wayBack == null) "Find way back" else "Find different way back")
+                }
                 if (noWayBack != null) Text(noWayBack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (progress.wayBack != null) {
@@ -407,31 +421,39 @@ fun LiveRouteSheet(
                 val order = if (progress.direction > 0) route.stops.indices else route.stops.indices.reversed()
                 for (i in order) {
                     val done = i in progress.stopsDone
-                    val ahead = (route.stops[i] - progress.along) * progress.direction
                     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(12.dp).background(if (done) MapStyle.stopDone else MapStyle.stopAhead, CircleShape))
                         Text(stopName(i, route.stops.size), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        val note = when {
-                            done -> "Passed"
-                            progress.where == Where.BEFORE -> Formats.distance(route.stops[i], units) + " along"
-                            ahead > 0 -> Formats.distance(abs(ahead), units) + " to go"
-                            else -> ""
-                        }
+                        val note = if (done) "Passed" else placeNote(route.stops[i], progress, units)
                         Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().toggleable(live.gpsLostMuted, role = Role.Switch, onValueChange = onMute),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Mute GPS lost for this route")
-                    Text("Leaving the route still buzzes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Alerts along the route", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = onAllAlerts) { Text("All alerts") }
                 }
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = live.gpsLostMuted, onCheckedChange = null)
+                val hint = when {
+                    alerts == null -> null
+                    alerts.isEmpty() -> "None. To add one, tap a feature on the map."
+                    !alertsOn -> "All alerts are off. To turn them on, open All alerts."
+                    else -> null
+                }
+                if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for ((a, along) in alerts.orEmpty()) key(a.feature.id) {
+                    AlertItem(a, units, onTurnAlert, onEditAlert, ListItemDefaults.colors(containerColor = Color.Transparent), placeNote(along, progress, units))
+                }
             }
+            SheetSwitch("Include the way back in distance left", "Also the way to the route, before you reach it. ~ means it's a guess, as there's no path for part of it.", includeWayBack, onIncludeWayBack)
+            SheetSwitch(
+                "Reroute automatically",
+                if (autoReroute && live.noReroute) "Waiting, as you removed a way back. It starts again once you're back on the route, or choose a way back."
+                else "If you leave the route, finds a way to your next stop along trails while you're looking at the map.",
+                autoReroute, onAutoReroute,
+            )
+            SheetSwitch("Mute this route", "No buzzes or sounds for the route. Alerts for places still work.", live.muted, onMute)
+            if (!live.muted) SheetSwitch("Mute GPS lost for this route", "Leaving the route still buzzes.", live.gpsLostMuted, onMuteGpsLost)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onSave) { Text("Save as line") }
                 OutlinedButton(onClick = onStop, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
@@ -439,6 +461,32 @@ fun LiveRouteSheet(
                 }
             }
         }
+    }
+}
+
+/** How far it is to a place [along] the route, if it's still ahead. */
+private fun placeNote(along: Double, progress: LiveProgress, units: Units): String {
+    val ahead = (along - progress.along) * progress.direction
+    return when {
+        progress.where == Where.BEFORE -> Formats.distance(along, units) + " along"
+        // Getting back to the route comes first.
+        ahead > 0 -> Formats.distance(ahead, units) + if (progress.where == Where.ON) " to go" else " further along"
+        else -> ""
+    }
+}
+
+@Composable
+private fun SheetSwitch(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
