@@ -386,13 +386,6 @@ class MapLibrary(private val context: Context) {
         metaFile(e.id).writeTextAtomically(json.toString())
     }
 
-    /** Written aside and renamed over the old file, so a failed write can't leave it damaged. */
-    private fun File.writeTextAtomically(text: String) {
-        val tmp = File("$path.tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(this)) throw IOException("rename failed")
-    }
-
     private fun entryFromJson(o: JSONObject): MapEntry {
         val geo = o.optJSONObject("geo")?.let { g ->
             val cps = g.getJSONArray("controlPoints").let { a ->
@@ -504,6 +497,13 @@ class MapLibrary(private val context: Context) {
             opacity = if (o.has("opacity")) o.getDouble("opacity").toFloat() else null,
         )
     }
+}
+
+/** Written aside and renamed over the old file, so a failed write can't leave it damaged. */
+internal fun File.writeTextAtomically(text: String) {
+    val tmp = File("$path.tmp")
+    tmp.writeText(text)
+    if (!tmp.renameTo(this)) throw IOException("rename failed")
 }
 
 /** The string at [key], or null if it's missing, null or empty. */

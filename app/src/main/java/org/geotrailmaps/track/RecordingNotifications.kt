@@ -16,59 +16,86 @@ import org.geotrailmaps.MainActivity
 import org.geotrailmaps.R
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.Settings
+import org.geotrailmaps.data.Units
+import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.live.status
 
 internal const val RECORDING_CHANNEL = "recording"
 
-/** The recording notification's channel; quiet, since it's updated as the track grows. */
-internal fun Context.recordingChannel() {
+/** The channel of the ongoing and paused notifications; quiet, since they're updated as you move. */
+internal fun Context.gpsChannel() {
     getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(RECORDING_CHANNEL, "Track recording", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(RECORDING_CHANNEL, "Recording and navigating", NotificationManager.IMPORTANCE_LOW),
     )
 }
 
-/** A notification about the track: tapping it opens the app; [actions] are Pause and/or Stop. */
-internal fun Context.trackNotification(title: String, ongoing: Boolean, vararg actions: String): Notification {
-    val s = TrackRecorder.state.value
+/** Opens the app as it was left; [action] is something for it to do then. */
+internal fun Context.openAppIntent(action: String? = null): PendingIntent = PendingIntent.getActivity(
+    this, 0,
+    Intent(this, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE,
+)
+
+private fun trackText(units: Units) = TrackRecorder.state.value.let { Formats.distance(it.distance, units) + " · " + Formats.duration(it.elapsedMillis()) }
+
+/** What's running: a recording, a Live Route or both, with their buttons. */
+internal fun Context.ongoingNotification(): Notification {
     val units = Settings(this).units.value
-    val open = PendingIntent.getActivity(
-        this, 0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE,
+    val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
+    val live = LiveChecks.live.value?.status(LiveChecks.lastUsablePosition)
+        ?.let { "${it.label} · ${it.value(units)}" }
+    return gpsNotification(
+        title = live ?: "Recording track",
+        text = if (!recording) null else if (live != null) "Recording · " + trackText(units) else trackText(units),
+        ongoing = true,
+        actions = listOfNotNull(
+            RecordingActionReceiver.PAUSE.takeIf { recording },
+            RecordingActionReceiver.STOP.takeIf { recording },
+            MainActivity.STOP_NAVIGATING.takeIf { live != null },
+        ),
     )
-    return Notification.Builder(this, RECORDING_CHANNEL)
+}
+
+/** Tapping it opens the app; [actions] are its buttons. */
+private fun Context.gpsNotification(title: String, text: String?, ongoing: Boolean, actions: List<String>): Notification =
+    Notification.Builder(this, RECORDING_CHANNEL)
         .setSmallIcon(R.drawable.ic_notification_track)
         .setContentTitle(title)
-        .setContentText(Formats.distance(s.distance, units) + " · " + Formats.duration(s.elapsedMillis()))
-        .setContentIntent(open)
+        .setContentText(text)
+        .setContentIntent(openAppIntent())
         .setOngoing(ongoing)
-        // The recording notification (and its Stop) shows at once, not up to 10 s later.
+        // The ongoing notification (and its buttons) shows at once, not up to 10 s later.
         .apply { if (ongoing) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
         .apply {
             for (action in actions) {
-                val intent = PendingIntent.getBroadcast(
-                    this@trackNotification, action.hashCode(),
-                    Intent(this@trackNotification, RecordingActionReceiver::class.java).setAction(action),
+                // Stopping a Live Route asks first, which only the app can do.
+                val intent = if (action == MainActivity.STOP_NAVIGATING) openAppIntent(action) else PendingIntent.getBroadcast(
+                    this@gpsNotification, action.hashCode(),
+                    Intent(this@gpsNotification, RecordingActionReceiver::class.java).setAction(action),
                     PendingIntent.FLAG_IMMUTABLE,
                 )
-                val label = if (action == RecordingActionReceiver.PAUSE) "Pause" else "Stop and save"
+                val label = when (action) {
+                    RecordingActionReceiver.PAUSE -> "Pause"
+                    RecordingActionReceiver.STOP -> "Stop recording"
+                    else -> "Stop navigating"
+                }
                 addAction(Notification.Action.Builder(null, label, intent).build())
             }
         }
         .build()
-}
 
 /**
- * Shown while a track is paused, so one left paused isn't forgotten (the recording service,
- * and its notification, stop while paused). Resuming is done in the app.
+ * Shown while a track is paused, so one left paused isn't forgotten (recording isn't
+ * in the ongoing notification while paused). Resuming is done in the app.
  */
 internal object PausedNotification {
     private const val ID = 2
 
     fun show(context: Context) {
-        context.recordingChannel()
-        // Without notification permission this does nothing, as for the recording notification.
+        context.gpsChannel()
+        // Without notification permission this does nothing, as for the ongoing notification.
         context.getSystemService(NotificationManager::class.java)
-            .notify(ID, context.trackNotification("Track paused", ongoing = false, RecordingActionReceiver.STOP))
+            .notify(ID, context.gpsNotification("Track paused", trackText(Settings(context).units.value), ongoing = false, listOf(RecordingActionReceiver.STOP)))
     }
 
     fun cancel(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)

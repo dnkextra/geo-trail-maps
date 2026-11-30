@@ -50,9 +50,16 @@ class RecordingControls(
 
     private fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = showMessage.value(text, duration)
 
-    fun askForPreciseLocation() {
-        show("Recording a track needs precise location. Allow it, then try again.")
+    fun askForPreciseLocation(what: String = "Recording a track") {
+        show("$what needs precise location. Allow it, then try again.")
         requestLocationPermission.value()
+    }
+
+    /** The notifications need this; recording and Live Routes work without it, just without them. */
+    fun askToNotify() {
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     /**
@@ -66,10 +73,7 @@ class RecordingControls(
             askForPreciseLocation()
             return false
         }
-        // The recording notification needs this; recording works without it, just silently.
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        askToNotify()
         if (!TrackRecorder.start(app, from)) {
             show("Still saving the last track. Try again in a moment.")
             return false

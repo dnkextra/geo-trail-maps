@@ -152,6 +152,33 @@ class Settings(context: Context) {
         _trackAccuracy.value = value
     }
 
+    private val _routeMargin = MutableStateFlow(prefs.getInt("routeMargin", DEFAULT_MARGIN_M))
+    /** How far (m) from a Live Route still counts as on it. */
+    val routeMargin: StateFlow<Int> = _routeMargin
+
+    fun setRouteMargin(value: Int) {
+        prefs.edit { putInt("routeMargin", value) }
+        _routeMargin.value = value
+    }
+
+    private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, true)) }
+
+    fun buzzes(switch: BuzzSwitch): StateFlow<Boolean> = buzzSwitches.getValue(switch)
+
+    fun setBuzzes(switch: BuzzSwitch, value: Boolean) {
+        prefs.edit { putBoolean(switch.key, value) }
+        buzzSwitches.getValue(switch).value = value
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
         enumValues<T>().firstOrNull { it.name == name } ?: default
+}
+
+const val DEFAULT_MARGIN_M = 25
+
+/** What buzzes, in Settings. [key] is what it's stored under. */
+enum class BuzzSwitch(val key: String, val label: String) {
+    LIVE_ROUTE("buzzLiveRoute", "Live route"),
+    GPS_LOST("buzzGpsLost", "GPS lost"),
+    ON_SILENT("buzzOnSilent", "Buzz on silent / Do Not Disturb"),
 }

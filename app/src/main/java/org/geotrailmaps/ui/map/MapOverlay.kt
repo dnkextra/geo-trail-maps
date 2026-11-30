@@ -37,7 +37,7 @@ class MapProjection(private val geo: GeoReference, private val viewport: MapView
  * Screen points of a shape, culled to the canvas and thinned to about one per pixel, added to
  * [into] (a new path by default); null if off screen.
  */
-private fun screenPath(shape: FeatureGeometry.Shape, viewport: MapViewport, bounds: Rect, close: Boolean, into: Path = Path()): Path? {
+internal fun screenPath(shape: FeatureGeometry.Shape, viewport: MapViewport, bounds: Rect, close: Boolean, into: Path = Path()): Path? {
     val s = viewport.scale
     val o = viewport.offset
     val margin = 50f
@@ -299,7 +299,7 @@ fun DrawScope.drawCrosshair(c: Offset) {
 private fun edgeFor(color: Color) =
     if (color.luminance() > 0.6f) Color.Black else Color.White
 
-private fun casingFor(color: Color) =
+internal fun casingFor(color: Color) =
     if (color.luminance() > 0.6f) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.8f)
 
 private fun pathOf(pts: List<Offset>, close: Boolean) = Path().apply {

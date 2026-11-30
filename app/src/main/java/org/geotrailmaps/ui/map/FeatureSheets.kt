@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
 import org.geotrailmaps.data.LayerKind
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -327,7 +328,7 @@ fun FeatureEditSheet(
     format: CoordinateFormat,
     /** Name of the imported layer the feature belongs to, if any. */
     layerName: String?,
-    /** Start navigating to this feature; null hides the button (no map to navigate on). */
+    /** Finds a route to a point, or navigates along a line or track; null hides the button. */
     onNavigate: (() -> Unit)?,
     /** Record more onto this track; null hides the button. */
     onContinueTrack: (() -> Unit)?,
@@ -524,11 +525,12 @@ fun FeatureEditSheet(
                     Text("Delete")
                 }
                 Spacer(Modifier.weight(1f))
-                if (feature.type == FeatureType.POINT && onNavigate != null) {
+                if (onNavigate != null) {
+                    val point = feature.type == FeatureType.POINT
                     OutlinedButton(onClick = { close(); onNavigate() }) {
-                        Icon(Icons.Filled.Route, null, Modifier.size(18.dp))
+                        Icon(if (point) Icons.Filled.Route else Icons.Filled.Navigation, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Find route")
+                        Text(if (point) "Find route" else "Navigate")
                     }
                     Spacer(Modifier.size(8.dp))
                 }

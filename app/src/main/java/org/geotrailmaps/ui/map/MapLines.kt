@@ -72,7 +72,7 @@ class MapLines(read: List<PdfLayerLines.Line>, inFrame: (PagePoint) -> Boolean) 
         fun describe(style: PdfLayerLines.Style) =
             "Lines drawn %s, %s pt%s".format(style.ink ?: "#%06X".format(style.rgb), style.width, if (style.dash.isEmpty()) "" else ", dashed")
 
-        private fun shape(points: List<PagePoint>): FeatureGeometry.Shape {
+        internal fun shape(points: List<PagePoint>): FeatureGeometry.Shape {
             val xy = FloatArray(points.size * 2)
             points.forEachIndexed { i, p -> xy[2 * i] = p.x.toFloat(); xy[2 * i + 1] = p.y.toFloat() }
             var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE

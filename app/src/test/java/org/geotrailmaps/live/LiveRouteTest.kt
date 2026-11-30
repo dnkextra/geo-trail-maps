@@ -1,0 +1,393 @@
+package org.geotrailmaps.live
+
+import org.geotrailmaps.geo.Geodesy
+import org.geotrailmaps.geo.LatLon
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Routes and walks on a flat grid in metres, east and north of a point. */
+class LiveRouteTest {
+    private fun at(x: Double, y: Double) = Geodesy.destination(Geodesy.destination(LatLon(45.0, -110.0), 90.0, x), 0.0, y)
+
+    private fun route(vararg xy: Pair<Int, Int>, stops: List<Double>? = null): LiveRoute {
+        val points = xy.map { (x, y) -> at(x.toDouble(), y.toDouble()) }
+        val r = LiveRoute(listOf(RoutePart(points, onTrail = true)), emptyList())
+        return r.copy(stops = stops ?: listOf(0.0, r.line.length))
+    }
+
+    /** Walks through the given places at 1.4 m/s, with a Position every 2 s. */
+    private fun walk(vararg xy: Pair<Int, Int>, from: Long = 0, jitter: Double = 0.0, seed: Long = 1): List<CheckedPosition> {
+        val random = Random(seed)
+        val places = xy.toList().zipWithNext().flatMap { (a, b) ->
+            val (ax, ay) = a.first.toDouble() to a.second.toDouble()
+            val (bx, by) = b.first.toDouble() to b.second.toDouble()
+            val steps = ceil(Math.hypot(bx - ax, by - ay) / 2.8).toInt()
+            List(steps) { i -> ax + (bx - ax) * i / steps to ay + (by - ay) * i / steps }
+        } + (xy.last().first.toDouble() to xy.last().second.toDouble())
+        return places.mapIndexed { i, (x, y) ->
+            CheckedPosition(at(x + random.nextGaussian() * jitter, y + random.nextGaussian() * jitter), 8.0, from + (i + 1) * 2_000L)
+        }
+    }
+
+    private fun stay(x: Int, y: Int, seconds: Int, from: Long) =
+        List(seconds / 2) { CheckedPosition(at(x.toDouble(), y.toDouble()), 8.0, from + (it + 1) * 2_000L) }
+
+    private fun follow(route: LiveRoute, positions: List<CheckedPosition>, start: LiveProgress = LiveProgress()) =
+        follow(route, start, positions, margin = 25.0)
+
+    private fun List<LiveEventAt>.kinds() = map { it.event }.filter { it != LiveEvent.REACHED_STOP }
+
+    private val straight = route(0 to 0, 1000 to 0, stops = listOf(0.0, 500.0, 1000.0))
+
+    @Test
+    fun walksTheWholeRoute() {
+        val (end, events) = follow(straight, walk(0 to 0, 1000 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+        assertEquals(setOf(0, 1, 2), end.stopsDone)
+        assertEquals(1000.0, end.walked.single().to, 2.0)
+        assertTrue(end.arrived)
+    }
+
+    @Test
+    fun jitterCausesNothing() {
+        for (seed in 1L..10L) {
+            val (_, events) = follow(straight, walk(0 to 0, 1000 to 0, jitter = 5.0, seed = seed))
+            assertEquals("seed $seed", listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+        }
+    }
+
+    @Test
+    fun nothingHappensBeforeReachingTheRoute() {
+        val (end, events) = follow(straight, walk(300 to 900, 300 to 60))
+        assertEquals(Where.BEFORE, end.where)
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun joiningPartWaySkipsTheStopsBefore() {
+        val (end, events) = follow(straight, walk(300 to 200, 300 to 0, 400 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), events.kinds())
+        assertEquals(setOf(0), end.stopsDone)
+        assertTrue("only what was walked fades", end.walked.single().from > 250)
+    }
+
+    @Test
+    fun leavesOnceAndComesBackOnce() {
+        val (end, events) = follow(straight, walk(0 to 0, 300 to 0, 300 to 150, 300 to 0, 400 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.LEFT_ROUTE, LiveEvent.BACK_ON_ROUTE), events.kinds())
+        assertEquals(Where.ON, end.where)
+    }
+
+    @Test
+    fun oneStrayPositionIsIgnored() {
+        val before = walk(0 to 0, 300 to 0)
+        val stray = CheckedPosition(at(300.0, 200.0), 8.0, before.last().time + 2_000)
+        val after = walk(300 to 0, 400 to 0, from = stray.time)
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), follow(straight, before + stray + after).second.kinds())
+    }
+
+    @Test
+    fun betweenHalfAndAllOfTheMarginChangesNothing() {
+        val on = follow(straight, walk(0 to 0, 300 to 0)).first
+        assertEquals(Where.ON, follow(straight, stay(300, 20, 60, on.last!!.time), on).first.where)
+        val off = follow(straight, walk(300 to 0, 300 to 100, from = on.last!!.time), on).first
+        assertEquals(Where.OFF, off.where)
+        assertEquals(Where.OFF, follow(straight, stay(300, 20, 60, off.last!!.time), off).first.where)
+    }
+
+    @Test
+    fun roughPositionsWidenTheMarginOrAreIgnored() {
+        val on = follow(straight, walk(0 to 0, 300 to 0)).first
+        fun rough(accuracy: Double?, y: Int) = stay(300, y, 60, on.last!!.time).map { it.copy(accuracy = accuracy) }
+        assertEquals(Where.ON, follow(straight, rough(45.0, 40), on).first.where)
+        assertEquals(Where.OFF, follow(straight, rough(45.0, 60), on).first.where)
+        assertEquals(on, follow(straight, rough(51.0, 300), on).first)
+        assertEquals(on, follow(straight, rough(null, 300), on).first)
+    }
+
+    @Test
+    fun rejoiningFurtherAlongSkipsToThere() {
+        val (end, events) = follow(straight, walk(0 to 0, 300 to 0, 300 to 100, 700 to 100, 700 to 0, 760 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.LEFT_ROUTE, LiveEvent.BACK_ON_ROUTE), events.kinds())
+        assertEquals(setOf(0, 1), end.stopsDone)
+        assertFalse("a skipped Stop isn't reached", events.any { it.stop == 1 })
+        assertEquals("the part skipped isn't faded", 2, end.walked.size)
+    }
+
+    @Test
+    fun rejoiningAnOverlapUsesTheNextPassAhead() {
+        val outAndBack = route(0 to 0, 1000 to 0, 0 to 0)
+        // Cuts back from the way out to a place passed again on the way back.
+        val (end, _) = follow(outAndBack, walk(0 to 0, 600 to 0, 600 to 100, 300 to 100, 300 to 0, 280 to 0))
+        assertEquals(1720.0, end.along, 15.0)
+        // But coming back to just behind where you left is only that.
+        val (near, _) = follow(outAndBack, walk(0 to 0, 600 to 0, 600 to 100, 550 to 100, 550 to 0, 570 to 0))
+        assertEquals(570.0, near.along, 15.0)
+    }
+
+    @Test
+    fun outAndBackIsNormal() {
+        for (seed in 1L..5L) {
+            val (end, events) = follow(route(0 to 0, 500 to 0, 0 to 0), walk(0 to 0, 500 to 0, 0 to 0, jitter = 3.0, seed = seed))
+            assertEquals("seed $seed", listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+            assertEquals(1000.0, end.along, 25.0)
+        }
+    }
+
+    @Test
+    fun turningRoundJustShortOfTheFarEndCountsButWellShortDoesNot() {
+        val outAndBack = route(0 to 0, 500 to 0, 0 to 0)
+        val (near, events) = follow(outAndBack, walk(0 to 0, 482 to 0, 200 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), events.kinds())
+        assertEquals(800.0, near.along, 5.0)
+        val (short, more) = follow(outAndBack, walk(0 to 0, 400 to 0, 200 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), more.kinds())
+        assertEquals(200.0, short.along, 5.0)
+    }
+
+    @Test
+    fun turningBackBecomesTheExpectedDirection() {
+        val out = follow(straight, walk(0 to 0, 700 to 0)).first
+        val (soon, events) = follow(straight, walk(700 to 0, 620 to 0, from = out.last!!.time), out)
+        assertEquals(listOf(LiveEvent.CHANGED_COURSE), events.kinds())
+        assertEquals(1, soon.direction)
+        val (later, more) = follow(straight, walk(620 to 0, 300 to 0, from = soon.last!!.time), soon)
+        assertTrue(more.kinds().isEmpty())
+        assertEquals(-1, later.direction)
+        assertNull(later.change)
+        assertEquals(300.0, later.remaining(straight), 3.0)
+        assertEquals("Stops stay done", setOf(0, 1), later.stopsDone)
+    }
+
+    @Test
+    fun turningBackThenOnAgainIsBackOnCourse() {
+        val (end, events) = follow(straight, walk(0 to 0, 700 to 0, 640 to 0, 800 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE, LiveEvent.BACK_ON_COURSE), events.kinds())
+        assertEquals(1, end.direction)
+    }
+
+    @Test
+    fun waitingAfterTurningBackDoesNotChangeTheDirection() {
+        val turned = follow(straight, walk(0 to 0, 700 to 0, 662 to 0)).first
+        assertEquals(1, follow(straight, stay(662, 0, 300, turned.last!!.time), turned).first.direction)
+    }
+
+    @Test
+    fun walkingTheRouteBackwards() {
+        val (end, events) = follow(straight, walk(1000 to 0, 0 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE, LiveEvent.ARRIVED), events.kinds())
+        assertEquals(-1, end.direction)
+    }
+
+    @Test
+    fun joiningBackwardsSkipsOnlyTheStopsBehind() {
+        val (end, _) = follow(straight, walk(700 to 100, 700 to 0, 450 to 0))
+        assertEquals(-1, end.direction)
+        assertEquals(setOf(1, 2), end.stopsDone)
+    }
+
+    // The four walks from the design.
+
+    /** Starts on the left loop, crosses in the middle to the right one, and crosses back. */
+    private val figureEight = route(
+        -400 to 0, -200 to -200, 0 to 0, 200 to 200, 400 to 0, 200 to -200, 0 to 0, -200 to 200, -400 to 0,
+    )
+
+    @Test
+    fun stayingOnOneSideOfAFigureEight() {
+        val (end, events) = follow(figureEight, walk(-400 to 0, -200 to -200, 0 to 0, -200 to 200))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), events.kinds())
+        assertTrue("on the last part of the left loop", end.along > figureEight.line.length * 0.75)
+        assertEquals(1, end.direction)
+        assertNull(end.change)
+        // Going the whole way round both loops is fine, straight through the crossing each time.
+        val whole = walk(-400 to 0, -200 to -200, 0 to 0, 200 to 200, 400 to 0, 200 to -200, 0 to 0, -200 to 200, -400 to 0)
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), follow(figureEight, whole).second.kinds())
+    }
+
+    private val square = route(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0)
+
+    @Test
+    fun turningBackOnALargeLoop() {
+        val (end, events) = follow(square, walk(0 to 0, 500 to 0, 500 to 300, 500 to 0, 100 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), events.kinds())
+        assertEquals(-1, end.direction)
+        assertEquals(100.0, end.remaining(square), 3.0)
+    }
+
+    @Test
+    fun turningBackPartWayThroughADoubleCircuit() {
+        val twice = route(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0)
+        val (end, events) = follow(twice, walk(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0, 500 to 0, 100 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), events.kinds())
+        assertEquals("still on the second time round", 2100.0, end.along, 5.0)
+        assertEquals(-1, end.direction)
+    }
+
+    @Test
+    fun walkingALoopTheOtherWay() {
+        val (end, events) = follow(square, walk(0 to 0, 0 to 500, 500 to 500, 500 to 0, 0 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE, LiveEvent.ARRIVED), events.kinds())
+        assertEquals(-1, end.direction)
+        assertTrue(end.arrived)
+    }
+
+    @Test
+    fun theUsualWayRoundALoopOnlyArrivesAtTheEnd() {
+        for (seed in 1L..5L) {
+            val (_, events) = follow(square, walk(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0, jitter = 4.0, seed = seed))
+            assertEquals("seed $seed", listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+        }
+    }
+
+    @Test
+    fun aRoundLoopWithManyPoints() {
+        val circle = (0..120).map { i -> (300 * cos(i * PI / 60)).toInt() to (300 * sin(i * PI / 60)).toInt() }.toTypedArray()
+        val (_, events) = follow(route(*circle), walk(*circle, jitter = 4.0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+    }
+
+    @Test
+    fun theWayBackCountsAsOnUntilTheRouteIsReached() {
+        val off = follow(straight, walk(0 to 0, 300 to 0, 300 to 200)).first
+        val points = listOf(at(300.0, 200.0), at(600.0, 200.0), at(600.0, 0.0))
+        val way = WayBack(listOf(RoutePart(points, onTrail = true)), rejoinAt = 600.0)
+        val started = off.copy(wayBack = way, where = Where.WAY_BACK)
+        val (end, events) = follow(straight, walk(300 to 200, 600 to 200, 600 to 0, 640 to 0, from = off.last!!.time), started)
+        assertTrue(events.kinds().isEmpty())
+        assertEquals(Where.ON, end.where)
+        assertNull(end.wayBack)
+
+        val left = follow(straight, walk(300 to 200, 400 to 200, 400 to 400, 400 to 200, 500 to 200, from = off.last!!.time), started)
+        assertEquals(listOf(LiveEvent.LEFT_ROUTE, LiveEvent.BACK_ON_ROUTE), left.second.kinds())
+        assertEquals(Where.WAY_BACK, left.first.where)
+        assertEquals(way, left.first.wayBack)
+    }
+
+    @Test
+    fun aBatchGivesTheSameResultAsOneAtATime() {
+        val positions = walk(0 to 0, 700 to 0, 640 to 0, 800 to 0, 800 to 100, 900 to 0, 1000 to 0, jitter = 3.0)
+        val whole = follow(straight, positions)
+        val events = ArrayList<LiveEventAt>()
+        val stepped = positions.chunked(15).fold(LiveProgress()) { s, batch -> follow(straight, batch, s).let { (next, e) -> events += e; next } }
+        assertEquals(whole.first, stepped)
+        assertEquals(whole.second, events)
+    }
+
+    @Test
+    fun onlyBuzzesForWhatStillApplies() {
+        fun buzz(start: LiveProgress, vararg xy: Pair<Int, Int>): Buzz? {
+            val (end, events) = follow(straight, walk(*xy, from = start.last?.time ?: 0), start)
+            return liveBuzz(start, end, events)
+        }
+        val on = follow(straight, walk(0 to 0, 300 to 0)).first
+        assertEquals(Buzz.ARRIVED, buzz(LiveProgress(), 0 to 0, 300 to 0))
+        assertEquals(Buzz.OFF, buzz(on, 300 to 0, 300 to 100))
+        assertNull("left and came back", buzz(on, 300 to 0, 300 to 100, 300 to 0, 340 to 0))
+        assertNull("turned back and on again", buzz(on, 300 to 0, 250 to 0, 400 to 0))
+        assertEquals(Buzz.CHANGED_COURSE, buzz(on, 300 to 0, 240 to 0))
+        assertEquals("even if it's already the new course", Buzz.CHANGED_COURSE, buzz(on, 300 to 0, 50 to 0))
+        assertEquals(Buzz.ARRIVED, buzz(on, 300 to 0, 1000 to 0))
+        assertEquals("only leaving matters by the end", Buzz.OFF, buzz(LiveProgress(), 0 to 0, 300 to 0, 300 to 100))
+        val off = follow(straight, walk(300 to 0, 300 to 100, from = on.last!!.time), on).first
+        assertEquals(Buzz.ON, buzz(off, 300 to 100, 300 to 0, 340 to 0))
+    }
+
+    @Test
+    fun turningBackNearTheStartStillArrivesThere() {
+        val out = follow(straight, walk(0 to 0, 60 to 0, 0 to 0)).first
+        val (end, events) = follow(straight, stay(0, 0, 130, out.last!!.time), out)
+        assertEquals(listOf(LiveEvent.ARRIVED), events.kinds())
+        assertEquals(-1, end.direction)
+    }
+
+    @Test
+    fun aShortRouteCanBeFinished() {
+        val (_, events) = follow(route(0 to 0, 34 to 0), walk(-60 to 0, 34 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+    }
+
+    @Test
+    fun joiningCloseToTheEndStillArrivesButStartingThereDoesNot() {
+        val (_, events) = follow(straight, walk(971 to -40, 971 to 0, 1000 to 0) + stay(1000, 0, 20, 100_000))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.ARRIVED), events.kinds())
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), follow(straight, stay(1000, 0, 60, 0)).second.kinds())
+    }
+
+    @Test
+    fun theOtherSideOfAGapIsNotTheEnd() {
+        fun part(a: Int, b: Int) = RoutePart(listOf(at(a.toDouble(), 0.0), at(b.toDouble(), 0.0)), onTrail = true)
+        val gap = LiveRoute(listOf(part(0, 500), part(5_000, 5_010)), listOf(0.0, 510.0))
+        val (end, events) = follow(gap, walk(0 to 0, 500 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), events.kinds())
+        assertEquals(setOf(0), end.stopsDone)
+    }
+
+    @Test
+    fun aShortRouteCanBeFinishedBackwards() {
+        val short = route(0 to 0, 34 to 0)
+        val (there, events) = follow(short, stay(34, 0, 20, 0) + walk(34 to 0, 0 to 0, from = 20_000))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), events.kinds())
+        assertEquals(listOf(LiveEvent.ARRIVED), follow(short, stay(0, 0, 130, there.last!!.time), there).second.kinds())
+    }
+
+    @Test
+    fun leavingTheWayBackCloseToTheRouteIsStillOn() {
+        val off = follow(straight, walk(0 to 0, 300 to 0, 300 to 200)).first
+        val points = listOf(at(300.0, 200.0), at(300.0, 60.0))
+        val started = off.copy(wayBack = WayBack(listOf(RoutePart(points, onTrail = true)), rejoinAt = 300.0), where = Where.WAY_BACK)
+        val (end, events) = follow(straight, stay(400, 20, 60, off.last!!.time), started)
+        assertTrue(events.isEmpty())
+        assertEquals(Where.WAY_BACK, end.where)
+    }
+
+    @Test
+    fun timeWithoutPositionsDoesNotCount() {
+        val on = follow(straight, walk(0 to 0, 300 to 0)).first
+        val t = on.last!!.time
+        val apart = listOf(2_000L, 182_000L).map { CheckedPosition(at(300.0, 100.0), 8.0, t + it) }
+        assertEquals(Where.ON, follow(straight, apart, on).first.where)
+
+        val turned = follow(straight, walk(0 to 0, 700 to 0, 640 to 0)).first
+        assertEquals(1, follow(straight, walk(600 to 0, 590 to 0, from = turned.last!!.time + 600_000), turned).first.direction)
+        // As it's restored after a restart.
+        val restored = turned.copy(last = null, change = turned.change!!.copy(since = 0))
+        val (next, _) = follow(straight, walk(600 to 0, 590 to 0, from = 9_000_000), restored)
+        assertEquals(1, next.direction)
+    }
+
+    @Test
+    fun gapsHaveNoLengthAndAreNotOnTheRoute() {
+        fun part(a: Int, b: Int) = RoutePart(listOf(at(a.toDouble(), 0.0), at(b.toDouble(), 0.0)), onTrail = true)
+        val gap = LiveRoute(listOf(part(0, 500), part(5_000, 5_500)), listOf(0.0, 1_000.0))
+        assertEquals(1_000.0, gap.line.length, 2.0)
+        assertEquals(setOf(2), gap.line.segmentStarts)
+        for (x in listOf(500.0, 5_000.0)) {
+            val place = gap.rejoinPlace(at(x, 0.0), LiveProgress())!!
+            assertEquals("each end is its own place", 0.0, Geodesy.distance(at(x, 0.0), gap.line.pointAt(place)), 1.0)
+        }
+        val (off, left) = follow(gap, walk(0 to 0, 600 to 0))
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.LEFT_ROUTE), left.kinds())
+        val (_, rest) = follow(gap, walk(4_990 to 0, 5_500 to 0, from = off.last!!.time + 600_000), off)
+        assertEquals(listOf(LiveEvent.BACK_ON_ROUTE, LiveEvent.ARRIVED), rest.kinds())
+        assertTrue("parts that meet have no gap", LiveRoute(listOf(part(0, 500), part(500, 900)), emptyList()).line.segmentStarts.isEmpty())
+    }
+
+    @Test
+    fun passesOfALine() {
+        val passes = route(0 to 0, 500 to 0, 500 to 10, 0 to 10).line.passes(at(250.0, 5.0), 25.0)
+        assertEquals(2, passes.size)
+        assertEquals(250.0, passes[0].along, 1.0)
+        assertEquals(760.0, passes[1].along, 1.0)
+        assertTrue(straight.line.passes(at(500.0, 30.0), 25.0).isEmpty())
+        assertEquals(500.0, straight.line.part(250.0, 750.0).let { Geodesy.pathLength(it) }, 1.0)
+    }
+}

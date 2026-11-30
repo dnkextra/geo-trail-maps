@@ -1,5 +1,18 @@
 package org.geotrailmaps.ui
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.SliderDefaults
+import kotlin.math.roundToInt
+import org.geotrailmaps.live.buzz
+import org.geotrailmaps.live.Buzz
+import org.geotrailmaps.data.BuzzSwitch
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Arrangement
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -125,6 +138,51 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     Choice(a.label(units), null, selected = a == trackAccuracy) { settings.setTrackAccuracy(a) }
                 }
             }
+            SectionTitle("Live routes")
+            val margin by settings.routeMargin.collectAsState()
+            ListItem(
+                headlineContent = { Text("On the route within ${Formats.distance(margin.toDouble(), units)}") },
+                supportingContent = {
+                    Column {
+                        Text("If GPS is less accurate than this, its accuracy is used instead")
+                        Slider(
+                            value = margin.toFloat(),
+                            onValueChange = { settings.setRouteMargin((it / 5).roundToInt() * 5) },
+                            valueRange = 10f..100f,
+                            // 5 m steps, without the tick dots they'd draw.
+                            steps = 17,
+                            colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
+                            modifier = Modifier.semantics {
+                                contentDescription = "How close counts as on the route"
+                                stateDescription = Formats.distance(margin.toDouble(), units)
+                            },
+                        )
+                    }
+                },
+            )
+            SectionTitle("Buzzing")
+            for (b in BuzzSwitch.entries) {
+                val on by settings.buzzes(b).collectAsState()
+                ListItem(
+                    headlineContent = { Text(b.label) },
+                    supportingContent = if (b == BuzzSwitch.ON_SILENT) ({ Text("Your phone's own settings can still block buzzes") }) else null,
+                    trailingContent = { Switch(checked = on, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(on, role = Role.Switch) { settings.setBuzzes(b, it) },
+                )
+            }
+            val context = LocalContext.current
+            val onSilent by settings.buzzes(BuzzSwitch.ON_SILENT).collectAsState()
+            ListItem(
+                headlineContent = { Text("Try the buzzes") },
+                supportingContent = {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (b in Buzz.entries) OutlinedButton(
+                            onClick = { context.buzz(b, onSilent) },
+                            modifier = Modifier.semantics { contentDescription = "Try the ${b.label} buzz" },
+                        ) { Text(b.label) }
+                    }
+                },
+            )
             SectionTitle("Background map for new maps")
             Column(Modifier.selectableGroup()) {
                 Choice("None", "New maps show no background", selected = defaultBasemap == null) { settings.setDefaultBasemap(null) }

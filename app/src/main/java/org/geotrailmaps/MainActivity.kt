@@ -47,11 +47,15 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.render.PdfWorker
+import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.track.GpsService
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.MapListScreen
 import org.geotrailmaps.ui.SettingsScreen
 import org.geotrailmaps.ui.TracksScreen
 import org.geotrailmaps.ui.map.MapScreen
+import org.geotrailmaps.ui.map.StopNavigatingDialog
+import org.geotrailmaps.ui.map.saveAsLine
 import org.geotrailmaps.ui.theme.AppTheme
 
 class App : Application() {
@@ -62,6 +66,7 @@ class App : Application() {
         super.onCreate()
         if (Process.isIsolated()) return
         TrackRecorder.init(this, lazy { library })
+        LiveChecks.init(this, lazy { settings })
     }
 
     val library by lazy { MapLibrary(this) }
@@ -88,12 +93,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == STOP_NAVIGATING) LiveChecks.stopAsked.value = LiveChecks.live.value != null
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
         if (uri != null) incoming.value = uri
+    }
+
+    companion object {
+        /** From the notification: opens the app to ask about stopping the Live Route. */
+        const val STOP_NAVIGATING = "org.geotrailmaps.STOP_NAVIGATING"
     }
 }
 
@@ -115,6 +126,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     var dialogBlocked by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasLocationPermission = it.values.any { granted -> granted }
+        if (it[Manifest.permission.ACCESS_FINE_LOCATION] == true) GpsService.update(app)
         dialogBlocked = it[Manifest.permission.ACCESS_FINE_LOCATION] != true &&
             activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
     }
@@ -142,6 +154,8 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     LifecycleStartEffect(hasLocationPermission) {
         hasLocationPermission = permissionGranted() // may have been granted in system settings
         if (hasLocationPermission) app.tracker.start()
+        // A Live Route left from before a restart starts getting Positions again.
+        GpsService.update(app)
         onStopOrDispose { app.tracker.stop() }
     }
 
@@ -246,6 +260,20 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     val units by app.settings.units.collectAsState()
     val mapSort by app.settings.mapSort.collectAsState()
     val openEntry = maps.find { it.id == openMapId }
+
+    val stopAsked by LiveChecks.stopAsked.collectAsState()
+    val live by LiveChecks.live.collectAsState()
+    live?.takeIf { stopAsked }?.let { l ->
+        StopNavigatingDialog(
+            onSaveAndStop = {
+                LiveChecks.stopAsked.value = false
+                // Kept if it couldn't be saved (the library says why), or another has started since.
+                scope.launch { if (saveAsLine(app.library, l.route).second.await() && LiveChecks.live.value?.id == l.id) LiveChecks.stop() }
+            },
+            onStop = { LiveChecks.stop() },
+            onDismiss = { LiveChecks.stopAsked.value = false },
+        )
+    }
 
     when {
         showSettings -> SettingsScreen(app.settings, onBack = { showSettings = false })

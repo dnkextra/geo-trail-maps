@@ -85,6 +85,10 @@ _Avoid_: Node, intersection
 A way someone could go between Stops, along Trails, going straight across any Off-trail parts.
 _Avoid_: Directions, path
 
+**Live Route**:
+A Route being navigated, with its progress, direction and reached Stops. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate".
+_Avoid_: Navigation, guidance, followed route
+
 **Stop**:
 A point a Route starts from, goes through, or ends at.
 _Avoid_: Waypoint, destination

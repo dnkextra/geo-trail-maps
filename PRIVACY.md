@@ -1,16 +1,16 @@
 # Privacy policy
 
-Geo Trail Maps — effective 9 November 2026
+Geo Trail Maps — effective 30 November 2026
 
 Geo Trail Maps has no accounts, analytics, advertising or crash reporting. The developer does not receive any data from the app.
 
 ## Location
 
-The app uses your device's location to show where you are on a map and, when you record, to build a track. Recording continues in the background until you stop it, with a notification shown if notifications are allowed for the app. Location is processed on your device and is never sent to the developer. Recorded tracks are stored like your other data (see below), so Android backup and files you export can include them.
+The app uses your device's location to show where you are on a map when you record, to build a track, and during a live route, to tell you when you leave it or get back on it. Recording and live routes continue in the background until you stop them, with a notification shown if notifications are allowed for the app. If the phone's motion sensor is available, the app may use it during a live route to notice when you start moving, so GPS can be used less. Location is processed on your device and is never sent to the developer. Recorded tracks are stored like your other data (see below), so Android backup and files you export can include them.
 
 ## Data stored on your device
 
-Imported maps, recorded tracks, features you add, and settings are stored in the app's private storage on your phone. They stay there until you delete them in the app or uninstall it.
+Imported maps, recorded tracks, features you add, the live route and your progress along it, a list of the last 50 live route events with their times and places, and settings are stored in the app's private storage on your phone. They stay there until you delete them in the app or uninstall it.
 
 If Android backup or device-to-device transfer is turned on in your phone's settings, Android may include this data in your Google backup or copy it to a new phone. Large maps can exceed Android's backup size limit and be left out.
 

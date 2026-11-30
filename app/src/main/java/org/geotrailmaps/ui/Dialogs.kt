@@ -44,12 +44,13 @@ fun ConfirmDeleteDialog(title: String? = null, text: String? = null, onDelete: (
     )
 }
 
-/** What a route can get wrong: shown once when Measure or Find route is first used, and under Settings. */
+/** What a route can get wrong: shown once when Measure or Navigate is first used, and under Settings. */
 const val ROUTE_NOTICE_TITLE = "When using a route, please keep in mind:"
 const val ROUTE_NOTICE_TEXT =
     "• The app doesn't account for real-world conditions or safety.\n" +
         "• Routes are based on map lines and may not be optimal or traversable.\n" +
-        "• Trail maps may be inaccurate, so distance estimates may also be inaccurate.\n\n" +
+        "• Trail maps may be inaccurate, so distance estimates may also be inaccurate.\n" +
+        "• Not feeling a buzz doesn't guarantee you're on the route. GPS, battery saving or your phone's settings can delay or stop it.\n\n" +
         "Please be discerning and stay safe!"
 
 /** The route notice. Only OK closes it, so it isn't dismissed unread by a stray tap. */
