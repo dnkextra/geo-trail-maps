@@ -16,12 +16,20 @@ import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.writeTextAtomically
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.track.GpsService
+import org.geotrailmaps.track.PausedRouteNotification
 import org.geotrailmaps.track.TrackRecorder
 import java.io.File
 import java.util.UUID
 
 /** The Live Route being navigated, and where someone is on it. */
-data class LiveNow(val id: String, val route: LiveRoute, val progress: LiveProgress = LiveProgress(), val gpsLostMuted: Boolean = false)
+data class LiveNow(
+    val id: String,
+    val route: LiveRoute,
+    val progress: LiveProgress = LiveProgress(),
+    val gpsLostMuted: Boolean = false,
+    /** Its progress stays as it is, and it doesn't buzz or need GPS. */
+    val paused: Boolean = false,
+)
 
 /** Something that happened, for the Recent list; [time] is the clock's, in epoch milliseconds. */
 data class RecentEvent(val time: Long, val text: String, val at: LatLon?)
@@ -34,6 +42,12 @@ data class RecentEvent(val time: Long, val text: String, val at: LatLon?)
 object LiveChecks {
     private val _live = MutableStateFlow<LiveNow?>(null)
     val live: StateFlow<LiveNow?> = _live
+
+    /** The Live Route, unless it's paused. */
+    private val following: LiveNow? get() = _live.value?.takeIf { !it.paused }
+
+    /** There's a Live Route, and it isn't paused. */
+    val navigating: Boolean get() = following != null
 
     private val _recent = MutableStateFlow<List<RecentEvent>>(emptyList())
     /** The last [MAX_RECENT] events, newest first. */
@@ -55,7 +69,7 @@ object LiveChecks {
     private val alertsFile get() = File(app.filesDir, "alerts.json")
     private val recentFile get() = File(app.filesDir, "recent-events.json")
     private var progressSavedAt = 0L
-    /** When the Live Route started, on the clock Positions use: older ones, held in a batch, aren't for it. */
+    /** When the Live Route started or was last resumed, on the clock Positions use: older ones, held in a batch, aren't for it. */
     private var startedAt = 0L
 
     private var lastUsable: CheckedPosition? = null
@@ -76,6 +90,7 @@ object LiveChecks {
         }
         val (id, route) = runCatching { routeFromJson(routeFile.readText()) }.getOrNull() ?: return
         _live.value = runCatching { liveFromJson(id, route, progressFile.readText()) }.getOrDefault(LiveNow(id, route))
+        if (!navigating) PausedRouteNotification.show(app)
     }
 
     /** Starts navigating [route], in place of any Live Route there is. */
@@ -83,9 +98,7 @@ object LiveChecks {
         val live = LiveNow(UUID.randomUUID().toString(), route)
         _live.value = live
         stopAsked.value = false
-        gps = GpsWatch(waitingSince = gps.waitingSince)
-        LiveNotifications.cancelGpsLost(app)
-        startedAt = SystemClock.elapsedRealtime()
+        startFollowing()
         // First, so if this one can't be saved, the last one doesn't come back instead.
         writeScope.launch { routeFile.delete() }
         save(routeFile) { routeToJson(live.id, route) }
@@ -93,11 +106,37 @@ object LiveChecks {
         GpsService.update(app)
     }
 
+    /** From now on: what Positions said before doesn't count, including having been still. */
+    private fun startFollowing() {
+        gps = GpsWatch(waitingSince = gps.waitingSince)
+        LiveNotifications.cancelGpsLost(app)
+        PausedRouteNotification.cancel(app)
+        startedAt = SystemClock.elapsedRealtime()
+        staying = null
+    }
+
+    fun pause() {
+        if (!navigating) return
+        gps = GpsWatch(waitingSince = gps.waitingSince)
+        LiveNotifications.cancelRoute(app)
+        // With no last Position, resuming is like after a restart, however short the pause.
+        change { it.copy(paused = true, progress = it.progress.copy(last = null)) }
+        PausedRouteNotification.show(app)
+    }
+
+    /** Only while the app is open, as GPS may need to start. */
+    fun resume() {
+        if (_live.value?.paused != true) return
+        startFollowing()
+        change { it.copy(paused = false) }
+    }
+
     fun stop() {
         _live.value = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
         LiveNotifications.cancelRoute(app)
+        PausedRouteNotification.cancel(app)
         writeScope.launch {
             routeFile.delete()
             progressFile.delete()
@@ -139,12 +178,24 @@ object LiveChecks {
     private var targetsFrom: TargetsFrom? = null
     private var allTargets: Map<String, Target> = emptyMap()
     private var alertProgress: Map<String, AlertProgress> = emptyMap()
+    /** Alerts only work while recording or navigating, and neither is happening. */
+    private var alertsWaiting = false
 
     /** The Alerts that can fire at [time] (by the clock): those on global layers, and the last opened map's own. */
     private fun targets(time: Long = System.currentTimeMillis()): Map<String, Target> {
         val alerts = _alerts.value
         // Nothing is loaded for Alerts unless they're used.
         if (!settings.value.alertsOn.value || alerts.isEmpty()) return emptyMap()
+        val track = TrackRecorder.state.value.takeIf { it.status == TrackRecorder.Status.RECORDING }
+        val waiting = settings.value.alertsOnlyDuring.value && track == null && !navigating
+        if (waiting && !alertsWaiting) {
+            // They all start again next time: where someone was before doesn't count.
+            alertProgress = emptyMap()
+            targetsFrom = null
+            saveAlerts()
+        }
+        alertsWaiting = waiting
+        if (waiting) return emptyMap()
         val library = library.value
         val margin = settings.value.routeMargin.value
         val map = settings.value.alertMap?.takeIf { library.get(it) != null }
@@ -167,8 +218,7 @@ object LiveChecks {
             if (before.any { (id, p) -> p.side != null && alertProgress[id]?.side != p.side }) saveAlerts()
         }
         // A track being recorded is always where you are.
-        val recording = TrackRecorder.state.value.takeIf { it.status == TrackRecorder.Status.RECORDING }?.trackId
-        return allTargets.filterKeys { id -> id != recording && alerts[id]?.canFire(time) == true }
+        return allTargets.filterKeys { id -> id != track?.trackId && alerts[id]?.canFire(time) == true }
     }
 
     /** Adds or changes a Feature's Alert, or (null) removes it. It starts again, so being there already doesn't fire. */
@@ -209,9 +259,16 @@ object LiveChecks {
         settings.value.setAlertsOn(on)
         alertProgress = emptyMap()
         targetsFrom = null // they all start again
-        if (_live.value == null) gps = GpsWatch(waitingSince = gps.waitingSince)
+        if (!navigating) gps = GpsWatch(waitingSince = gps.waitingSince)
         LiveNotifications.cancelGpsLost(app)
         saveAlerts()
+        GpsService.update(app)
+    }
+
+    fun setAlertsOnlyDuring(only: Boolean) {
+        settings.value.setAlertsOnlyDuring(only)
+        if (!navigating) gps = GpsWatch(waitingSince = gps.waitingSince)
+        LiveNotifications.cancelGpsLost(app)
         GpsService.update(app)
     }
 
@@ -248,7 +305,7 @@ object LiveChecks {
     }
 
     /** Whether Positions are needed for anything here. */
-    val active: Boolean get() = _live.value != null || alertsActive
+    val active: Boolean get() = navigating || alertsActive
 
     /** When the last usable Position was, on the same clock as [CheckedPosition.time]. */
     val lastUsableAt: Long? get() = lastUsable?.time
@@ -259,7 +316,7 @@ object LiveChecks {
     fun slowCheck(recording: Boolean): Long? {
         if (recording) return null
         val last = lastUsable
-        val progress = _live.value?.progress
+        val progress = following?.progress
         val onRoute = progress != null && progress.where != Where.BEFORE
         val targets = targets()
         return slowCheck(
@@ -267,12 +324,18 @@ object LiveChecks {
             onLiveRoute = onRoute,
             unsure = progress?.unsure == true || gps.owesBuzz || targets.keys.any { alertProgress[it]?.changingTo != null },
             distance = if (last == null || onRoute) null else listOfNotNull(
-                _live.value?.route?.line?.closest(last.at)?.distance,
+                following?.route?.line?.closest(last.at)?.distance,
                 distanceToEdge(targets.values.map { it.edge }, last.at),
             ).minOrNull(),
             stillMs = last?.let { l -> staying?.let { l.time - it.since } } ?: 0,
         )
     }
+
+    /** With Alerts alone, how long until the next check after one found nothing: see [org.geotrailmaps.live.failedCheckWait]. */
+    fun failedCheckWait(): Long = failedCheckWait(
+        distance = lastUsable?.let { last -> distanceToEdge(targets().values.map { it.edge }, last.at) },
+        sinceMs = lastUsable?.let { SystemClock.elapsedRealtime() - it.time } ?: 0,
+    )
 
     /** The motion sensor noticed movement. */
     fun moved() {
@@ -297,9 +360,10 @@ object LiveChecks {
     /** Reports GPS as lost if it has been for [limit] (once, until it's back); returns whether it has. */
     fun checkGpsLost(limit: Long): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (!gps.overdue(now, limit)) return false
+        // Its alarm can outlast what it was for, e.g. a route paused while recording.
+        if (!active || !gps.overdue(now, limit)) return false
         if (gps.lost) return true
-        val live = _live.value
+        val live = following
         val s = settings.value
         gps = gps.reported(now, canBuzz = live != null && s.buzzes(BuzzSwitch.LIVE_ROUTE).value && s.buzzes(BuzzSwitch.GPS_LOST).value && !live.gpsLostMuted)
         addRecent(listOf(RecentEvent(System.currentTimeMillis(), "GPS lost", lastUsable?.at)))
@@ -314,7 +378,7 @@ object LiveChecks {
         val last = usable.lastOrNull() ?: return
         if (gps.lost) {
             // Out of date now.
-            if (_live.value != null) LiveNotifications.cancelRoute(app)
+            if (navigating) LiveNotifications.cancelRoute(app)
             LiveNotifications.cancelGpsLost(app)
             addRecent(listOf(RecentEvent(clockTime(usable.first()), "GPS is back", usable.first().at)))
         }
@@ -343,7 +407,7 @@ object LiveChecks {
 
     /** Follows the Live Route, if there is one; returns its buzz, if any, and what happened. */
     private fun followRoute(usable: List<CheckedPosition>): Pair<Buzz?, List<RecentEvent>> {
-        val before = _live.value
+        val before = following
         if (before == null) {
             gps = gps.buzzedBack()
             return null to emptyList()
@@ -396,7 +460,11 @@ object LiveChecks {
     /** Positions use a clock that isn't the time of day. */
     private fun clockTime(p: CheckedPosition) = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - p.time)
 
-    private fun buzz(buzzes: List<Buzz>) = app.buzz(buzzes, settings.value.buzzes(BuzzSwitch.ON_SILENT).value)
+    private fun buzz(buzzes: List<Buzz>) = app.buzz(
+        buzzes,
+        onSilent = settings.value.buzzes(BuzzSwitch.ON_SILENT).value,
+        sound = settings.value.buzzes(BuzzSwitch.SOUND).value,
+    )
 
     /** [events] are newest first. */
     private fun addRecent(events: List<RecentEvent>) {

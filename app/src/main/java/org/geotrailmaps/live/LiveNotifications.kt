@@ -13,16 +13,22 @@ import org.geotrailmaps.track.openAppIntent
 /** A Live Route's state, and its distance: what's left, or how far away the route is. */
 data class LiveStatus(val label: String, val distance: Double?, val distanceLabel: String) {
     val off get() = label == OFF_ROUTE
+    val paused get() = label == PAUSED
 
     fun value(units: Units) = if (distance == null) "Waiting for GPS" else "${Formats.distance(distance, units)} $distanceLabel"
 
     companion object {
         const val OFF_ROUTE = "Off route"
+        const val PAUSED = "Route paused"
     }
 }
 
 /** [me] is the latest Position, if there is one. */
 fun LiveNow.status(me: LatLon?): LiveStatus {
+    if (paused) {
+        return if (progress.where == Where.BEFORE) LiveStatus(LiveStatus.PAUSED, route.line.length, "in all")
+        else LiveStatus(LiveStatus.PAUSED, progress.remaining(route), "left")
+    }
     fun away() = me?.let { route.line.closest(it)?.distance }
     return when (progress.where) {
         Where.BEFORE -> LiveStatus("Navigating", away(), "to the route")

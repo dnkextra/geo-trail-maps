@@ -165,19 +165,24 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 val on by settings.buzzes(b).collectAsState()
                 ListItem(
                     headlineContent = { Text(b.label) },
-                    supportingContent = if (b == BuzzSwitch.ON_SILENT) ({ Text("Your phone's own settings can still block buzzes") }) else null,
+                    supportingContent = when (b) {
+                        BuzzSwitch.SOUND -> ({ Text("Uses your notification volume. No sound on silent, vibrate or Do Not Disturb.") })
+                        BuzzSwitch.ON_SILENT -> ({ Text("Your phone's own settings can still block buzzes") })
+                        else -> null
+                    },
                     trailingContent = { Switch(checked = on, onCheckedChange = null) },
                     modifier = Modifier.toggleable(on, role = Role.Switch) { settings.setBuzzes(b, it) },
                 )
             }
             val context = LocalContext.current
             val onSilent by settings.buzzes(BuzzSwitch.ON_SILENT).collectAsState()
+            val sound by settings.buzzes(BuzzSwitch.SOUND).collectAsState()
             ListItem(
                 headlineContent = { Text("Try the buzzes") },
                 supportingContent = {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (b in Buzz.entries) OutlinedButton(
-                            onClick = { context.buzz(listOf(b), onSilent) },
+                            onClick = { context.buzz(listOf(b), onSilent, sound) },
                             modifier = Modifier.semantics { contentDescription = "Try the ${b.label} buzz" },
                         ) { Text(b.label) }
                     }

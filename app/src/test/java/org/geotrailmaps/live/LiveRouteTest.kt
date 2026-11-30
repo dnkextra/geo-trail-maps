@@ -365,6 +365,17 @@ class LiveRouteTest {
     }
 
     @Test
+    fun resumingFurtherAlongIsNotAChangedCourse() {
+        val on = follow(straight, walk(0 to 0, 300 to 0)).first
+        // As it is after a pause, even one too short to be a break between Positions.
+        val (resumed, events) = follow(straight, walk(700 to 0, 750 to 0, from = on.last!!.time + 20_000), on.copy(last = null))
+        assertEquals(emptyList<LiveEvent>(), events.kinds() - LiveEvent.REACHED_STOP)
+        assertEquals(1, resumed.direction)
+        assertEquals(750.0, resumed.along, 2.0)
+        assertTrue("not walked while paused", resumed.walked.none { 500.0 in it.from..it.to })
+    }
+
+    @Test
     fun gapsHaveNoLengthAndAreNotOnTheRoute() {
         fun part(a: Int, b: Int) = RoutePart(listOf(at(a.toDouble(), 0.0), at(b.toDouble(), 0.0)), onTrail = true)
         val gap = LiveRoute(listOf(part(0, 500), part(5_000, 5_500)), listOf(0.0, 1_000.0))

@@ -33,6 +33,7 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
     JSONObject()
         .put("id", live.id)
         .put("gpsLostMuted", live.gpsLostMuted)
+        .put("paused", live.paused)
         .put("where", p.where.name)
         .put("along", p.along)
         .put("direction", p.direction)
@@ -62,7 +63,7 @@ internal fun liveFromJson(id: String, route: LiveRoute, text: String): LiveNow {
         arrived = o.getBoolean("arrived"),
         wayBack = o.optJSONObject("wayBack")?.let { WayBack(partsFromJson(it.getJSONArray("parts")), it.getDouble("rejoinAt")) },
     )
-    return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"))
+    return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"), o.optBoolean("paused"))
 }
 
 /** Alerts by Feature id, each with the side of its edge someone was last on. */

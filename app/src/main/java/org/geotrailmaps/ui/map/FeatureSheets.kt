@@ -521,7 +521,8 @@ fun FeatureEditSheet(
             if (onAlert != null) {
                 val alerts by LiveChecks.alerts.collectAsState()
                 val alertsOn by settings.alertsOn.collectAsState()
-                AlertRow(alerts[feature.id], alertsOn) { close(); onAlert() }
+                val onlyDuring by settings.alertsOnlyDuring.collectAsState()
+                AlertRow(alerts[feature.id], alertsOn, onlyDuring) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(

@@ -27,7 +27,17 @@ class GpsTimingTest {
         assertNull(check(distance = 3_900.0))
         assertEquals(123_000.0, check(distance = 4_100.0)!!.toDouble(), 1.0)
         assertEquals(5 * minute, check(distance = 10_000.0))
-        assertEquals(30 * minute, check(distance = 500_000.0))
+        assertEquals(30 * minute, check(distance = 299_000.0))
+        assertEquals(120 * minute, check(distance = 300_000.0))
+        assertEquals(120 * minute, check(distance = 5_000_000.0))
+    }
+
+    @Test
+    fun failedChecksOnlyWaitLongerWhileStillVeryFarAway() {
+        assertEquals("never found", 10 * minute, failedCheckWait(null, 0))
+        assertEquals(10 * minute, failedCheckWait(299_000.0, 0))
+        assertEquals(120 * minute, failedCheckWait(500_000.0, 60 * minute))
+        assertEquals("could be closer now", 10 * minute, failedCheckWait(500_000.0, 120 * minute))
     }
 
     @Test
@@ -35,7 +45,8 @@ class GpsTimingTest {
         assertNull(check(distance = 100.0, still = 5 * minute - 1))
         assertEquals(10 * minute, check(distance = 100.0, still = 5 * minute))
         assertEquals(10 * minute, check(distance = 10_000.0, still = 5 * minute))
-        assertEquals(30 * minute, check(distance = 500_000.0, still = 5 * minute))
+        assertEquals(30 * minute, check(distance = 200_000.0, still = 5 * minute))
+        assertEquals(120 * minute, check(distance = 500_000.0, still = 5 * minute))
     }
 
     @Test

@@ -42,7 +42,7 @@ private fun trackText(units: Units) = TrackRecorder.state.value.let { Formats.di
 internal fun Context.ongoingNotification(): Notification {
     val units = Settings(this).units.value
     val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
-    val live = LiveChecks.live.value?.status(LiveChecks.lastUsablePosition)
+    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition)
         ?.let { "${it.label} · ${it.value(units)}" }
     val alerts = LiveChecks.alertsActive
     // The first of these running is the title, and the rest go under it.
@@ -56,6 +56,8 @@ internal fun Context.ongoingNotification(): Notification {
         actions = listOfNotNull(
             RecordingActionReceiver.PAUSE.takeIf { recording },
             RecordingActionReceiver.STOP.takeIf { recording },
+            // While recording, Pause pauses that, and there is no room for both.
+            RecordingActionReceiver.PAUSE_ROUTE.takeIf { live != null && !recording },
             MainActivity.STOP_NAVIGATING.takeIf { live != null },
             RecordingActionReceiver.ALERTS_OFF.takeIf { alerts },
             // Android shows three.
@@ -82,7 +84,7 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
                     PendingIntent.FLAG_IMMUTABLE,
                 )
                 val label = when (action) {
-                    RecordingActionReceiver.PAUSE -> "Pause"
+                    RecordingActionReceiver.PAUSE, RecordingActionReceiver.PAUSE_ROUTE -> "Pause"
                     RecordingActionReceiver.STOP -> "Stop recording"
                     RecordingActionReceiver.ALERTS_OFF -> "Alerts off"
                     else -> "Stop navigating"
@@ -109,6 +111,22 @@ internal object PausedNotification {
     fun cancel(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)
 }
 
+/** The same for a paused Live Route. */
+internal object PausedRouteNotification {
+    private const val ID = 6
+
+    fun show(context: Context) {
+        val status = LiveChecks.live.value?.status(null) ?: return
+        context.gpsChannel()
+        context.getSystemService(NotificationManager::class.java).notify(
+            ID,
+            context.gpsNotification(status.label, status.value(Settings(context).units.value), ongoing = false, listOf(MainActivity.STOP_NAVIGATING)),
+        )
+    }
+
+    fun cancel(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)
+}
+
 /** Pause, Stop and Alerts off from the notification. Stop ends the recording, as in the app. */
 class RecordingActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -118,6 +136,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
             try {
                 when (intent.action) {
                     PAUSE -> TrackRecorder.pause(app)
+                    PAUSE_ROUTE -> LiveChecks.pause()
                     ALERTS_OFF -> LiveChecks.setAlertsOn(false)
                     STOP -> {
                         val stopped = TrackRecorder.stop(app)
@@ -133,6 +152,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
 
     companion object {
         const val PAUSE = "org.geotrailmaps.PAUSE_TRACK"
+        const val PAUSE_ROUTE = "org.geotrailmaps.PAUSE_ROUTE"
         const val STOP = "org.geotrailmaps.STOP_TRACK"
         const val ALERTS_OFF = "org.geotrailmaps.ALERTS_OFF"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

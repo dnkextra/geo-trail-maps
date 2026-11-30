@@ -170,12 +170,26 @@ class Settings(context: Context) {
         _alertsOn.value = value
     }
 
+    private val _alertsOnlyDuring = MutableStateFlow(prefs.getBoolean("alertsOnlyDuring", false))
+    /** Alerts only work while recording or navigating (not paused), so they never use GPS by themselves. */
+    val alertsOnlyDuring: StateFlow<Boolean> = _alertsOnlyDuring
+
+    fun setAlertsOnlyDuring(value: Boolean) {
+        prefs.edit { putBoolean("alertsOnlyDuring", value) }
+        _alertsOnlyDuring.value = value
+    }
+
+    /** Whether how Alerts use battery has been explained: see AlertBatteryDialog. */
+    var alertBatteryShown: Boolean
+        get() = prefs.getBoolean("alertBatteryShown", false)
+        set(value) = prefs.edit { putBoolean("alertBatteryShown", value) }
+
     /** The last map opened, whose own Alerts work; unlike [lastOpenMap], kept when it's closed. */
     var alertMap: String?
         get() = prefs.getString("alertMap", null)
         set(value) = prefs.edit { putString("alertMap", value) }
 
-    private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, true)) }
+    private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, it.default)) }
 
     fun buzzes(switch: BuzzSwitch): StateFlow<Boolean> = buzzSwitches.getValue(switch)
 
@@ -191,9 +205,10 @@ class Settings(context: Context) {
 const val DEFAULT_MARGIN_M = 25
 
 /** What buzzes, in Settings. [key] is what it's stored under. */
-enum class BuzzSwitch(val key: String, val label: String) {
+enum class BuzzSwitch(val key: String, val label: String, val default: Boolean = true) {
     LIVE_ROUTE("buzzLiveRoute", "Live route"),
     ALERTS("buzzAlerts", "Alerts"),
     GPS_LOST("buzzGpsLost", "GPS lost"),
+    SOUND("buzzSound", "Play a sound with each buzz", default = false),
     ON_SILENT("buzzOnSilent", "Buzz on silent / Do Not Disturb"),
 }

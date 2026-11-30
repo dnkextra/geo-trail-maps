@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -252,6 +254,7 @@ fun LiveStatusRow(
     track: TrackRecorder.State?,
     units: Units,
     onOpenRoute: () -> Unit,
+    onPauseResume: () -> Unit,
     onOpenTrack: () -> Unit,
 ) {
     val recording = track?.status == TrackRecorder.Status.RECORDING
@@ -267,12 +270,10 @@ fun LiveStatusRow(
     val labelStyle = MaterialTheme.typography.labelMedium
     val valueStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // The padding, icon and the gap after it.
-        val room = with(LocalDensity.current) { (maxWidth / 2 - 52.dp).toPx() }
-        val short = track != null && (
-            listOf(status.label, trackLabel).any { measurer.measure(it, labelStyle).size.width > room } ||
-                listOfNotNull(status.value(units), trackValue).any { measurer.measure(it, valueStyle).size.width > room }
-            )
+        // Without the padding, icon and the gap after it, and the other half or Pause.
+        val room = with(LocalDensity.current) { ((if (track != null) maxWidth / 2 else maxWidth - 52.dp) - 52.dp).toPx() }
+        val short = listOfNotNull(status.label, trackLabel.takeIf { track != null }).any { measurer.measure(it, labelStyle).size.width > room } ||
+            listOfNotNull(status.value(units), trackValue).any { measurer.measure(it, valueStyle).size.width > room }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             val (back, front) = liveColors(status)
             StatusHalf(
@@ -280,7 +281,18 @@ fun LiveStatusRow(
                 if (short && status.distance != null) Formats.distance(status.distance, units) else status.value(units),
                 !short, "Open live route", onOpenRoute, Modifier.weight(1f).background(back), front,
             )
-            if (track != null) {
+            if (track == null) {
+                // As in the recording bar. With both, there's only room for it in the details.
+                Box(Modifier.fillMaxHeight().background(back).padding(end = 4.dp), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = onPauseResume) {
+                        Icon(
+                            if (status.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            if (status.paused) "Resume route" else "Pause route",
+                            tint = front,
+                        )
+                    }
+                }
+            } else {
                 StatusHalf(
                     Icons.Filled.FiberManualRecord, if (recording) MapStyle.recordingTrack else MaterialTheme.colorScheme.outline, trackLabel,
                     if (short) Formats.distance(track.distance, units) else trackValue.orEmpty(),
@@ -333,9 +345,10 @@ fun LiveChip(status: LiveStatus, units: Units) {
     }
 }
 
-/** Background and text: orange when off the route. */
+/** Background and text: orange when off the route, and grey when paused. */
 @Composable
 private fun liveColors(status: LiveStatus): Pair<Color, Color> = when {
+    status.paused -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurface
     !status.off -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
     isSystemInDarkTheme() -> MapStyle.offRouteDark to MapStyle.offRouteLight
     else -> MapStyle.offRouteLight to MapStyle.offRouteText
@@ -350,6 +363,7 @@ fun LiveRouteSheet(
     units: Units,
     /** Why a way back can't be found from here; null if it can. */
     noWayBack: String?,
+    onPauseResume: () -> Unit,
     onFindWayBack: () -> Unit,
     onRemoveWayBack: () -> Unit,
     onMute: (Boolean) -> Unit,
@@ -372,7 +386,7 @@ fun LiveRouteSheet(
                     Text("${status.label} · ${status.value(units)}", style = MaterialTheme.typography.titleMedium)
                     val length = Formats.distance(route.line.length, units)
                     Text(
-                        when (progress.where) {
+                        if (live.paused) "It won't buzz, and your progress won't change until you resume." else when (progress.where) {
                             Where.BEFORE -> "$length in all. It won't buzz until you reach it."
                             Where.ON -> "$length in all"
                             else -> "${Formats.distance(progress.remaining(route), units)} of $length left from where you left it"
@@ -381,7 +395,8 @@ fun LiveRouteSheet(
                     )
                 }
             }
-            if (progress.where == Where.OFF) {
+            OutlinedButton(onClick = onPauseResume, modifier = Modifier.fillMaxWidth()) { Text(if (live.paused) "Resume" else "Pause") }
+            if (!live.paused && progress.where == Where.OFF) {
                 Button(onClick = onFindWayBack, enabled = noWayBack == null, modifier = Modifier.fillMaxWidth()) { Text("Find way back") }
                 if (noWayBack != null) Text(noWayBack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -452,7 +467,7 @@ fun ReplaceLiveRouteDialog(onReplace: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Replace the live route?") },
-        text = { Text("You're already navigating a route. Starting this one removes it and your progress along it.") },
+        text = { Text("You already have a live route. Starting this one removes it and your progress along it.") },
         confirmButton = { TextButton(onClick = onReplace) { Text("Replace") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

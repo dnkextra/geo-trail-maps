@@ -22,9 +22,19 @@ fun slowCheck(recording: Boolean, onLiveRoute: Boolean, unsure: Boolean, distanc
     if (onLiveRoute) return if (stillMs >= STILL_ON_ROUTE_MS) STILL_ON_ROUTE_CHECK_MS else null
     if (distance == null) return null
     // Android can be a minute or more late for a check, so a short wait isn't worth the risk.
-    val far = (distance / FASTEST_M_PER_S * 1000).toLong().coerceAtMost(MAX_CHECK_MS).takeIf { it >= MIN_CHECK_MS }
+    val longest = if (distance >= VERY_FAR_M) VERY_FAR_CHECK_MS else MAX_CHECK_MS
+    val far = (distance / FASTEST_M_PER_S * 1000).toLong().coerceAtMost(longest).takeIf { it >= MIN_CHECK_MS }
     val still = if (stillMs >= STILL_MS) STILL_CHECK_MS else null
     return listOfNotNull(far, still).maxOrNull()
+}
+
+/**
+ * With Alerts alone, how long until the next check after one found nothing. The last usable
+ * Position was [sinceMs] ago, [distance] from the closest edge: they could have come closer since.
+ */
+fun failedCheckWait(distance: Double?, sinceMs: Long): Long {
+    val atLeast = (distance ?: 0.0) - sinceMs / 1000.0 * FASTEST_M_PER_S
+    return if (atLeast >= VERY_FAR_M) VERY_FAR_CHECK_MS else NO_GPS_CHECK_MS
 }
 
 /** Whether GPS is giving usable Positions. The times it's off on purpose, between slow checks, don't count. */
@@ -66,7 +76,7 @@ data class GpsWatch(
 
 /** How long without a usable Position before GPS counts as lost. */
 const val LOST_MS = 5 * 60_000L
-/** With Alerts alone, how long a check tries for, and how long until the next if it finds nothing. */
+/** With Alerts alone, how long a check tries for, and (unless very far away) how long until the next if it finds nothing. */
 const val CHECK_TRY_MS = 60_000L
 const val NO_GPS_CHECK_MS = 10 * 60_000L
 private const val STILL_CHECK_MS = 10 * 60_000L
@@ -80,3 +90,6 @@ private const val MIN_CHECK_MS = 2 * 60_000L
 /** 120 km/h. */
 private const val FASTEST_M_PER_S = 120 / 3.6
 private const val MAX_CHECK_MS = 30 * 60_000L
+/** About 190 miles: over 2 hours away by road, though not by plane. */
+private const val VERY_FAR_M = 300_000.0
+private const val VERY_FAR_CHECK_MS = 2 * 60 * 60_000L

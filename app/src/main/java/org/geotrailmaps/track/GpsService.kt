@@ -25,10 +25,10 @@ import android.os.IBinder
 import android.os.SystemClock
 import org.geotrailmaps.App
 import org.geotrailmaps.geo.LatLon
+import org.geotrailmaps.live.BuzzSound
 import org.geotrailmaps.live.CHECK_TRY_MS
 import org.geotrailmaps.live.CheckedPosition
 import org.geotrailmaps.live.LOST_MS
-import org.geotrailmaps.live.NO_GPS_CHECK_MS
 import org.geotrailmaps.live.LiveChecks
 
 /**
@@ -76,7 +76,7 @@ class GpsService : Service(), LocationListener {
     }
 
     /** Nothing but Alerts needs GPS, so if a check finds nothing it's turned off until the next. */
-    private val alertsAlone get() = LiveChecks.live.value == null && TrackRecorder.state.value.status != TrackRecorder.Status.RECORDING
+    private val alertsAlone get() = !LiveChecks.navigating && TrackRecorder.state.value.status != TrackRecorder.Status.RECORDING
 
     /** How long without a usable Position means GPS is lost. */
     private val lostLimit get() = if (shortCheck) CHECK_TRY_MS else LOST_MS
@@ -226,7 +226,7 @@ class GpsService : Service(), LocationListener {
         if (!needed()) return update(this) // e.g. the last Alert's time is up
         if (gpsOn) {
             if (LiveChecks.checkGpsLost(lostLimit) && alertsAlone) {
-                turnOff(until = SystemClock.elapsedRealtime() + NO_GPS_CHECK_MS)
+                turnOff(until = SystemClock.elapsedRealtime() + LiveChecks.failedCheckWait())
                 checkFailed = true
             }
             setAlarm()
@@ -281,6 +281,9 @@ class GpsService : Service(), LocationListener {
             val service = running
             when {
                 starting -> {} // it checks what it's needed for once it has
+                // Stopping would cut off a sound, e.g. the last Alert's.
+                !needed() && service != null && BuzzSound.endsAt > SystemClock.elapsedRealtime() ->
+                    service.handler.postDelayed({ update(service) }, BuzzSound.endsAt - SystemClock.elapsedRealtime())
                 !needed() -> {
                     running = null
                     context.stopService(Intent(context, GpsService::class.java))

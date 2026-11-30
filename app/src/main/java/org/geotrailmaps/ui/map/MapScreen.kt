@@ -601,6 +601,22 @@ private fun MapContent(
         revealRoute = true
     }
 
+    fun pauseOrResumeRoute() {
+        when {
+            live?.paused != true -> {
+                LiveChecks.pause()
+                showMessage("Route paused. It won't buzz until you resume.")
+            }
+            !recordingControls.hasPreciseLocation() -> recordingControls.askForPreciseLocation("Navigating")
+            else -> {
+                recordingControls.askToNotify()
+                LiveChecks.resume()
+                if (locationOn) showMessage("Route resumed.")
+                else showMessage("Route resumed. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
+            }
+        }
+    }
+
     fun saveLiveRoute() {
         val l = live ?: return
         val (line, saved) = saveAsLine(session.library, l.route)
@@ -825,11 +841,11 @@ private fun MapContent(
         if (planning && fromMeChosen == null) chooseFromMe(onMap)
         if (routeStart?.let { Geodesy.distance(it, me) < ROUTE_START_M } != true) routeStart = me
     }
-    // Back on the route, or it was stopped: there's no need for a way back.
-    LaunchedEffect(findingBack, live?.id, live?.progress?.where) {
-        if (!findingBack || live?.progress?.where == Where.OFF) return@LaunchedEffect
+    // Back on the route, or it was paused (here or in the notification) or stopped: there's no need for a way back.
+    LaunchedEffect(findingBack, live?.id, live?.paused, live?.progress?.where) {
+        if (!findingBack || live?.paused == false && live?.progress?.where == Where.OFF) return@LaunchedEffect
         closeTools()
-        if (live != null) showMessage("You're back on the route.")
+        if (live?.paused == false) showMessage("You're back on the route.")
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {
@@ -1133,6 +1149,7 @@ private fun MapContent(
                             track = recording.takeIf { recordingHere },
                             units = units,
                             onOpenRoute = { showLive = true },
+                            onPauseResume = { pauseOrResumeRoute() },
                             onOpenTrack = { recording.trackId?.let { openEditor(it) } },
                         )
                     } else if (recordingHere) {
@@ -1478,15 +1495,18 @@ private fun MapContent(
     if (showAlerts) {
         val alerts by LiveChecks.alerts.collectAsState()
         val alertsOn by settings.alertsOn.collectAsState()
+        val onlyDuring by settings.alertsOnlyDuring.collectAsState()
         val recent by LiveChecks.recent.collectAsState()
         // All the global ones, not only those on this map. A global layer's features on this map are in both.
         val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
         AlertsScreen(
             on = alertsOn,
+            onlyDuring = onlyDuring,
             alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
             recent = recent,
             units = units,
             onTurn = recordingControls::setAlertsOn,
+            onTurnOnlyDuring = LiveChecks::setAlertsOnlyDuring,
             onTurnAlert = { a, on ->
                 // One whose time is up needs a new time first.
                 if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
@@ -1515,6 +1535,8 @@ private fun MapContent(
                 myLatLon == null -> "Waiting for GPS…"
                 else -> null
             },
+            // Closed first, as it would cover the message.
+            onPauseResume = { showLive = false; pauseOrResumeRoute() },
             onFindWayBack = { findWayBack() },
             onRemoveWayBack = { LiveChecks.setWayBack(null) },
             onMute = LiveChecks::setGpsLostMuted,
