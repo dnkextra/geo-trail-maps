@@ -44,7 +44,7 @@ fun ConfirmDeleteDialog(title: String? = null, text: String? = null, onDelete: (
     )
 }
 
-/** What a route can get wrong: shown once when Navigate is first used, and under Settings. */
+/** What a route can get wrong: shown once when Measure or Find route is first used, and under Settings. */
 const val ROUTE_NOTICE_TITLE = "When using a route, please keep in mind:"
 const val ROUTE_NOTICE_TEXT =
     "• The app doesn't account for real-world conditions or safety.\n" +

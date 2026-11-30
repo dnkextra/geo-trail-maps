@@ -112,7 +112,7 @@ class MapViewport(val pageWidth: Float, val pageHeight: Float) {
 
     /**
      * Called as the bars are measured. Re-fits only during the first layout; later changes
-     * (e.g. switching to the Navigate panel) leave the map where it is.
+     * (e.g. switching to the Measure panel) leave the map where it is.
      */
     fun setInsets(top: Float = insetTop, bottom: Float = insetBottom, keepCenter: Boolean = false) {
         val keep = if (keepCenter && size != IntSize.Zero) center else null

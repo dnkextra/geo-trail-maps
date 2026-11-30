@@ -504,8 +504,8 @@ fun FeatureEditSheet(
                         Text(
                             when {
                                 trailByLayer -> "Its layer is used for trail distance."
-                                on -> "Counts when you navigate along trails, even while it's hidden."
-                                else -> "Count it when you navigate along trails."
+                                on -> "Counts when you find or measure a route, even while it's hidden."
+                                else -> "Count it when you find or measure a route."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -936,7 +936,7 @@ fun FeatureListSheet(
             title = { Text("Trail distance") },
             text = {
                 Column {
-                    Text("Lines in the ticked folders count as trails when you navigate along trails.")
+                    Text("Lines in the ticked folders count as trails when you find or measure a route.")
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         for ((folder, count) in folders) {
