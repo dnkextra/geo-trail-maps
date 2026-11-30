@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.Formats
@@ -50,6 +51,7 @@ import org.geotrailmaps.track.TrackRecorder
 import android.location.Location
 import org.geotrailmaps.ui.map.RecordingBar
 import org.geotrailmaps.ui.map.rememberRecordingControls
+import org.geotrailmaps.ui.map.AlertEditing
 import org.geotrailmaps.ui.map.FeatureEditSheet
 import org.geotrailmaps.ui.map.SwitchTrackDialog
 import org.geotrailmaps.ui.map.FeatureIcon
@@ -110,6 +112,8 @@ fun TracksScreen(
         if (recording.status == TrackRecorder.Status.IDLE) switchingTo = null
     }
     var editingId by remember { mutableStateOf<String?>(null) }
+    /** Whose Alert is being edited. */
+    var alertFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<Feature?>(null) }
     var exportingTrack by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -179,6 +183,7 @@ fun TracksScreen(
                 item(key = "layer-${layer.id}") {
                     LayerHeader(layer, inLayer.size) {
                         deleting = "Delete \"${layer.name}\" and its ${countText(inLayer.size)} from every map? This can't be undone. Export anything you want to keep first." to {
+                            LiveChecks.featuresDeleted(inLayer.map { it.id })
                             library.updateGlobal { it.removeLayer(layer.id) }
                         }
                     }
@@ -199,6 +204,7 @@ fun TracksScreen(
                         onExport = { exportingTrack = f.id },
                         onDelete = {
                             deleting = deleteQuestion(f, f.id == recording.trackId) to {
+                                LiveChecks.featuresDeleted(listOf(f.id))
                                 library.updateGlobal { it.removeFeature(f.id) }
                             }
                         },
@@ -209,6 +215,7 @@ fun TracksScreen(
         }
     }
 
+    AlertEditing(features.find { it.id == alertFor }, everywhere = true, settings, controls) { alertFor = null }
     features.find { it.id == editingId }?.let { f ->
         val layer = global.layers.find { it.id == f.layerId }
         FeatureEditSheet(
@@ -218,6 +225,8 @@ fun TracksScreen(
             layerName = layer?.name,
             // Navigating needs a map to navigate on.
             onNavigate = null,
+            // Not for a track being recorded: it's always where you are.
+            onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
             onContinueTrack = if (canContinue(f, recording.trackId)) ({ requestContinue(f) }) else null,
             trailByLayer = Trails.byLayer(f, layer),
             onTrail = if (f.type == FeatureType.LINE) ({ on -> library.updateGlobal { d -> d.withFeature(f.id) { it.copy(trail = on) } } }) else null,
@@ -231,6 +240,7 @@ fun TracksScreen(
                 }
             },
             onDelete = {
+                LiveChecks.featuresDeleted(listOf(f.id))
                 library.updateGlobal { it.removeFeature(f.id) }
             },
             onDismiss = { editingId = null },

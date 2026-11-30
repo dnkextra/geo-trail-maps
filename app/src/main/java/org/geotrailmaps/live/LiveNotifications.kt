@@ -40,19 +40,29 @@ fun LiveNow.status(me: LatLon?): LiveStatus {
 internal object LiveNotifications {
     private const val CHANNEL = "events"
     private const val ROUTE_ID = 3
+    private const val ALERT_ID = 4
+    private const val GPS_LOST_ID = 5
 
     /** Something happened on the Live Route; replaces the last one, as it's out of date. */
     fun route(context: Context, text: String) = notify(context, ROUTE_ID, text)
 
     fun cancelRoute(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ROUTE_ID)
 
-    private fun notify(context: Context, id: Int, text: String) {
+    /** An Alert fired: one for arriving at each Feature, and one for leaving it ([tag]). */
+    fun alert(context: Context, tag: String, text: String) = notify(context, ALERT_ID, text, tag)
+
+    /** With Alerts alone, GPS isn't working. */
+    fun gpsLost(context: Context) = notify(context, GPS_LOST_ID, "Alerts can't tell where you are")
+
+    fun cancelGpsLost(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(GPS_LOST_ID)
+
+    private fun notify(context: Context, id: Int, text: String, tag: String? = null) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Live routes", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, "Live routes and alerts", NotificationManager.IMPORTANCE_LOW),
         )
         notifications.notify(
-            id,
+            tag, id,
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification_track)
                 .setContentTitle(text)

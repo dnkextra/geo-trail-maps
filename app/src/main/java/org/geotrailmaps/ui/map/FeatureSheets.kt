@@ -138,6 +138,7 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.ui.ConfirmDeleteDialog
 import org.geotrailmaps.ui.RenameDialog
 import org.geotrailmaps.ui.theme.MapStyle
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.TrackRecorder
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -342,6 +343,8 @@ fun FeatureEditSheet(
     onDismiss: () -> Unit,
     /** For tracks: their stats, controls and actions; null for anything else. */
     track: TrackSheet? = null,
+    /** Opens its Alert's editor; null hides it. */
+    onAlert: (() -> Unit)? = null,
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
     val nameCounts by settings.nameCounts.collectAsState()
@@ -514,6 +517,11 @@ fun FeatureEditSheet(
                     }
                     Switch(checked = on, onCheckedChange = null, enabled = !trailByLayer)
                 }
+            }
+            if (onAlert != null) {
+                val alerts by LiveChecks.alerts.collectAsState()
+                val alertsOn by settings.alertsOn.collectAsState()
+                AlertRow(alerts[feature.id], alertsOn) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(

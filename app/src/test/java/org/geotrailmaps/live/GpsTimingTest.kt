@@ -66,10 +66,9 @@ class GpsTimingTest {
     }
 
     @Test
-    fun lostBuzzesAtMostEveryHalfHourAndIsReportedOnce() {
+    fun lostBuzzesAtMostEveryHalfHour() {
         val lost = GpsWatch().turnedOn(0).reported(5 * minute, canBuzz = true)
         assertEquals(5 * minute, lost.buzzedAt)
-        assertFalse("already reported", lost.overdue(60 * minute, LOST_MS))
         val again = lost.usable(10 * minute).reported(20 * minute, canBuzz = true)
         assertEquals(5 * minute, again.buzzedAt)
         assertEquals(40 * minute, again.usable(30 * minute).reported(40 * minute, canBuzz = true).buzzedAt)

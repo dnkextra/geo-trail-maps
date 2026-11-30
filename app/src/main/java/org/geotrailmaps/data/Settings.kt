@@ -161,6 +161,20 @@ class Settings(context: Context) {
         _routeMargin.value = value
     }
 
+    private val _alertsOn = MutableStateFlow(prefs.getBoolean("alertsOn", false))
+    /** The main switch for every Alert. */
+    val alertsOn: StateFlow<Boolean> = _alertsOn
+
+    fun setAlertsOn(value: Boolean) {
+        prefs.edit { putBoolean("alertsOn", value) }
+        _alertsOn.value = value
+    }
+
+    /** The last map opened, whose own Alerts work; unlike [lastOpenMap], kept when it's closed. */
+    var alertMap: String?
+        get() = prefs.getString("alertMap", null)
+        set(value) = prefs.edit { putString("alertMap", value) }
+
     private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, true)) }
 
     fun buzzes(switch: BuzzSwitch): StateFlow<Boolean> = buzzSwitches.getValue(switch)
@@ -179,6 +193,7 @@ const val DEFAULT_MARGIN_M = 25
 /** What buzzes, in Settings. [key] is what it's stored under. */
 enum class BuzzSwitch(val key: String, val label: String) {
     LIVE_ROUTE("buzzLiveRoute", "Live route"),
+    ALERTS("buzzAlerts", "Alerts"),
     GPS_LOST("buzzGpsLost", "GPS lost"),
     ON_SILENT("buzzOnSilent", "Buzz on silent / Do Not Disturb"),
 }

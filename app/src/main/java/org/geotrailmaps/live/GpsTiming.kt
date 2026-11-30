@@ -46,7 +46,7 @@ data class GpsWatch(
 
     fun usable(time: Long) = copy(waitingSince = time, lost = false, backAt = if (owesBuzz && backAt == null) time else backAt)
 
-    fun overdue(now: Long, limit: Long) = !lost && waitingSince != null && now - waitingSince >= limit
+    fun overdue(now: Long, limit: Long) = waitingSince != null && now - waitingSince >= limit
 
     /** Reported lost at [now]. It buzzes ([buzzedAt] is [now]) if [canBuzz] and it hasn't lately. */
     fun reported(now: Long, canBuzz: Boolean): GpsWatch {
@@ -66,6 +66,9 @@ data class GpsWatch(
 
 /** How long without a usable Position before GPS counts as lost. */
 const val LOST_MS = 5 * 60_000L
+/** With Alerts alone, how long a check tries for, and how long until the next if it finds nothing. */
+const val CHECK_TRY_MS = 60_000L
+const val NO_GPS_CHECK_MS = 10 * 60_000L
 private const val STILL_CHECK_MS = 10 * 60_000L
 private const val LOST_BUZZ_EVERY_MS = 30 * 60_000L
 private const val STAYING_M = 30.0

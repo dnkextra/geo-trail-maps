@@ -25,7 +25,7 @@ internal const val RECORDING_CHANNEL = "recording"
 /** The channel of the ongoing and paused notifications; quiet, since they're updated as you move. */
 internal fun Context.gpsChannel() {
     getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(RECORDING_CHANNEL, "Recording and navigating", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(RECORDING_CHANNEL, "Recording, navigating and alerts", NotificationManager.IMPORTANCE_LOW),
     )
 }
 
@@ -38,21 +38,28 @@ internal fun Context.openAppIntent(action: String? = null): PendingIntent = Pend
 
 private fun trackText(units: Units) = TrackRecorder.state.value.let { Formats.distance(it.distance, units) + " · " + Formats.duration(it.elapsedMillis()) }
 
-/** What's running: a recording, a Live Route or both, with their buttons. */
+/** What's running (a recording, a Live Route, Alerts), with their buttons. */
 internal fun Context.ongoingNotification(): Notification {
     val units = Settings(this).units.value
     val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
     val live = LiveChecks.live.value?.status(LiveChecks.lastUsablePosition)
         ?.let { "${it.label} · ${it.value(units)}" }
+    val alerts = LiveChecks.alertsActive
+    // The first of these running is the title, and the rest go under it.
     return gpsNotification(
-        title = live ?: "Recording track",
-        text = if (!recording) null else if (live != null) "Recording · " + trackText(units) else trackText(units),
+        title = live ?: if (recording || !alerts) "Recording track" else "Alerts on",
+        text = listOfNotNull(
+            if (recording) (if (live != null) "Recording · " else "") + trackText(units) else null,
+            "Alerts on".takeIf { alerts && (live != null || recording) },
+        ).joinToString(" · ").ifEmpty { null },
         ongoing = true,
         actions = listOfNotNull(
             RecordingActionReceiver.PAUSE.takeIf { recording },
             RecordingActionReceiver.STOP.takeIf { recording },
             MainActivity.STOP_NAVIGATING.takeIf { live != null },
-        ),
+            RecordingActionReceiver.ALERTS_OFF.takeIf { alerts },
+            // Android shows three.
+        ).take(3),
     )
 }
 
@@ -77,6 +84,7 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
                 val label = when (action) {
                     RecordingActionReceiver.PAUSE -> "Pause"
                     RecordingActionReceiver.STOP -> "Stop recording"
+                    RecordingActionReceiver.ALERTS_OFF -> "Alerts off"
                     else -> "Stop navigating"
                 }
                 addAction(Notification.Action.Builder(null, label, intent).build())
@@ -101,7 +109,7 @@ internal object PausedNotification {
     fun cancel(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)
 }
 
-/** Pause and Stop from the notification. Stop ends the recording, as in the app. */
+/** Pause, Stop and Alerts off from the notification. Stop ends the recording, as in the app. */
 class RecordingActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
@@ -110,6 +118,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
             try {
                 when (intent.action) {
                     PAUSE -> TrackRecorder.pause(app)
+                    ALERTS_OFF -> LiveChecks.setAlertsOn(false)
                     STOP -> {
                         val stopped = TrackRecorder.stop(app)
                         val text = if (stopped is TrackRecorder.Stopped.Saved) "${stopped.message} It's in Tracks." else stopped?.message
@@ -125,6 +134,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
     companion object {
         const val PAUSE = "org.geotrailmaps.PAUSE_TRACK"
         const val STOP = "org.geotrailmaps.STOP_TRACK"
+        const val ALERTS_OFF = "org.geotrailmaps.ALERTS_OFF"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     }
 }

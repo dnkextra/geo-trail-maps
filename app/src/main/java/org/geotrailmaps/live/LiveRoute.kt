@@ -316,7 +316,7 @@ const val SETTLE_MS = 10_000L
 /** How long on a changed course before it's the expected one. */
 const val NEW_COURSE_MS = 120_000L
 /** Positions further apart in time than this don't say how someone got from one to the other. */
-private const val UNBROKEN_MS = 60_000L
+const val UNBROKEN_MS = 60_000L
 /** Rejoining this far behind where someone left is still rejoining there, not a later pass. */
 private const val REJOIN_SLACK_M = 100.0
 /** Parts further apart than this have a gap between them. */

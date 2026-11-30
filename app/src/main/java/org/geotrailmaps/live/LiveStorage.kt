@@ -65,6 +65,30 @@ internal fun liveFromJson(id: String, route: LiveRoute, text: String): LiveNow {
     return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"))
 }
 
+/** Alerts by Feature id, each with the side of its edge someone was last on. */
+internal fun alertsToJson(alerts: Map<String, Alert>, sides: Map<String, Side>): String = JSONObject().apply {
+    for ((id, a) in alerts) put(
+        id,
+        JSONObject().put("on", a.on).put("kind", a.kind.name).put("repeat", a.repeat.name).put("distance", a.distance)
+            .apply { a.until?.let { put("until", it) } }
+            .apply { sides[id]?.let { put("side", it.name) } },
+    )
+}.toString()
+
+internal fun alertsFromJson(text: String): Map<String, Pair<Alert, Side?>> = JSONObject(text).let { o ->
+    o.keys().asSequence().associateWith { id ->
+        val a = o.getJSONObject(id)
+        val alert = Alert(
+            on = a.getBoolean("on"),
+            kind = AlertKind.valueOf(a.getString("kind")),
+            repeat = AlertRepeat.valueOf(a.getString("repeat")),
+            until = if (a.has("until")) a.getLong("until") else null,
+            distance = a.getInt("distance"),
+        )
+        alert to if (a.has("side")) Side.valueOf(a.getString("side")) else null
+    }
+}
+
 internal fun recentToJson(recent: List<RecentEvent>): String = JSONArray().apply {
     recent.forEach { e ->
         put(JSONObject().put("time", e.time).put("text", e.text).apply { e.at?.let { put("at", JSONArray(listOf(it.lat, it.lon))) } })

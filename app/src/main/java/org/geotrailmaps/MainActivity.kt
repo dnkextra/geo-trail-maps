@@ -66,7 +66,7 @@ class App : Application() {
         super.onCreate()
         if (Process.isIsolated()) return
         TrackRecorder.init(this, lazy { library })
-        LiveChecks.init(this, lazy { settings })
+        LiveChecks.init(this, lazy { settings }, lazy { library })
     }
 
     val library by lazy { MapLibrary(this) }
@@ -196,7 +196,10 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
         } ?: return@LaunchedEffect
         if (geo.distanceFromMap(LatLon(fix.latitude, fix.longitude)) <= REOPEN_NEAR_METERS) openMapId = lastMapId
     }
-    LaunchedEffect(openMapId) { app.settings.lastOpenMap = openMapId }
+    LaunchedEffect(openMapId) {
+        app.settings.lastOpenMap = openMapId
+        openMapId?.let(LiveChecks::mapOpened)
+    }
 
     /** Imports [uris] one by one. A single map opens; several stay in the list, with a summary. */
     fun import(uris: List<Uri>) = scope.launch {
@@ -316,7 +319,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             onTracks = { showTracks = true },
             onlyOnMap = app.library::onlyOnMap,
             onRename = app.library::rename,
-            onDelete = app.library::delete,
+            onDelete = { LiveChecks.mapDeleted(it); app.library.delete(it) },
             onSavePdf = { map ->
                 savingPdfOf = map.id
                 savePdf.launch(map.name.replace('/', '_') + ".pdf")

@@ -3,11 +3,11 @@
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Recording and Live Routes keep GPS on in a foreground service, with a notification. -->
+    <!-- Recording, Live Routes and Alerts use GPS in a foreground service, with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Live Routes buzz. -->
+    <!-- Live Routes and Alerts buzz. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Only for the optional background map (OpenStreetMap, satellite or user-added tiles). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -66,7 +66,7 @@
             android:name=".track.GpsAlarmReceiver"
             android:exported="false" />
 
-        <!-- Pause and Stop on the track notifications. -->
+        <!-- Pause, Stop and Alerts off on the notifications. -->
         <receiver
             android:name=".track.RecordingActionReceiver"
             android:exported="false" />

@@ -414,6 +414,10 @@ private fun MapContent(
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
+    /** The Alerts screen is open, over the map. */
+    var showAlerts by remember { mutableStateOf(false) }
+    /** Whose Alert is being edited. */
+    var alertFor by remember { mutableStateOf<String?>(null) }
     /** Which groups are open in the Features list, kept while the map is open. */
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
     var showInfo by remember { mutableStateOf(false) }
@@ -1043,6 +1047,7 @@ private fun MapContent(
                         onSavePdf = { savePdfLauncher.launch(entry.name.replace('/', '_') + ".pdf") },
                         onZoomToMap = { following = false; viewport.fit() },
                         onExport = { exporting = true },
+                        onAlerts = { showAlerts = true },
                     )
                 },
                 modifier = Modifier.onSizeChanged {
@@ -1336,6 +1341,8 @@ private fun MapContent(
                 f.type == FeatureType.LINE && f.points.size >= 2 && f.id != recording.trackId -> ({ requestLiveRoute(f.toLiveRoute()) })
                 else -> null
             },
+            // Not for a track being recorded: it's always where you are.
+            onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
             onSave = session::upsert,
             onDelete = {
                 if (f.id == selectedId) selectedId = null
@@ -1468,6 +1475,35 @@ private fun MapContent(
         RouteNoticeDialog(onOk = { settings.routeNoticeShown = true; routeNoticeShown = true })
     }
 
+    if (showAlerts) {
+        val alerts by LiveChecks.alerts.collectAsState()
+        val alertsOn by settings.alertsOn.collectAsState()
+        val recent by LiveChecks.recent.collectAsState()
+        // All the global ones, not only those on this map. A global layer's features on this map are in both.
+        val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
+        AlertsScreen(
+            on = alertsOn,
+            alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
+            recent = recent,
+            units = units,
+            onTurn = recordingControls::setAlertsOn,
+            onTurnAlert = { a, on ->
+                // One whose time is up needs a new time first.
+                if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
+                else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
+            },
+            onEdit = { alertFor = it.feature.id },
+            onShow = { e ->
+                showAlerts = false
+                if (geo != null && e.at != null) goTo(e.at) else showMessage("This PDF has no location information.")
+            },
+            onClear = LiveChecks::clearRecent,
+            onBack = { showAlerts = false },
+        )
+    }
+    val alertFeature = session.features.find { it.id == alertFor } ?: global.features.find { it.id == alertFor }
+    AlertEditing(alertFeature, everywhere = global.features.any { it.id == alertFor }, settings, recordingControls) { alertFor = null }
+
     val details = live
     if (showLive && details != null) {
         LiveRouteSheet(
@@ -1558,11 +1594,13 @@ private fun MapMenu(
     onSavePdf: () -> Unit,
     onZoomToMap: () -> Unit,
     onExport: () -> Unit,
+    onAlerts: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "More") }
         DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Alerts") }, onClick = { open = false; onAlerts() })
             DropdownMenuItem(text = { Text("Zoom to whole map") }, onClick = { open = false; onZoomToMap() })
             DropdownMenuItem(text = { Text("Import GPX / KML…") }, enabled = canImport, onClick = { open = false; onImport() })
             DropdownMenuItem(text = { Text("Download features…") }, enabled = canExport, onClick = { open = false; onExport() })

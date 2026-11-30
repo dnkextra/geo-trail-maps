@@ -138,13 +138,13 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                     Choice(a.label(units), null, selected = a == trackAccuracy) { settings.setTrackAccuracy(a) }
                 }
             }
-            SectionTitle("Live routes")
+            SectionTitle("Live routes and alerts")
             val margin by settings.routeMargin.collectAsState()
             ListItem(
-                headlineContent = { Text("On the route within ${Formats.distance(margin.toDouble(), units)}") },
+                headlineContent = { Text("On a route or line within ${Formats.distance(margin.toDouble(), units)}") },
                 supportingContent = {
                     Column {
-                        Text("If GPS is less accurate than this, its accuracy is used instead")
+                        Text("For live routes, and alerts on lines and tracks. Alerts for leaving anything wait until you're this far past its edge. If GPS is less accurate than this, its accuracy is used instead.")
                         Slider(
                             value = margin.toFloat(),
                             onValueChange = { settings.setRouteMargin((it / 5).roundToInt() * 5) },
@@ -153,7 +153,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                             steps = 17,
                             colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
                             modifier = Modifier.semantics {
-                                contentDescription = "How close counts as on the route"
+                                contentDescription = "How close counts as on a route or line"
                                 stateDescription = Formats.distance(margin.toDouble(), units)
                             },
                         )
@@ -177,7 +177,7 @@ fun SettingsScreen(settings: Settings, onBack: () -> Unit) {
                 supportingContent = {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (b in Buzz.entries) OutlinedButton(
-                            onClick = { context.buzz(b, onSilent) },
+                            onClick = { context.buzz(listOf(b), onSilent) },
                             modifier = Modifier.semantics { contentDescription = "Try the ${b.label} buzz" },
                         ) { Text(b.label) }
                     }

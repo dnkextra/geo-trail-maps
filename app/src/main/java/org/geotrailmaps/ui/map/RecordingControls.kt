@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.Units
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.TrackRecorder
 
 /** Recording controls shared by the map and Tracks screens, with the dialogs they open. */
@@ -51,11 +52,21 @@ class RecordingControls(
     private fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = showMessage.value(text, duration)
 
     fun askForPreciseLocation(what: String = "Recording a track") {
-        show("$what needs precise location. Allow it, then try again.")
+        show("$what need${if (what == "Alerts") "" else "s"} precise location. Allow it, then try again.")
         requestLocationPermission.value()
     }
 
-    /** The notifications need this; recording and Live Routes work without it, just without them. */
+    /** Turns every Alert on or off, asking for precise location first if they need it. */
+    fun setAlertsOn(on: Boolean) {
+        if (on && !hasPreciseLocation()) return askForPreciseLocation("Alerts")
+        if (on) askToNotify()
+        LiveChecks.setAlertsOn(on)
+        if (on && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {
+            show("Alerts are on. Device location is off: turn it on for them to work.", SnackbarDuration.Long)
+        }
+    }
+
+    /** The notifications need this; recording, Live Routes and Alerts work without it, just without them. */
     fun askToNotify() {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

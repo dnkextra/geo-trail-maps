@@ -25,12 +25,15 @@ import android.os.IBinder
 import android.os.SystemClock
 import org.geotrailmaps.App
 import org.geotrailmaps.geo.LatLon
+import org.geotrailmaps.live.CHECK_TRY_MS
 import org.geotrailmaps.live.CheckedPosition
+import org.geotrailmaps.live.LOST_MS
+import org.geotrailmaps.live.NO_GPS_CHECK_MS
 import org.geotrailmaps.live.LiveChecks
 
 /**
  * Foreground service that keeps getting Positions, including with the screen off, while a track
- * records or there's a Live Route. All state lives in [TrackRecorder] and [LiveChecks]: this
+ * records, there's a Live Route, or an Alert could fire. All state lives in [TrackRecorder] and [LiveChecks]: this
  * passes them Positions, and turns GPS off between checks when [LiveChecks] says it can be.
  */
 class GpsService : Service(), LocationListener {
@@ -65,8 +68,20 @@ class GpsService : Service(), LocationListener {
     /** What it's running for has changed: checks straight away, whatever slow check was planned. */
     private fun refresh() {
         notifications.notify(NOTIFICATION_ID, ongoingNotification())
-        if (gpsOn) planGps() else turnOn()
+        if (!gpsOn) return turnOn(scheduled = false)
+        // No longer just a scheduled check, so not limited to its time.
+        scheduledCheck = false
+        if (checking) requestUpdates(batched = false)
+        planGps()
     }
+
+    /** Nothing but Alerts needs GPS, so if a check finds nothing it's turned off until the next. */
+    private val alertsAlone get() = LiveChecks.live.value == null && TrackRecorder.state.value.status != TrackRecorder.Status.RECORDING
+
+    /** How long without a usable Position means GPS is lost. */
+    private val lostLimit get() = if (shortCheck) CHECK_TRY_MS else LOST_MS
+
+    private val shortCheck get() = alertsAlone && checking && scheduledCheck
 
     private var screenReceiverRegistered = false
     private var batched = false
@@ -112,6 +127,8 @@ class GpsService : Service(), LocationListener {
         val request = LocationRequest.Builder(2_000)
             .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
             .setMaxUpdateDelayMillis(if (batched) 30_000 else 0)
+            // The alarm that would turn GPS off can be late.
+            .apply { if (shortCheck) setDurationMillis(CHECK_TRY_MS) }
             .build()
         try {
             locationManager.removeUpdates(this)
@@ -125,10 +142,16 @@ class GpsService : Service(), LocationListener {
     private var gpsOnAt = 0L
     /** GPS has just come on, and there's no usable Position yet: not batched, so it's off again (or not) sooner. */
     private var checking = false
+    /** GPS came on for a scheduled check, rather than because what it's for changed (when it may need longer). */
+    private var scheduledCheck = false
     /** While GPS is off, when the next check is. */
     private var checkAt = 0L
+    /** The last check found nothing, so [checkAt] isn't worked out from the last usable Position. */
+    private var checkFailed = false
 
-    private fun turnOn() {
+    private fun turnOn(scheduled: Boolean) {
+        scheduledCheck = scheduled
+        checkFailed = false
         sensors.cancelTriggerSensor(motionListener, motionSensor)
         gpsOn = true
         gpsOnAt = SystemClock.elapsedRealtime()
@@ -143,26 +166,30 @@ class GpsService : Service(), LocationListener {
         val usableAt = LiveChecks.lastUsableAt ?: 0
         val wait = LiveChecks.slowCheck(TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING)
         if (!gpsOn) {
-            checkAt = usableAt + (wait ?: 0)
-            if (checkAt <= SystemClock.elapsedRealtime()) return turnOn()
+            if (!checkFailed) checkAt = usableAt + (wait ?: 0)
+            if (checkAt <= SystemClock.elapsedRealtime()) return turnOn(scheduled = true)
         } else if (usableAt < gpsOnAt) {
             return setAlarm() // nothing to go on yet
         } else if (wait != null) {
-            locationManager.removeUpdates(this)
-            handler.removeCallbacks(flushFallback)
-            TrackRecorder.flushPending.value = false
-            gpsOn = false
-            checking = false
-            batched = false
-            checkAt = usableAt + wait
-            alarmAt = null // replaces the one for GPS being lost
-            LiveChecks.gpsTurnedOff()
-            motionSensor?.let { sensors.requestTriggerSensor(motionListener, it) }
+            turnOff(until = usableAt + wait)
         } else if (checking) {
             checking = false
-            if (!screenOn) requestUpdates(batched = true)
+            requestUpdates(batched = !screenOn)
         }
         setAlarm()
+    }
+
+    private fun turnOff(until: Long) {
+        locationManager.removeUpdates(this)
+        handler.removeCallbacks(flushFallback)
+        TrackRecorder.flushPending.value = false
+        gpsOn = false
+        checking = false
+        batched = false
+        checkAt = until
+        alarmAt = null // replaces the one for GPS being lost
+        LiveChecks.gpsTurnedOff()
+        motionSensor?.let { sensors.requestTriggerSensor(motionListener, it) }
     }
 
     /** Wakes the phone when someone starts walking (or driving). Not every phone has one. */
@@ -187,7 +214,7 @@ class GpsService : Service(), LocationListener {
      * can be minutes late. Left alone if one is already set for sooner, as it sets the next.
      */
     private fun setAlarm() {
-        val at = if (gpsOn) LiveChecks.gpsLostCheckAt else checkAt
+        val at = if (gpsOn) LiveChecks.gpsLostCheckAt(lostLimit, alertsAlone) else checkAt
         val set = alarmAt
         if (at == null || set != null && set <= at) return
         alarmAt = at
@@ -196,8 +223,12 @@ class GpsService : Service(), LocationListener {
 
     private fun onAlarm() {
         alarmAt = null
+        if (!needed()) return update(this) // e.g. the last Alert's time is up
         if (gpsOn) {
-            LiveChecks.checkGpsLost()
+            if (LiveChecks.checkGpsLost(lostLimit) && alertsAlone) {
+                turnOff(until = SystemClock.elapsedRealtime() + NO_GPS_CHECK_MS)
+                checkFailed = true
+            }
             setAlarm()
         } else {
             planGps()
@@ -211,6 +242,7 @@ class GpsService : Service(), LocationListener {
         LiveChecks.onPositions(locations.map {
             CheckedPosition(LatLon(it.latitude, it.longitude), if (it.hasAccuracy()) it.accuracy.toDouble() else null, it.elapsedRealtimeMillis)
         })
+        if (!needed()) return update(this) // e.g. the last Alert has fired
         if (gpsOn) planGps()
         val now = SystemClock.elapsedRealtime()
         if (now - lastNotified > 15_000) {

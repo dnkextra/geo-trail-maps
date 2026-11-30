@@ -71,6 +71,10 @@ A Layer kept with one Map and shown only there.
 A Layer kept with no one Map, shown on every Map its Features reach or come near, erring toward showing.
 _Avoid_: Shared layer, all-maps layer
 
+**Alert**:
+A buzz set on a Feature, for arriving there, leaving it, or both. A Feature can have one, and it isn't exported.
+_Avoid_: Geofence, reminder, alarm
+
 ## Trails and finding the way
 
 **Trail**:
