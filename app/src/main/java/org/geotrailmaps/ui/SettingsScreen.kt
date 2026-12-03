@@ -111,6 +111,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
         showMessage = { text, duration -> scope.launch { snackbar.showSnackbar(text, duration = duration) } },
         onRequestLocationPermission = onRequestLocationPermission,
     )
+    controls.Dialogs()
     val example = LatLon(49.2827, -123.1207)
 
     if (adding || editing != null) {

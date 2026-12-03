@@ -11,13 +11,13 @@ You plan a Route, then walk it from memory with your phone in your pocket. The p
 ## Navigate
 
 - **Toolbar:** Add · Navigate · Track · Layers. Measure is gone: Navigate does all it did, as it can always save its route.
-- **Planning:** each tap on the map adds a Stop, numbered from 1. Two chips, **From me** and **Trails**, sit beside Undo and Close.
+- **Navigation panel:** each tap on the map adds a Stop, numbered from 1. Two chips, **From me** and **Trails**, sit beside Undo and Close.
     - **From me** starts the route where you are, and moves with you until you press Start. Without it, the route starts at Stop 1. It's on if, when Navigate opens, there's a recent GPS position on this Map. After that, only the user changes it. Navigating always goes from where you are anyway: this is only about what's drawn and measured, and whether Stop 1 is where you start.
     - **Trails** (on by default) follows Trails, straight where there are none, and offers Add trails when the Map has none. Off, the route is straight lines, and so is any new way found for it.
-    - **Save line** and **Start** are always both there.
+    - **Save** and **Start** are always both there. Save asks for a name ("Route" and the date and time to start with) and saves into Saved routes, as it does after Start.
 - **Find route** (on a Point or a long press) opens the same panel with the destination filled in. Stops you tap go before it.
-- **Navigating a Line or Track:** **Navigate** on its sheet uses its exact shape, with its ends as Stops. A new way only takes you back to it (see Rerouting), so it keeps its shape, and its Stops can only be removed.
-- **Wording:** the thing is a **Live Route** and the action is **Navigate**. The planner's button is "Start" and the ending action is "Stop navigating". Notifications say things like "Rerouted", "Reached stop 2" and "Navigating · 2.3 km left".
+- **Navigating a Line or Track:** **Navigate** on its sheet opens the navigation panel along its exact shape, with its ends as Stops. It goes from the end nearer you; **Reverse** swaps them. Nothing starts until **Start**. A new way only takes you back to it (see Rerouting), so it keeps its shape, and its Stops can only be removed.
+- **Wording:** the thing is a **Live Route** and the action is **Navigate**. The navigation panel's button is "Start" and the ending action is "Stop navigating". Notifications say things like "Rerouted", "Reached stop 2" and "Navigating · 2.3 km left".
 
 ## Live Route
 
@@ -30,12 +30,12 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Straight parts** count as followed within a margin that widens away from their end, by a fifth of the distance to it (about 11°). So a straight way to a far Stop is a heading: wandering from it doesn't reroute every few minutes, and driving to a route's start from home doesn't either. Near the end it's the usual margin.
 - **Rerouting:** as soon as you're off, it finds a way from your last Position to the next Stop, along the Trails of the last Map opened while navigating (straight lines if there are none, or for a route without Trails). It uses that way only as far as where it first gets back to the route before the next Stop, and the route from there, so a Line or Track keeps its shape. Where the route passes there more than once, it's the next pass ahead (or one up to 100 m behind). It runs in the background, with the screen off. After leaving the route, even right at the start, it says "Rerouted" and buzzes three times. Starting away from the route instead says "Route to Stop 1" (or the next Stop), without a buzz.
 - **Skipping a Stop:** it's still the next one, so you're routed back to it until you remove it.
-- **Stops:** listed in the details, with Next and Reached. Each one ahead can be removed, or moved earlier or later, which finds a new way from where you are through them. A Line or Track's can only be removed, which keeps its shape.
+- **Stops:** listed in the details, with Next and Reached. Each one ahead can be removed, or moved earlier or later, which finds a new way from where you are through them. A Line or Track's can only be removed, which keeps its shape. **Undo remove** puts the last one removed back, until a Stop is reached or a Line or Track's way changes. Removing the last Stop left asks to stop navigating instead.
 - **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes twice. Reaching the last one is arriving: that shows Arrived, needs no more GPS, and only Stop is left to do.
 - **Mute this route:** one switch in the details, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
 - **Pausing:** Pause is in the status row (when no Track is there too), the details, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
-- **Ending:** **Stop always asks and offers Save as line**, which saves the current way. Save as line is also in the details. The notification's **Stop navigating** button opens the app to ask.
-- **Status row:** there's one row, which splits in half when you're also recording. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, they are in the details. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
+- **Ending:** **Stop always asks and offers Save and stop**, which asks for a name and saves the current way. Save is also in the details. The notification's **Stop navigating** button opens the app to ask.
+- **Status row:** there's one row, which splits in half when you're also recording. It's on My Maps and Tracks as well as the map, so you can see and control recording and navigation without opening a map; there, Navigation opens its details without the map. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, they are in the details. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
 - **Recent** in the details lists new ways, Stops reached, arriving and GPS lost or back, newest first, as before.
 - **While one is running:** Navigate on the toolbar opens its details. Starting another asks before replacing it.
 
@@ -51,7 +51,7 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Setup:** each Point, Line, Track or Area can have one Alert. Choose Arrive, Leave or Both, then **Once, Always or Until a date and time**. The default is Arrive, Once. Points use a distance of 100 m by default, Lines and Tracks use the margin, and Areas use their edge.
 - **Firing:** Arrive fires at the edge or distance, and Leave fires a full margin beyond it. Each needs 10 s. A repeating Alert can't fire again until you've crossed back. A Once Alert turns off after firing. An Until Alert fires every time, then turns off when its time is up. You can turn either back on.
 - **If you're already there:** Arrive waits until you've left and come back, but Leave can fire the first time you go. This applies when an Alert or the Alerts switch is turned on, and after the Feature or its Alert is edited.
-- **Where they work:** Alerts in a Global layer work everywhere. Alerts in a Map layer work only when that Map was the last one opened. Hiding a Layer doesn't silence its Alerts. Alerts aren't exported, and deleting a Feature deletes its Alert.
+- **Where they work:** Alerts in a Global layer work everywhere. Alerts in a Map layer work whichever Map is open, unless that Map's Alerts are switched off; each Alert remembers its Map (one saved before that was kept learns it when its Map is next opened). Hiding a Layer doesn't silence its Alerts. Alerts aren't exported, and deleting a Feature deletes its Alert.
 - **When they work:** one setting for all Alerts, in Settings: **Always on**, **While recording or navigating** or **Off** (the default). While recording or navigating, Alerts never use GPS by themselves. Paused Tracks and Live Routes don't count. Each time recording or navigating starts again after neither was running, Alerts start again, so being there already doesn't fire. Switching from one to the other without a break doesn't restart them.
 - **Battery notice:** the first time an Alert with no end time is saved (Once or Always, unless Alerts only work while recording or navigating), a dialog explains what affects battery use and how to use less. Its buttons choose **Always on** or **While recording or navigating**, which also turns Alerts on. Without precise location, the choice is kept and set once it is allowed. **How alerts use battery** in Settings shows it again.
 - **Adding one:** the Feature's sheet has "Add alert", or a summary such as "Alert: arrive · once". Both open the same editor. If the Alerts switch is off, saving asks "Turn alerts on?".
@@ -63,7 +63,7 @@ A Live Route is the way from where it was last found through each Stop still ahe
     - Saving an Alert that can't go off, as all Alerts or this Map's are off, asks whether to turn them on. Its row in the Feature's sheet says which are off.
     - Going back from Settings returns to the Alerts screen, with the map as it was.
 - **Live Route details:** what's needed on a walk comes first. From the top:
-    1. The title, with **Save as line** beside it, and the status.
+    1. The title, with **Save** beside it, and the status.
     2. **Pause** (or **Resume**) and **Stop**, on one line.
     3. Stops, each ahead with up, down and remove, then Recent.
     4. **Mute this route**.
@@ -84,7 +84,7 @@ There are two buzzes. Two is on, entering, or good news; three is off, leaving, 
     1. Pause for each of recording and navigating ("Pause track" and "Pause route" with both).
     2. Stop recording and Stop navigating, if there's room.
     3. **Alerts off**, but only if there's room. Otherwise you turn Alerts off in the app.
-  A paused track or route has its own notification, with Resume and Stop. Resume opens the app, which resumes it once a map is open.
+  A paused track or route has its own notification, with Resume and Stop. Resume opens the app, which resumes it at once, on whichever screen opens.
 
 ## GPS and battery
 
@@ -125,8 +125,8 @@ It normally gets a Position every 2 s, delivered in batches of up to 30 s when t
 
 ## Decided while building
 
-- **Gaps in a Track** aren't part of the Route, and Save as line keeps them.
-- **Save as line** uses a global layer, "Saved routes", as a Live Route isn't kept with one Map.
+- **Gaps in a Track** aren't part of the Route, and Save keeps them.
+- **Save** uses a global layer, "Saved routes", as a Live Route isn't kept with one Map.
 - **Far away** starts at about 4 km, not 1 km, because Android's alarms are too inexact for waits under 2 minutes.
 - **Alerts alone:** if GPS is left on and finds nothing for 5 minutes, it goes off for 10 minutes (2 hours if very far away), as it does when a 1-minute check finds nothing.
 - **Alerts are stored apart from Features**, by Feature id. An open Map could otherwise overwrite a Once Alert that had turned itself off.

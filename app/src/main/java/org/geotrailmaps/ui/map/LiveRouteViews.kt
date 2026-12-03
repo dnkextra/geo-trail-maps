@@ -106,21 +106,26 @@ import java.util.Locale
 // ---------------------------------------------------------------- making routes
 
 /** A line or track in its own shape (so with any gaps), in the direction it was made, with its ends as Stops. */
-fun Feature.toLiveRoute(): LiveRoute {
-    val route = LiveRoute(segments.filter { it.size >= 2 }.map { RoutePart(it, onTrail = true) }, emptyList(), emptyList(), Follow.SHAPE)
+fun Feature.toLiveRoute(reversed: Boolean = false): LiveRoute {
+    val parts = segments.filter { it.size >= 2 }.map { RoutePart(it, onTrail = true) }
+    val way = if (reversed) parts.reversed().map { it.copy(points = it.points.reversed()) } else parts
+    val route = LiveRoute(way, emptyList(), emptyList(), Follow.SHAPE)
     return route.copy(stops = listOf(route.line.pointAt(0.0), route.line.pointAt(route.line.length)), stopsAlong = listOf(0.0, route.line.length))
 }
 
+/** What a route is called until it's given a name. */
+fun defaultRouteName() = "Route " + SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date())
+
 /**
- * Saves a copy of [route] as a line. Like the Live Route, it isn't kept with one map, so it goes
- * in a global layer, "Saved routes". Completes with whether it was written.
+ * Saves a copy of [route] as a line called [name], before or after Start. Like a Live Route, it
+ * isn't kept with one map, so it goes in a global layer, "Saved routes". Completes with whether it was written.
  */
-fun saveAsLine(library: MapLibrary, route: LiveRoute): Pair<Feature, Deferred<Boolean>> {
+fun saveAsLine(library: MapLibrary, route: LiveRoute, name: String): Pair<Feature, Deferred<Boolean>> {
     val layer = library.global.value.layers.find { it.name == SAVED_ROUTES }
         ?: FeatureLayer(name = SAVED_ROUTES, color = MapStyle.lineColor.toArgb())
     val line = Feature(
         type = FeatureType.LINE,
-        name = "Route " + SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date()),
+        name = name,
         points = route.line.points,
         color = layer.color,
         layerId = layer.id,
@@ -140,14 +145,14 @@ private const val SAVED_ROUTES = "Saved routes"
 /** Stops are numbered from 1, as on the map. */
 fun stopName(i: Int, count: Int) = if (i == count - 1 && count > 1) "Stop ${i + 1}, the end" else "Stop ${i + 1}"
 
-// ---------------------------------------------------------------- planning
+// ---------------------------------------------------------------- before Start: the navigation panel
 
 /**
  * Navigate (and Find route): the route through the tapped Stops, to save as a line or start as
  * a Live Route. It goes from where you are, or from the first Stop; along trails, or straight.
  */
 @Composable
-fun PlanPanel(
+fun NavigationPanel(
     /** It starts where you are, not at the first Stop. */
     fromMe: Boolean,
     alongTrails: Boolean,
@@ -197,8 +202,25 @@ fun PlanPanel(
             val compact = PaddingValues(horizontal = 12.dp)
             // Along trails, there's nothing worth saving without them.
             if (alongTrails && noTrails) TextButton(onClick = onAddTrails, contentPadding = compact) { Text("Add trails") }
-            else OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save line") }
+            else OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save") }
             Button(onClick = onStart, enabled = !isHint, contentPadding = compact) { Text("Start") }
+        }
+    }
+}
+
+/** Navigate on a Line or Track: which way to go along it, then Start. It goes from where you are, like any Live Route. */
+@Composable
+fun LineNavigationPanel(name: String, length: Double, reversed: Boolean, units: Units, onReverse: () -> Unit, onStart: () -> Unit, onClose: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f)) {
+                FilterChip(selected = reversed, onClick = onReverse, label = { Text("Reverse") })
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigate") }
+        }
+        val from = if (reversed) "from its end" else "from its start"
+        PanelResult("${Formats.distance(length, units)} along ${name.ifBlank { "the line" }}, $from", isHint = false) {
+            Button(onClick = onStart, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Start") }
         }
     }
 }
@@ -347,9 +369,13 @@ fun LiveRouteSheet(
     /** What has happened on this route, newest first. */
     recent: List<RecentEvent>,
     onPauseResume: () -> Unit,
+    /** Removing the last Stop left asks to stop navigating instead. */
     onRemoveStop: (Int) -> Unit,
+    /** Puts back the last Stop removed; null if it can't be. */
+    onUndoRemove: (() -> Unit)?,
     onMoveStop: (Int, Int) -> Unit,
-    onShow: (RecentEvent) -> Unit,
+    /** Null where there's no map to show it on. */
+    onShow: ((RecentEvent) -> Unit)?,
     onMute: (Boolean) -> Unit,
     onSave: () -> Unit,
     onStop: () -> Unit,
@@ -364,7 +390,7 @@ fun LiveRouteSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Navigation", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = onSave) { Text("Save as line") }
+                TextButton(onClick = onSave) { Text("Save") }
             }
             val (back, front) = liveColors(status)
             Surface(color = back, contentColor = front, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -397,7 +423,13 @@ fun LiveRouteSheet(
                 }
             }
             Column {
-                Text("Stops", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Stops", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    if (onUndoRemove != null) TextButton(onClick = onUndoRemove) {
+                        ButtonIcon(Icons.AutoMirrored.Filled.Undo)
+                        Text("Undo remove")
+                    }
+                }
                 // A Line or Track keeps its shape, so its Stops can only be removed.
                 val reorder = route.follow != Follow.SHAPE
                 val count = route.stops.size
@@ -441,7 +473,7 @@ fun LiveRouteSheet(
                 for (e in if (showAll) recent else recent.take(RECENT_SHOWN)) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .then(if (e.at != null) Modifier.clickable(onClickLabel = "Show on the map") { onShow(e) } else Modifier),
+                            .then(if (e.at != null && onShow != null) Modifier.clickable(onClickLabel = "Show on the map") { onShow(e) } else Modifier),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -493,7 +525,7 @@ fun StopNavigatingDialog(onSaveAndStop: () -> Unit, onStop: () -> Unit, onDismis
         confirmButton = {
             FlowRow(horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
-                TextButton(onClick = onSaveAndStop) { Text("Save as line and stop") }
+                TextButton(onClick = onSaveAndStop) { Text("Save and stop") }
                 TextButton(onClick = onStop) { Text("Stop") }
             }
         },

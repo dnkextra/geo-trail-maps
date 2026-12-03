@@ -23,13 +23,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -54,12 +54,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role
-import org.geotrailmaps.track.TrackRecorder
-import org.geotrailmaps.ui.theme.MapStyle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,15 +101,17 @@ fun MapListScreen(
     onSettings: () -> Unit,
     /** Opens Tracks: the recording, and recorded tracks whatever map they're on. */
     onTracks: () -> Unit,
+    /** Opens every map's proximity alerts. */
+    onAlerts: () -> Unit,
     /** Global features that only map [id] shows, so deleting it leaves them on no map. */
     onlyOnMap: (String) -> Int,
+    /** What's running, recording and navigating, with Pause and Stop: at the top of the list. */
+    activity: @Composable () -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf<MapEntry?>(null) }
     var deleting by remember { mutableStateOf<MapEntry?>(null) }
     var moving by remember { mutableStateOf<MapEntry?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
-    val recording = TrackRecorder.state.collectAsState().value
-    val recordingActive = recording.status != TrackRecorder.Status.IDLE
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
     // Archived maps start hidden; the section is opened by tapping its header.
     var archiveOpen by rememberSaveable { mutableStateOf(false) }
@@ -152,6 +151,7 @@ fun MapListScreen(
                                 }
                             }
                         }
+                        IconButton(onClick = onAlerts) { Icon(Icons.Filled.Notifications, "Proximity alerts") }
                         IconButton(onClick = onTracks) { Icon(Icons.Filled.Timeline, "Tracks") }
                         IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings") }
                     },
@@ -170,8 +170,8 @@ fun MapListScreen(
     ) { padding ->
         if (maps.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(padding)) {
-            // The recording shows here too: it doesn't need a map.
-            if (recordingActive) RecordingRow(recording, units, onTracks)
+            // Recording and navigating show here too: they don't need a map.
+            activity()
             Column(
                 Modifier.fillMaxWidth().weight(1f).padding(32.dp),
                 verticalArrangement = Arrangement.Center,
@@ -213,7 +213,7 @@ fun MapListScreen(
                     )
                     HorizontalDivider()
                 }
-                if (recordingActive) item(key = "recording") { RecordingRow(recording, units, onTracks) }
+                item(key = "activity") { activity() }
                 items(sorted.filter { !it.archived && it.folder == null }, key = { it.id }) { row(it) }
                 for (folder in folders) {
                     val inFolder = sorted.filter { !it.archived && it.folder == folder }
@@ -308,22 +308,6 @@ fun MapListScreen(
 }
 
 /** The recording, paused or not; tapping it opens Tracks, where it can be paused, resumed or stopped. */
-@Composable
-private fun RecordingRow(state: TrackRecorder.State, units: Units, onClick: () -> Unit) {
-    val recording = state.status == TrackRecorder.Status.RECORDING
-    Column {
-        ListItem(
-            headlineContent = { Text(if (recording) "Recording a track" else "Track paused, not recording") },
-            supportingContent = { Text(Formats.distance(state.distance, units) + " · Tap to pause, resume or stop") },
-            leadingContent = {
-                Icon(Icons.Filled.FiberManualRecord, null, tint = if (recording) MapStyle.recordingTrack else MaterialTheme.colorScheme.outline)
-            },
-            modifier = Modifier.clickable(onClickLabel = "Open Tracks", onClick = onClick),
-        )
-        HorizontalDivider()
-    }
-}
-
 private fun statusText(map: MapEntry, me: LatLon?, units: Units): String {
     val geo = map.geo ?: return "No location information"
     if (me == null) return geo.crsName ?: "Georeferenced"

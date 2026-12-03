@@ -1,0 +1,114 @@
+package org.geotrailmaps.ui.map
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import org.geotrailmaps.data.MapLibrary
+import org.geotrailmaps.data.Units
+import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.live.LiveRoute
+import org.geotrailmaps.live.RecentEvent
+import org.geotrailmaps.track.TrackRecorder
+import org.geotrailmaps.ui.RenameDialog
+
+/**
+ * What's running, with Pause and Stop: the status row of a Live Route (beside the track, while
+ * there's one), or the recording bar. The same on My Maps and Tracks as on a map. [showTrack]:
+ * whether a recording here belongs in it.
+ */
+@Composable
+fun ActivityBar(
+    controls: RecordingControls,
+    units: Units,
+    onOpenRoute: () -> Unit,
+    onOpenTrack: () -> Unit,
+    showTrack: Boolean = true,
+) {
+    val live by LiveChecks.live.collectAsState()
+    val recording by TrackRecorder.state.collectAsState()
+    val track = recording.takeIf { showTrack && it.status != TrackRecorder.Status.IDLE }
+    val l = live
+    when {
+        l != null -> LiveStatusRow(
+            status = l.status(),
+            track = track,
+            units = units,
+            onOpenRoute = onOpenRoute,
+            onPauseResume = controls::pauseOrResumeRoute,
+            onStop = { LiveChecks.stopAsked.value = true },
+            onOpenTrack = onOpenTrack,
+        )
+        track != null -> RecordingBar(
+            state = track,
+            units = units,
+            onPauseResume = { controls.resumeOrPause() },
+            onStop = controls::requestStop,
+            onOpen = onOpenTrack,
+        )
+    }
+}
+
+/**
+ * The Live Route's details, while [open], wherever they're opened from. [onShow] shows a recent
+ * event on the map; null where there's no map.
+ */
+@Composable
+fun LiveRouteDetails(
+    open: Boolean,
+    library: MapLibrary,
+    controls: RecordingControls,
+    units: Units,
+    onShow: ((RecentEvent) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val live by LiveChecks.live.collectAsState()
+    val recent by LiveChecks.recent.collectAsState()
+    val canUndoRemove by LiveChecks.canUndoRemove.collectAsState()
+    var saving by remember { mutableStateOf<LiveRoute?>(null) }
+    val details = live
+    if (open && details != null) {
+        LiveRouteSheet(
+            live = details,
+            status = details.status(),
+            units = units,
+            recent = recent.filter { it.route == details.id },
+            onShow = onShow,
+            // Closed first, as it would cover the message.
+            onPauseResume = { onDismiss(); controls.pauseOrResumeRoute() },
+            onRemoveStop = { i ->
+                // The last one left asks to stop navigating: closed first, so the question isn't behind it.
+                if (details.route.stops.size - details.progress.next == 1) onDismiss()
+                LiveChecks.removeStop(i)
+            },
+            onUndoRemove = if (canUndoRemove) LiveChecks::undoRemove else null,
+            onMoveStop = LiveChecks::moveStop,
+            onMute = LiveChecks::setMuted,
+            onSave = { onDismiss(); saving = details.route },
+            onStop = { onDismiss(); LiveChecks.stopAsked.value = true },
+            onDismiss = onDismiss,
+        )
+    }
+    saving?.let { route -> SaveRouteDialog(route, library, controls) { saving = null } }
+}
+
+/** Names [route], then saves it in Saved routes: before Start or after. */
+@Composable
+fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingControls, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    RenameDialog(
+        title = "Save route",
+        initial = remember(route) { defaultRouteName() },
+        confirm = "Save",
+        onRename = { name ->
+            onDone()
+            val (line, saved) = saveAsLine(library, route, name)
+            scope.launch { if (saved.await()) controls.show("Saved \"${line.name}\" in Saved routes.") }
+        },
+        onDismiss = onDone,
+    )
+}

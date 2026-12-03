@@ -7,7 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.AlertsWhen
@@ -126,6 +129,7 @@ object LiveChecks {
         val live = LiveNow(UUID.randomUUID().toString(), route, LiveProgress(next = if (there) 1 else 0))
         forgetRouteEvents()
         finding?.cancel()
+        removal.value = null
         _live.value = live
         stopAsked.value = false
         startFollowing()
@@ -166,6 +170,7 @@ object LiveChecks {
     fun stop() {
         forgetRouteEvents()
         finding?.cancel()
+        removal.value = null
         _live.value = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
@@ -189,10 +194,24 @@ object LiveChecks {
 
     // ---------------------------------------------------------------- Stops and new ways
 
-    /** Takes Stop [i] off the route: it goes on to the next one instead. */
+    /** The route as it was before a Stop was removed, and which Stop was next then. */
+    private class Removal(val before: LiveRoute, val next: Int)
+    private val removal = MutableStateFlow<Removal?>(null)
+    /** Whether the last Stop removed can be put back: nothing has been reached since, and a Line or Track hasn't changed. */
+    val canUndoRemove: StateFlow<Boolean> = combine(removal, _live) { r, live -> r != null && live != null && r.canUndo(live) }
+        .stateIn(mainScope, SharingStarted.Eagerly, false)
+    private fun Removal.canUndo(live: LiveNow) =
+        live.progress.next == next && (live.route.follow != Follow.SHAPE || live.route.parts === before.parts)
+
+    /** Takes Stop [i] off the route: it goes on to the next one instead. The last one left can't be: that asks to stop navigating. */
     fun removeStop(i: Int) {
         val live = _live.value ?: return
         if (i < live.progress.next || i > live.route.stops.lastIndex) return
+        if (live.route.stops.size - live.progress.next == 1) {
+            stopAsked.value = true
+            return
+        }
+        removal.value = Removal(live.route, live.progress.next)
         // A Line or Track keeps its shape.
         if (live.route.follow == Follow.SHAPE) return setRoute(live.copy(route = live.route.withoutStop(i)))
         replan(live, live.route.stops.drop(live.progress.next).filterIndexed { j, _ -> j + live.progress.next != i })
@@ -207,6 +226,15 @@ object LiveChecks {
         if (from !in ahead.indices || to !in ahead.indices || live.route.follow == Follow.SHAPE) return
         ahead.add(to, ahead.removeAt(from))
         replan(live, ahead)
+    }
+
+    /** Puts back the last Stop removed. */
+    fun undoRemove() {
+        val live = _live.value ?: return
+        val r = removal.value?.takeIf { it.canUndo(live) } ?: return
+        removal.value = null
+        if (live.route.follow == Follow.SHAPE) setRoute(live.copy(route = r.before))
+        else replan(live, r.before.stops.drop(live.progress.next))
     }
 
     /** A new way from where someone is through [ahead], the Stops to go to now. */

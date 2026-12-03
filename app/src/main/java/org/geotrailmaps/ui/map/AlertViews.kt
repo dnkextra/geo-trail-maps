@@ -65,6 +65,8 @@ import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.AlertsWhen
+import org.geotrailmaps.data.MapEntry
+import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.live.Alert
@@ -144,7 +146,7 @@ private fun AlertEditor(
             Column {
                 Text("Alert for ${feature.name}", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    if (everywhere) "Works everywhere" else "Works when this map was the last one opened",
+                    if (everywhere) "Works everywhere" else "Works whichever map is open, unless this map's alerts are off",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -399,6 +401,61 @@ fun AlertsScreen(
             }
         }
     }
+}
+
+/** Every map's Alerts, which all work whichever map is open, grouped by map; from My Maps. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Settings, controls: RecordingControls, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val alerts by LiveChecks.alerts.collectAsState()
+    val global by library.global.collectAsState()
+    val offMaps by settings.alertsOffMaps.collectAsState()
+    val alertsWhen by settings.alertsWhen.collectAsState()
+    val units by settings.units.collectAsState()
+    var editing by remember { mutableStateOf<FeatureAlert?>(null) }
+    val everywhere = remember(alerts, global) { global.features.mapNotNull { f -> alerts[f.id]?.let { FeatureAlert(f, it, true) } } }
+    // Only maps with Alerts are loaded, as for checking them.
+    val byMap = remember(alerts, global, maps) {
+        val ids = global.features.mapTo(HashSet()) { it.id }
+        val wanted = alerts.filter { (id, a) -> id !in ids && a.map != null }.entries.groupBy { it.value.map!! }
+        maps.filter { it.id in wanted }.sortedBy { it.name.lowercase() }.map { m ->
+            val features = library.loadFeatures(m.id).features.associateBy { it.id }
+            m to wanted.getValue(m.id).mapNotNull { (id, a) -> features[id]?.let { FeatureAlert(it, a, false) } }
+        }
+    }
+    val unplaced = alerts.count { (id, a) -> a.map == null && global.features.none { it.id == id } }
+    Scaffold(
+        Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text("Proximity alerts") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            item {
+                Hint(
+                    if (alertsWhen == AlertsWhen.OFF) "All alerts are off in Settings."
+                    else "${alertsWhen.label}. Every map's alerts work whichever map is open, unless that map's alerts are off.",
+                )
+            }
+            val turn = { a: FeatureAlert, on: Boolean ->
+                // One whose time is up needs a new time first.
+                if (on && a.alert.expired(System.currentTimeMillis())) editing = a else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
+            }
+            if (everywhere.isNotEmpty()) section("Everywhere", everywhere, "", units, turn) { editing = it }
+            for ((m, list) in byMap) {
+                section(if (m.id in offMaps) "${m.name} (this map's alerts are off)" else m.name, list, "", units, turn) { editing = it }
+            }
+            if (everywhere.isEmpty() && byMap.isEmpty() && unplaced == 0) item { Hint("No alerts yet. To add one, open a map and tap a feature.") }
+            if (unplaced > 0) item { Hint("${if (unplaced == 1) "1 alert" else "$unplaced alerts"} saved before alerts knew their map: open its map to list it here.") }
+        }
+    }
+    // Always there, as asking to turn Alerts on comes after the editor closes.
+    val a = editing
+    AlertEditing(a?.feature, a?.let { if (it.everywhere) null else it.alert.map }, settings, controls) { editing = null }
 }
 
 /** Short, such as "5 min. ago". */

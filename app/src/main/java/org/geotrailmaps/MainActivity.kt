@@ -41,8 +41,10 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import org.geotrailmaps.data.ImportException
+import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Settings
+import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapTiles
@@ -56,6 +58,13 @@ import org.geotrailmaps.ui.TracksScreen
 import org.geotrailmaps.ui.map.MapScreen
 import org.geotrailmaps.ui.map.StopNavigatingDialog
 import org.geotrailmaps.ui.map.saveAsLine
+import org.geotrailmaps.ui.map.ActivityBar
+import org.geotrailmaps.ui.map.AllAlertsScreen
+import org.geotrailmaps.ui.map.LiveRouteDetails
+import org.geotrailmaps.ui.map.rememberRecordingControls
+import org.geotrailmaps.ui.map.defaultRouteName
+import org.geotrailmaps.ui.RenameDialog
+import org.geotrailmaps.live.LiveNow
 import org.geotrailmaps.ui.theme.AppTheme
 
 class App : Application() {
@@ -269,12 +278,26 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
 
     val stopAsked by LiveChecks.stopAsked.collectAsState()
     val live by LiveChecks.live.collectAsState()
+    /** Save and stop was pressed: the route is being named. */
+    var namingToStop by remember { mutableStateOf<LiveNow?>(null) }
+    namingToStop?.let { l ->
+        RenameDialog(
+            title = "Save route",
+            initial = remember(l.id) { defaultRouteName() },
+            confirm = "Save and stop",
+            onRename = { name ->
+                namingToStop = null
+                // Kept if it couldn't be saved (the library says why), or another has started since.
+                scope.launch { if (saveAsLine(app.library, l.route, name).second.await() && LiveChecks.live.value?.id == l.id) LiveChecks.stop() }
+            },
+            onDismiss = { namingToStop = null },
+        )
+    }
     live?.takeIf { stopAsked }?.let { l ->
         StopNavigatingDialog(
             onSaveAndStop = {
                 LiveChecks.stopAsked.value = false
-                // Kept if it couldn't be saved (the library says why), or another has started since.
-                scope.launch { if (saveAsLine(app.library, l.route).second.await() && LiveChecks.live.value?.id == l.id) LiveChecks.stop() }
+                namingToStop = l
             },
             onStop = { LiveChecks.stop() },
             onDismiss = { LiveChecks.stopAsked.value = false },
@@ -310,7 +333,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             focusFeatureId = focus?.takeIf { it.first == openEntry.id }?.second,
             onFocused = { focus = null },
         ) }
-        else -> MapListScreen(
+        else -> MapListWithActivity(app, maps, snackbar, requestLocationPermission, units, onTracks = { showTracks = true }) { activity, onAlerts -> MapListScreen(
             maps = maps,
             thumbnail = app.library::thumbnailFile,
             myLocation = location?.let { LatLon(it.latitude, it.longitude) },
@@ -332,8 +355,34 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             sort = mapSort,
             onSortChange = app.settings::setMapSort,
             onSettings = { showSettings = true },
-        )
+            activity = activity,
+            onAlerts = onAlerts,
+        ) }
     }
+}
+
+/** My Maps, with recording and navigation and their controls, as on a map, and every map's alerts. */
+@Composable
+private fun MapListWithActivity(
+    app: App,
+    maps: List<MapEntry>,
+    snackbar: SnackbarHostState,
+    requestLocationPermission: () -> Unit,
+    units: Units,
+    onTracks: () -> Unit,
+    content: @Composable (activity: @Composable () -> Unit, onAlerts: () -> Unit) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val controls = rememberRecordingControls(
+        showMessage = { text, duration -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text, duration = duration) } },
+        onRequestLocationPermission = requestLocationPermission,
+    )
+    var showLive by remember { mutableStateOf(false) }
+    var showAlerts by rememberSaveable { mutableStateOf(false) }
+    if (showAlerts) AllAlertsScreen(app.library, maps, app.settings, controls, onBack = { showAlerts = false })
+    else content({ ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = onTracks) }, { showAlerts = true })
+    controls.Dialogs()
+    LiveRouteDetails(showLive, app.library, controls, units, onShow = null, onDismiss = { showLive = false })
 }
 
 /** How long to wait at startup for a location fix before staying on My Maps. */

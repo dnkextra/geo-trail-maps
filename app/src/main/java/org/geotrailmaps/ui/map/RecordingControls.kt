@@ -25,8 +25,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.geotrailmaps.App
+import org.geotrailmaps.MainActivity
+import androidx.compose.runtime.collectAsState
 import org.geotrailmaps.data.Feature
-import org.geotrailmaps.data.Units
 import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.TrackRecorder
@@ -51,7 +53,38 @@ class RecordingControls(
     // Approximate location is too coarse for a track.
     fun hasPreciseLocation() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = showMessage.value(text, duration)
+    fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = showMessage.value(text, duration)
+
+    private fun locationOn() = context.getSystemService(LocationManager::class.java).isLocationEnabled
+
+    /** The latest fix, for resuming far from where a track was paused. */
+    private fun lastFix(): Location? = (app as App).tracker.location.value
+
+    /** Pauses the Live Route, or resumes it (asking for precise location first if it's missing). */
+    fun pauseOrResumeRoute() {
+        val live = LiveChecks.live.value ?: return
+        when {
+            !live.paused -> {
+                LiveChecks.pause()
+                show("Route paused. It won't buzz until you resume.")
+            }
+            !hasPreciseLocation() -> askForPreciseLocation("Navigating")
+            else -> {
+                askToNotify()
+                LiveChecks.resume()
+                if (locationOn()) show("Route resumed.")
+                else show("Route resumed. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
+            }
+        }
+    }
+
+    /** Resume pressed in a paused notification: done at once, on whichever screen is open. */
+    fun resumeAsked(action: String) {
+        when (action) {
+            MainActivity.RESUME_TRACK -> if (TrackRecorder.state.value.status == TrackRecorder.Status.PAUSED) resumeOrPause()
+            MainActivity.RESUME_ROUTE -> if (LiveChecks.live.value?.paused == true) pauseOrResumeRoute()
+        }
+    }
 
     fun askForPreciseLocation(what: String = "Recording a track") {
         show("$what need${if (what == "Proximity alerts") "" else "s"} precise location. Allow it, then try again.")
@@ -72,7 +105,7 @@ class RecordingControls(
         pendingAlertsWhen = null
         if (on) askToNotify()
         LiveChecks.setAlertsWhen(whenOn)
-        if (on && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {
+        if (on && !locationOn()) {
             show("Proximity alerts are on. Device location is off: turn it on for them to work.", SnackbarDuration.Long)
         }
     }
@@ -113,6 +146,9 @@ class RecordingControls(
         }
     }
 
+    /** Pauses the recording, or resumes it, from the latest fix. */
+    fun resumeOrPause() = pauseOrResume(TrackRecorder.state.value, lastFix())
+
     /** Asks for the track's name, then stops it. */
     fun requestStop() {
         if (!saving) showStop = true
@@ -143,9 +179,13 @@ class RecordingControls(
         }
     }
 
-    /** The stop dialog, and the one for resuming far from where the track was paused. */
+    /** The stop dialog, and the one for resuming far from where the track was paused. Every screen with these controls shows them. */
     @Composable
-    fun Dialogs(recording: TrackRecorder.State, units: Units, trackName: String) {
+    fun Dialogs() {
+        val recording by TrackRecorder.state.collectAsState()
+        val units by (app as App).settings.units.collectAsState()
+        val global by (app as App).library.global.collectAsState()
+        val trackName = global.features.find { it.id == recording.trackId }?.name.orEmpty()
         // Stopped from elsewhere, e.g. the notification: nothing is left to ask about.
         LaunchedEffect(recording.status) {
             if (recording.status == TrackRecorder.Status.IDLE) {
@@ -188,6 +228,12 @@ fun rememberRecordingControls(showMessage: (String, SnackbarDuration) -> Unit, o
     return remember(context, lifecycle, scope) {
         RecordingControls(context, lifecycle, scope, notificationPermission, currentShowMessage, currentRequestLocation)
     }.also { controls ->
+        // Every screen has these controls, so Resume in a paused notification works on any of them.
+        val resume by LiveChecks.resumeAsked.collectAsState()
+        LaunchedEffect(resume) {
+            resume?.let(controls::resumeAsked)
+            LiveChecks.resumeAsked.value = null
+        }
         // Back from the permission dialog or app settings.
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
             controls.pendingAlertsWhen?.let { if (controls.hasPreciseLocation()) controls.setAlertsWhen(it) }

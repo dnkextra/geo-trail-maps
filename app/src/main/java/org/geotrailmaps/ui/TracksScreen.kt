@@ -49,7 +49,8 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.track.TrackRecorder
 import android.location.Location
-import org.geotrailmaps.ui.map.RecordingBar
+import org.geotrailmaps.ui.map.ActivityBar
+import org.geotrailmaps.ui.map.LiveRouteDetails
 import org.geotrailmaps.ui.map.rememberRecordingControls
 import org.geotrailmaps.ui.map.AlertEditing
 import org.geotrailmaps.ui.map.FeatureEditSheet
@@ -136,6 +137,8 @@ fun TracksScreen(
 
     val controls = rememberRecordingControls(showMessage = { text, duration -> show(text, duration) }, onRequestLocationPermission = onRequestLocationPermission)
     fun pauseOrResume() = controls.pauseOrResume(recording, location)
+    val liveOn = LiveChecks.live.collectAsState().value != null
+    var showLive by remember { mutableStateOf(false) }
 
     /** Records more onto [f], as from its sheet on a map. Tracks here are all on every map already. */
     fun continueTrack(f: Feature) {
@@ -156,15 +159,10 @@ fun TracksScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            if (recording.status != TrackRecorder.Status.IDLE) {
-                item(key = "recording") {
-                    RecordingBar(
-                        state = recording,
-                        units = units,
-                        onPauseResume = ::pauseOrResume,
-                        onStop = controls::requestStop,
-                        onOpen = { editingId = recording.trackId },
-                    )
+            // Navigating shows here too, beside the recording.
+            if (recording.status != TrackRecorder.Status.IDLE || liveOn) {
+                item(key = "activity") {
+                    ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = { editingId = recording.trackId })
                     HorizontalDivider()
                 }
             }
@@ -268,11 +266,8 @@ fun TracksScreen(
         )
     }
 
-    controls.Dialogs(
-        recording = recording,
-        units = units,
-        trackName = global.features.find { it.id == recording.trackId }?.name.orEmpty(),
-    )
+    controls.Dialogs()
+    LiveRouteDetails(showLive, library, controls, units, onShow = null, onDismiss = { showLive = false })
 
     renaming?.let { f ->
         RenameDialog(

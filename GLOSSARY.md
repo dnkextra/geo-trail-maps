@@ -89,8 +89,12 @@ _Avoid_: Node, intersection
 A way someone could go between Stops, along Trails, going straight across any Off-trail parts.
 _Avoid_: Directions, path
 
+**Navigation panel**:
+Where a Route is set up before Start: its Stops, or a Line or Track and which way to go along it, whether it starts from where you are, and whether it goes along Trails. In code, everything before Start is named after it (NavigationPanel, navigationPanelOpen) and everything after is named after the Live Route.
+_Avoid_: Planner, plan
+
 **Live Route**:
-A Route being navigated, through its Stops, with how far along it someone is and which Stops they've reached. Like a satnav's, it's replaced by a new way from where they are when they leave it, and when its Stops change. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate", and users see "Navigation" rather than this name.
+A Route being navigated, from Start until it's stopped, through its Stops, with how far along it someone is and which Stops they've reached. Like a satnav's, it's replaced by a new way from where they are when they leave it, and when its Stops change. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate", and users see "Navigation" rather than this name.
 _Avoid_: Navigation, guidance, followed route
 
 **Stop**:

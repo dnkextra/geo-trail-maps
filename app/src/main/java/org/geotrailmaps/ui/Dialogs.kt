@@ -14,14 +14,14 @@ import androidx.compose.runtime.setValue
 
 /** Asks for a new name, starting from [initial]; [onRename] gets it trimmed, and never blank. */
 @Composable
-fun RenameDialog(title: String, initial: String, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+fun RenameDialog(title: String, initial: String, onRename: (String) -> Unit, onDismiss: () -> Unit, confirm: String = "Rename") {
     var name by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(name, { name = it }, singleLine = true) },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { onRename(name.trim()) }) { Text("Rename") }
+            TextButton(enabled = name.isNotBlank(), onClick = { onRename(name.trim()) }) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
