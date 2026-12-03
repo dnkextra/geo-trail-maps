@@ -161,22 +161,13 @@ class Settings(context: Context) {
         _routeMargin.value = value
     }
 
-    private val _alertsOn = MutableStateFlow(prefs.getBoolean("alertsOn", false))
-    /** The main switch for every Alert. */
-    val alertsOn: StateFlow<Boolean> = _alertsOn
+    private val _alertsWhen = MutableStateFlow(enumOrDefault(prefs.getString("alertsWhen", null), AlertsWhen.OFF))
+    /** When every Alert works: the one setting for all of them. */
+    val alertsWhen: StateFlow<AlertsWhen> = _alertsWhen
 
-    fun setAlertsOn(value: Boolean) {
-        prefs.edit { putBoolean("alertsOn", value) }
-        _alertsOn.value = value
-    }
-
-    private val _alertsOnlyDuring = MutableStateFlow(prefs.getBoolean("alertsOnlyDuring", false))
-    /** Alerts only work while recording or navigating (not paused), so they never use GPS by themselves. */
-    val alertsOnlyDuring: StateFlow<Boolean> = _alertsOnlyDuring
-
-    fun setAlertsOnlyDuring(value: Boolean) {
-        prefs.edit { putBoolean("alertsOnlyDuring", value) }
-        _alertsOnlyDuring.value = value
+    fun setAlertsWhen(value: AlertsWhen) {
+        prefs.edit { putString("alertsWhen", value.name) }
+        _alertsWhen.value = value
     }
 
     private val _alertsOffMaps = MutableStateFlow(prefs.getStringSet("alertsOffMaps", null).orEmpty().toSet())
@@ -214,11 +205,16 @@ class Settings(context: Context) {
 
 const val DEFAULT_MARGIN_M = 25
 
-/** The buzz switches in Settings. [key] is what each is stored under. */
+/** The buzz switches in Settings, for navigation and Alerts alike. [key] is what each is stored under. */
 enum class BuzzSwitch(val key: String, val label: String, val default: Boolean = true) {
-    LIVE_ROUTE("buzzLiveRoute", "Buzz while navigating"),
-    ALERTS("buzzAlerts", "Buzz for proximity alerts"),
-    GPS_LOST("buzzGpsLost", "Buzz when GPS is lost while navigating"),
-    SOUND("buzzSound", "Play a sound with each buzz", default = false),
-    ON_SILENT("buzzOnSilent", "Buzz on silent / Do Not Disturb"),
+    VIBRATE("buzzVibrate", "Vibrate"),
+    SOUND("buzzSound", "Play a sound", default = false),
+    ON_SILENT("buzzOnSilent", "Also on silent / Do Not Disturb"),
+}
+
+/** [ANY_TIME] can use GPS in the background by itself. [WHILE_ACTIVE]: only while recording or navigating, and not paused. */
+enum class AlertsWhen(val label: String) {
+    ANY_TIME("On"),
+    WHILE_ACTIVE("While recording or navigating"),
+    OFF("Off"),
 }

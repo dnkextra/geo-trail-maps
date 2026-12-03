@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Place
@@ -38,22 +42,19 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -74,11 +75,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Deferred
@@ -93,15 +91,12 @@ import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.GeoReference
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.TrailRoute
+import org.geotrailmaps.live.Follow
 import org.geotrailmaps.live.LiveNow
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.LiveStatus
 import org.geotrailmaps.live.RecentEvent
-import org.geotrailmaps.live.RouteLine
 import org.geotrailmaps.live.RoutePart
-import org.geotrailmaps.live.Where
-import org.geotrailmaps.live.LiveProgress
-import org.geotrailmaps.live.parts
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.theme.MapStyle
 import java.text.SimpleDateFormat
@@ -110,12 +105,10 @@ import java.util.Locale
 
 // ---------------------------------------------------------------- making routes
 
-fun TrailRoute.toLiveRoute() = LiveRoute(parts(), stops)
-
-/** A line or track in its own shape (so with any gaps), in the direction it was made. */
+/** A line or track in its own shape (so with any gaps), in the direction it was made, with its ends as Stops. */
 fun Feature.toLiveRoute(): LiveRoute {
-    val route = LiveRoute(segments.filter { it.size >= 2 }.map { RoutePart(it, onTrail = true) }, emptyList())
-    return route.copy(stops = listOf(0.0, route.line.length))
+    val route = LiveRoute(segments.filter { it.size >= 2 }.map { RoutePart(it, onTrail = true) }, emptyList(), emptyList(), Follow.SHAPE)
+    return route.copy(stops = listOf(route.line.pointAt(0.0), route.line.pointAt(route.line.length)), stopsAlong = listOf(0.0, route.line.length))
 }
 
 /**
@@ -144,36 +137,33 @@ fun saveAsLine(library: MapLibrary, route: LiveRoute): Pair<Feature, Deferred<Bo
 
 private const val SAVED_ROUTES = "Saved routes"
 
-/** The first Stop is where the route starts, so the others are numbered from 1. */
-fun stopName(i: Int, count: Int) = when {
-    i == 0 -> "Start"
-    i == count - 1 -> "Stop $i, the end"
-    else -> "Stop $i"
-}
+/** Stops are numbered from 1, as on the map. */
+fun stopName(i: Int, count: Int) = if (i == count - 1 && count > 1) "Stop ${i + 1}, the end" else "Stop ${i + 1}"
 
 // ---------------------------------------------------------------- planning
 
-/** Navigate: the route through the tapped Stops, to start as a Live Route. Find route: the same, to save or navigate. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Navigate (and Find route): the route through the tapped Stops, to save as a line or start as
+ * a Live Route. It goes from where you are, or from the first Stop; along trails, or straight.
+ */
 @Composable
 fun PlanPanel(
-    /** Opened with Find route. */
-    finding: Boolean,
-    /** It starts at a place tapped on the map, not where you are. */
-    startOnMap: Boolean,
-    /** Stops tapped, without the start. */
+    /** It starts where you are, not at the first Stop. */
+    fromMe: Boolean,
+    alongTrails: Boolean,
+    /** Stops tapped, and where Find route goes. */
     stops: Int,
+    /** Opened with Find route: Stops tapped go before where it goes. */
+    finding: Boolean,
     /** Null while it's found, or there's nothing to find. */
     route: TrailRoute?,
-    /** The map has no trails to use. */
+    /** Along trails, but the map has none to use. */
     noTrails: Boolean,
     /** What a route from you is waiting for, if anything. */
     waitingFor: String?,
-    /** The next tap is where to start. */
-    needsStart: Boolean,
-    canUndo: Boolean,
     units: Units,
-    onStartOnMap: (Boolean) -> Unit,
+    onFromMe: (Boolean) -> Unit,
+    onAlongTrails: (Boolean) -> Unit,
     onAddTrails: () -> Unit,
     onUndo: () -> Unit,
     onSave: () -> Unit,
@@ -183,71 +173,32 @@ fun PlanPanel(
     // Scrolls if it's too tall, with large text or in landscape.
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Start from", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // Their own height, so the panel fits with the label; they're wide enough to tap.
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        listOf("My position" to false, "On the map" to true).forEachIndexed { i, (label, onMap) ->
-                            SegmentedButton(
-                                selected = startOnMap == onMap,
-                                onClick = { onStartOnMap(onMap) },
-                                shape = SegmentedButtonDefaults.itemShape(i, 2),
-                                // The fill shows which is chosen: there's no room for a tick too.
-                                icon = {},
-                                label = { Text(label, maxLines = 2, textAlign = TextAlign.Center) },
-                            )
-                        }
-                    }
-                }
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = fromMe,
+                    onClick = { onFromMe(!fromMe) },
+                    label = { Text("From me") },
+                    leadingIcon = { Icon(Icons.Filled.MyLocation, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                )
+                FilterChip(selected = alongTrails, onClick = { onAlongTrails(!alongTrails) }, label = { Text("Trails") })
             }
-            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last tap") }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, if (finding) "Close find route" else "Close navigate") }
+            IconButton(onClick = onUndo, enabled = stops > 0) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last stop") }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigate") }
         }
         val (result, isHint) = when {
-            needsStart -> "Tap where to start" to true
-            stops == 0 -> "Tap where to go" to true
+            stops == 0 -> (if (fromMe) "Tap where to go" else "Tap where to start") to true
+            !fromMe && stops == 1 -> (if (finding) "Tap where to start" else "Tap where to go") to true
             waitingFor != null -> waitingFor to true
             route == null -> "Finding the route…" to true
+            !alongTrails -> Formats.distance(route.length, units) + " in straight lines" to false
             else -> routeText(route, units) to false
         }
         PanelResult(result, isHint) {
-            val compact = if (finding) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ContentPadding
-            // As in Measure, there's nothing worth saving without trails.
-            if (noTrails) TextButton(onClick = onAddTrails, contentPadding = compact) { Text("Add trails") }
-            else if (finding) OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save line") }
-            Button(onClick = onStart, enabled = !isHint, contentPadding = compact) { Text(if (finding) "Navigate" else "Start") }
-        }
-    }
-}
-
-/** Find way back: a path to the Live Route, seen before it's used. */
-@Composable
-fun WayBackPanel(
-    stops: Int,
-    /** A place to rejoin was chosen, rather than where the route was left. */
-    rejoinChosen: Boolean,
-    route: TrailRoute?,
-    units: Units,
-    onUndo: () -> Unit,
-    onUse: () -> Unit,
-    onClose: () -> Unit,
-) {
-    // Scrolls if it's too tall, with large text or in landscape.
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Find way back", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "Tap the route to rejoin there, or tap elsewhere to add a stop",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            IconButton(onClick = onUndo, enabled = stops > 0 || rejoinChosen) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close without using this path") }
-        }
-        PanelResult(if (route == null) "Finding the way…" else routeText(route, units), isHint = route == null) {
-            Button(onClick = onUse, enabled = route != null) { Text("Use path") }
+            val compact = PaddingValues(horizontal = 12.dp)
+            // Along trails, there's nothing worth saving without them.
+            if (alongTrails && noTrails) TextButton(onClick = onAddTrails, contentPadding = compact) { Text("Add trails") }
+            else OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save line") }
+            Button(onClick = onStart, enabled = !isHint, contentPadding = compact) { Text("Start") }
         }
     }
 }
@@ -308,7 +259,9 @@ fun LiveStatusRow(
                 status.number(units)?.takeIf { short } ?: status.value(units),
                 !short, "Open navigation", onOpenRoute, Modifier.weight(1f).background(back), front,
             )
-            if (track == null) {
+            if (track == null && status.label == LiveStatus.ARRIVED) {
+                // Nothing to pause.
+            } else if (track == null) {
                 // As in the recording bar. With both, there's only room for it in the details.
                 Box(Modifier.fillMaxHeight().background(back).padding(end = 4.dp), contentAlignment = Alignment.Center) {
                     IconButton(onClick = onPauseResume) {
@@ -390,14 +343,11 @@ fun LiveRouteSheet(
     units: Units,
     /** What has happened on this route, newest first. */
     recent: List<RecentEvent>,
-    /** Why a way back can't be found from here; null if it can. */
-    noWayBack: String?,
     onPauseResume: () -> Unit,
-    onFindWayBack: () -> Unit,
-    onRemoveWayBack: () -> Unit,
+    onRemoveStop: (Int) -> Unit,
+    onMoveStop: (Int, Int) -> Unit,
     onShow: (RecentEvent) -> Unit,
     onMute: (Boolean) -> Unit,
-    onMuteGpsLost: (Boolean) -> Unit,
     onSave: () -> Unit,
     onStop: () -> Unit,
     onDismiss: () -> Unit,
@@ -417,13 +367,12 @@ fun LiveRouteSheet(
             Surface(color = back, contentColor = front, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text("${status.label} · ${status.value(units)}", style = MaterialTheme.typography.titleMedium)
-                    val length = Formats.distance(route.line.length, units)
                     Text(
-                        if (live.paused) "It won't buzz, and your progress won't change until you resume." else when (progress.where) {
-                            Where.BEFORE -> "$length in all" + if (live.muted) "" else ". It won't buzz until you reach it."
-                            Where.ON -> "$length in all"
-                            // What's left, above, includes the way back.
-                            else -> "The route is $length in all"
+                        when {
+                            live.arrived -> "Stop navigating, or add stops by starting a new route."
+                            live.paused -> "It won't buzz, and your progress won't change until you resume."
+                            status.off -> "Finding a new way from where you are."
+                            else -> "If you leave the route, a new way to the next stop is found, with three buzzes. Reaching a stop gives two."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -431,7 +380,7 @@ fun LiveRouteSheet(
             }
             // Each pair shares a line, or with large fonts has one each.
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPauseResume, modifier = Modifier.weight(1f)) {
+                if (!live.arrived) OutlinedButton(onClick = onPauseResume, modifier = Modifier.weight(1f)) {
                     ButtonIcon(if (live.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause)
                     Text(if (live.paused) "Resume" else "Pause")
                 }
@@ -444,50 +393,45 @@ fun LiveRouteSheet(
                     Text("Stop")
                 }
             }
-            val canFind = !live.paused && (progress.where == Where.OFF || progress.where == Where.WAY_BACK)
-            val before = progress.where == Where.BEFORE
-            if (canFind || progress.wayBack != null || live.noReroute) Column {
-                if (progress.wayBack == null) {
-                    if (canFind) Button(onClick = onFindWayBack, enabled = noWayBack == null, modifier = Modifier.fillMaxWidth()) { Text("Find way back") }
-                } else {
-                    Text(if (before) "Way to the route" else "Way back", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (canFind) OutlinedButton(
-                            onClick = onFindWayBack,
-                            enabled = noWayBack == null,
-                            modifier = Modifier.weight(1f).semantics { contentDescription = "Find different way back" },
-                        ) { Text("Find different") }
-                        OutlinedButton(
-                            onClick = onRemoveWayBack,
-                            modifier = Modifier.weight(1f).semantics { contentDescription = if (before) "Remove way to the route" else "Remove way back" },
-                        ) { Text("Remove") }
-                    }
-                }
-                val notes = listOfNotNull(
-                    noWayBack.takeIf { canFind },
-                    (if (before) "You removed the way to the route, so another won't be found."
-                    else "You removed the way back, so another won't be found automatically until you've been back on the route.").takeIf { live.noReroute },
-                )
-                for (note in notes) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             Column {
-                val order = if (progress.direction > 0) route.stops.indices else route.stops.indices.reversed()
-                for (i in order) {
-                    val done = i in progress.stopsDone
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Stops", style = MaterialTheme.typography.titleSmall)
+                // A Line or Track keeps its shape, so its Stops can only be removed.
+                val reorder = route.follow != Follow.SHAPE
+                val count = route.stops.size
+                for (i in route.stops.indices) {
+                    val done = i < progress.next
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(12.dp).background(if (done) MapStyle.stopDone else MapStyle.stopAhead, CircleShape))
-                        Text(stopName(i, route.stops.size), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        val note = if (done) "Passed" else placeNote(route.stops[i], progress, units)
-                        Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stopName(i, count), style = MaterialTheme.typography.bodyLarge)
+                            val note = when {
+                                done -> "Reached"
+                                i == progress.next -> "Next"
+                                else -> null
+                            }
+                            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!done) {
+                            if (reorder) {
+                                IconButton(onClick = { onMoveStop(i, -1) }, enabled = i > progress.next) { Icon(Icons.Filled.KeyboardArrowUp, "Move ${stopName(i, count)} earlier") }
+                                IconButton(onClick = { onMoveStop(i, 1) }, enabled = i < count - 1) { Icon(Icons.Filled.KeyboardArrowDown, "Move ${stopName(i, count)} later") }
+                            }
+                            IconButton(onClick = { onRemoveStop(i) }) { Icon(Icons.Filled.Close, "Remove ${stopName(i, count)}") }
+                        }
                     }
                 }
+                Text(
+                    "Skipped a stop? It's still the next one until you remove it.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Column {
                 var showAll by remember { mutableStateOf(false) }
                 Text("Recent", style = MaterialTheme.typography.titleSmall)
                 if (recent.isEmpty()) {
                     Text(
-                        "Leaving the route, getting back on it and so on are listed here.",
+                        "New ways, stops reached and so on are listed here.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -505,10 +449,7 @@ fun LiveRouteSheet(
                 }
                 if (!showAll && recent.size > RECENT_SHOWN) TextButton(onClick = { showAll = true }) { Text("Show all ${recent.size}") }
             }
-            Column {
-                SheetSwitch("Mute this route", "No buzzes or sounds for the route. Proximity alerts still buzz.", live.muted, onMute)
-                if (!live.muted) SheetSwitch("Mute GPS lost for this route", "Leaving the route still buzzes.", live.gpsLostMuted, onMuteGpsLost)
-            }
+            SheetSwitch("Mute this route", "No buzzes or sounds for it, including GPS lost. Proximity alerts still buzz.", live.muted, onMute)
         }
     }
 }
@@ -520,17 +461,6 @@ private const val RECENT_SHOWN = 3
 private fun ButtonIcon(icon: ImageVector) {
     Icon(icon, null, Modifier.size(18.dp))
     Spacer(Modifier.width(6.dp))
-}
-
-/** How far it is to a place [along] the route, if it's still ahead. */
-private fun placeNote(along: Double, progress: LiveProgress, units: Units): String {
-    val ahead = (along - progress.along) * progress.direction
-    return when {
-        progress.where == Where.BEFORE -> Formats.distance(along, units) + " along"
-        // Getting back to the route comes first.
-        ahead > 0 -> Formats.distance(ahead, units) + if (progress.where == Where.ON) " to go" else " further along"
-        else -> ""
-    }
 }
 
 @Composable
@@ -584,38 +514,11 @@ fun ReplaceLiveRouteDialog(onReplace: () -> Unit, onDismiss: () -> Unit) {
 /** Part of a route in page units, for fast drawing. */
 class DrawnPart(val shape: FeatureGeometry.Shape, val onTrail: Boolean)
 
-/** A Live Route to draw: the parts walked, and those that aren't. */
-class DrawnRoute(val walked: List<DrawnPart>, val ahead: List<DrawnPart>)
+fun drawnParts(parts: List<RoutePart>, geo: GeoReference) = parts.filter { it.points.size >= 2 }.map { DrawnPart(MapLines.shape(it.points.map(geo::toPage)), it.onTrail) }
 
-private fun drawnPart(points: List<LatLon>, onTrail: Boolean, geo: GeoReference) = DrawnPart(MapLines.shape(points.map(geo::toPage)), onTrail)
-
-fun drawnParts(parts: List<RoutePart>, geo: GeoReference) = parts.filter { it.points.size >= 2 }.map { drawnPart(it.points, it.onTrail, geo) }
-
-/** [live]'s route, split where walked and unwalked parts meet. */
-fun drawnRoute(live: LiveNow, geo: GeoReference): DrawnRoute {
-    val walked = ArrayList<DrawnPart>()
-    val ahead = ArrayList<DrawnPart>()
-    val lines = live.route.parts.map { RouteLine(it.points) }
-    val starts = lines.runningFold(0.0) { sum, line -> sum + line.length }
-    live.route.parts.forEachIndexed { i, part ->
-        val line = lines[i]
-        val start = starts[i]
-        // Where walking starts and stops within this part; whether it's walked alternates between them.
-        val cuts = (listOf(0.0, line.length) + live.progress.walked.flatMap { listOf(it.from - start, it.to - start) })
-            .filter { it in 0.0..line.length }.distinct().sorted()
-        for ((from, to) in cuts.zipWithNext()) {
-            if (to - from < 0.5) continue
-            val middle = start + (from + to) / 2
-            val into = if (live.progress.walked.any { middle in it.from..it.to }) walked else ahead
-            into += drawnPart(line.part(from, to), part.onTrail, geo)
-        }
-    }
-    return DrawnRoute(walked, ahead)
-}
-
-/** The part of a route already walked, drawn under the track being recorded. */
-fun DrawScope.drawWalked(parts: List<DrawnPart>, viewport: MapViewport) =
-    drawRouteParts(parts, MapStyle.navigationLine.copy(alpha = 0.35f), casing = false, viewport)
+/** What's left of [live]'s route: like a satnav, it's only drawn ahead. */
+fun drawnRoute(live: LiveNow, geo: GeoReference): List<DrawnPart> =
+    if (live.arrived) emptyList() else drawnParts(live.route.partsFrom(live.progress.along), geo)
 
 /** Off-trail parts are dashed. */
 fun DrawScope.drawRouteParts(parts: List<DrawnPart>, color: Color, casing: Boolean, viewport: MapViewport) {
@@ -630,19 +533,13 @@ fun DrawScope.drawRouteParts(parts: List<DrawnPart>, color: Color, casing: Boole
     }
 }
 
-/** A route's Stops, numbered as [stopName] does; its start is a ring (null if it isn't known yet). [done] ones are grey. */
-fun DrawScope.drawStops(stops: List<LatLon?>, done: Set<Int>, proj: MapProjection, viewport: MapViewport) {
+/** A route's Stops, numbered as [stopName] does. Those before [next] are grey: they've been reached. */
+fun DrawScope.drawStops(stops: List<LatLon>, next: Int, proj: MapProjection, viewport: MapViewport) {
     stops.forEachIndexed { i, p ->
-        val c = proj.toScreen(p ?: return@forEachIndexed)
-        val color = if (i in done) MapStyle.stopDone else MapStyle.stopAhead
-        if (i == 0) {
-            drawCircle(Color.White, 8f * density, c)
-            drawCircle(color, 6f * density, c, style = Stroke(3f * density))
-        } else {
-            drawCircle(Color.White, 12f * density, c)
-            drawCircle(color, 10f * density, c)
-            rotate(-viewport.rotation, c) { drawStopNumber("$i", c) }
-        }
+        val c = proj.toScreen(p)
+        drawCircle(Color.White, 12f * density, c)
+        drawCircle(if (i < next) MapStyle.stopDone else MapStyle.stopAhead, 10f * density, c)
+        rotate(-viewport.rotation, c) { drawStopNumber("${i + 1}", c) }
     }
 }
 
@@ -658,11 +555,4 @@ private fun DrawScope.drawStopNumber(text: String, center: Offset) {
     numberPaint.textSize = 12f * density
     val fm = numberPaint.fontMetrics
     drawContext.canvas.nativeCanvas.drawText(text, center.x, center.y - (fm.ascent + fm.descent) / 2, numberPaint)
-}
-
-/** The end of a way back, where it joins the route. */
-fun DrawScope.drawRejoin(p: LatLon, proj: MapProjection) {
-    val c = proj.toScreen(p)
-    drawCircle(Color.White, 10f * density, c)
-    drawCircle(MapStyle.wayBack, 7f * density, c, style = Stroke(4f * density))
 }

@@ -49,8 +49,6 @@ object MapStyle {
     val locationStale = Color(0xFF9E9E9E)
     val recordingTrack = Color(0xFFD81B60)
     val navigationLine = Color(0xFF1E88E5)
-    /** The way back to a Live Route. */
-    val wayBack = Color(0xFF8E24AA)
     val stopAhead = Color(0xFF1565C0)
     val stopDone = Color(0xFF616161)
     /** The Live Route's status when off it: background and text, swapped for darker ones in the dark theme. */

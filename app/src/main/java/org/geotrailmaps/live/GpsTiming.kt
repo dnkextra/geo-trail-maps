@@ -14,8 +14,8 @@ fun Staying?.next(p: CheckedPosition): Staying = when {
 
 /**
  * How long GPS can be off before the next check, or null to keep it on.
- * [distance] is how far away the closest thing to check for is: a Live Route that hasn't been
- * reached, or the edge of an Alert. It's null if that isn't known.
+ * [distance] is how far away the closest thing to check for is: the edge of an Alert, or of a
+ * Live Route's straight part (see [LiveRoute.freeAhead]). It's null if that isn't known.
  */
 fun slowCheck(recording: Boolean, onLiveRoute: Boolean, unsure: Boolean, distance: Double?, stillMs: Long): Long? {
     if (recording || unsure) return null
@@ -64,12 +64,8 @@ data class GpsWatch(
         return copy(lost = true, backAt = null, buzzedAt = if (buzz) now else buzzedAt, owesBuzz = owesBuzz || buzz)
     }
 
-    /**
-     * Whether to say now where someone is, after GPS came back. Not until Positions have had
-     * time to show whether they left the route meanwhile.
-     */
-    fun buzzDue(time: Long, progress: LiveProgress) =
-        owesBuzz && !lost && backAt != null && time - backAt >= SETTLE_MS && progress.leavingSince == null && progress.joiningSince == null
+    /** Whether to buzz now that GPS is back: once it has been for a while, so a moment's fix doesn't. */
+    fun buzzDue(time: Long) = owesBuzz && !lost && backAt != null && time - backAt >= SETTLE_MS
 
     fun buzzedBack() = copy(owesBuzz = false, backAt = null)
 }

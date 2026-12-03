@@ -510,8 +510,8 @@ fun FeatureEditSheet(
                         Text(
                             when {
                                 trailByLayer -> "Its layer is used for trail distance."
-                                on -> "Counts when you find or measure a route, even while it's hidden."
-                                else -> "Count it when you find or measure a route."
+                                on -> "Counts when you find a route, even while it's hidden."
+                                else -> "Count it when you find a route."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -522,9 +522,8 @@ fun FeatureEditSheet(
             }
             if (onAlert != null) {
                 val alerts by LiveChecks.alerts.collectAsState()
-                val alertsOn by settings.alertsOn.collectAsState()
-                val onlyDuring by settings.alertsOnlyDuring.collectAsState()
-                AlertRow(alerts[feature.id], alertsOn, mapAlertsOn, onlyDuring) { close(); onAlert() }
+                val alertsWhen by settings.alertsWhen.collectAsState()
+                AlertRow(alerts[feature.id], alertsWhen, mapAlertsOn) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
@@ -949,7 +948,7 @@ fun FeatureListSheet(
             title = { Text("Trail distance") },
             text = {
                 Column {
-                    Text("Lines in the ticked folders count as trails when you find or measure a route.")
+                    Text("Lines in the ticked folders count as trails when you find a route.")
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         for ((folder, count) in folders) {

@@ -7,22 +7,19 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.live.Follow
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.MAX_ACCURACY_M
 import org.geotrailmaps.live.RecentEvent
-import org.geotrailmaps.live.WayBack
-import org.geotrailmaps.live.Where
-import org.geotrailmaps.live.nextStop
 import org.geotrailmaps.live.parts
-import org.geotrailmaps.live.rejoinPlace
 import org.geotrailmaps.live.status
-import org.geotrailmaps.live.autoWayBack
+import org.geotrailmaps.live.toLiveRoute
+import org.geotrailmaps.geo.straightRoute
 import org.geotrailmaps.track.TrackRecorder
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -347,8 +344,6 @@ private fun MapContent(
 
     /** A global layer about to come back to this map only: confirmed first, as other maps lose it. */
     var localizing by remember { mutableStateOf<FeatureLayer?>(null) }
-    /** Measure: tapping points to measure the way between them, along trails or straight. */
-    var measuring by remember { mutableStateOf(false) }
     /** The notice about what routes can get wrong shows once, the first time any kind of route is used. */
     var routeNoticeShown by remember { mutableStateOf(settings.routeNoticeShown) }
     /** Bars hidden so the map fills the screen; a tap on empty map toggles it. */
@@ -358,32 +353,25 @@ private fun MapContent(
     /** The + tool: a point aimed with the centre crosshair, or a line or area tapped out. */
     var adding by remember { mutableStateOf<AddMode?>(null) }
     val placing = adding == AddMode.POINT
-    /** Navigate: tapping the Stops of a route, to start as a Live Route. */
+    /** Navigate: tapping the Stops of a route, to save as a line or start as a Live Route. */
     var planning by remember { mutableStateOf(false) }
-    /** Navigate was opened with Find route: its route can be saved too. */
-    var findingRoute by remember { mutableStateOf(false) }
-    /** That route starts at [mapStart], not where you are. Once Navigate is open, only the user changes it. */
-    var startOnMap by remember { mutableStateOf(false) }
-    /** Where it starts on the map, kept apart from its Stops (and while it isn't used); null until it's tapped. */
-    var mapStart by remember { mutableStateOf<LatLon?>(null) }
-    /** How many Stops there were when [mapStart] was tapped, so they're undone in order. */
-    var stopsBeforeStart by remember { mutableIntStateOf(0) }
-    val needsStart = planning && startOnMap && mapStart == null
-    /** Find way back: a path to the Live Route, joining it at [rejoinAt] along it, or (null) where it was left. */
-    var findingBack by remember { mutableStateOf(false) }
-    var rejoinAt by remember { mutableStateOf<Double?>(null) }
+    /** Find route: where it goes, after any Stops tapped. */
+    var destination by remember { mutableStateOf<LatLon?>(null) }
+    /** That route starts where you are, rather than at its first Stop. Once Navigate is open, only the user changes it. */
+    var fromMe by remember { mutableStateOf(false) }
+    /** Along trails where there are any, or in straight lines. */
+    var planTrails by remember { mutableStateOf(true) }
     val live by LiveChecks.live.collectAsState()
     /** The Live Route's details are open. */
     var showLive by remember { mutableStateOf(false) }
     /** Waiting for a yes to replace the Live Route with this one. */
     var replacingWith by remember { mutableStateOf<LiveRoute?>(null) }
-    /** Finding a route, to measure or to navigate. */
-    val routing = measuring || planning || findingBack
+    /** Finding a route, to save or to navigate. */
+    val routing = planning
     /** Taps on the map add points: finding a route, or drawing a line or area. */
     val tapping = routing || adding == AddMode.LINE || adding == AddMode.AREA
-    var measureMode by remember { mutableStateOf(MeasureMode.TRAILS) }
     val tapPoints = remember { mutableStateListOf<LatLon>() }
-    val alongTrails = measuring && measureMode == MeasureMode.TRAILS || planning || findingBack
+    val alongTrails = planning && planTrails
     /** A spot long-pressed on the map, marked with a crosshair; its actions replace the toolbar. */
     var pressed by remember { mutableStateOf<LatLon?>(null) }
     /** Where a route from you starts: follows you, but not every bit of GPS jitter. */
@@ -401,23 +389,25 @@ private fun MapContent(
     /** Lines of [mapLines] already picked, which can't be picked again. */
     val usedLines = remember(mapLines, session.pickedLineEnds) { mapLines?.indicesOf(session.pickedLineEnds).orEmpty() }
     /** Built the first time it's needed, again when the trail layers change; null until then. */
-    val trailNetwork by produceState<TrailNetwork?>(null, session, alongTrails, session.trailLines) {
-        if (alongTrails) value = session.trailNetwork()
+    val trailNetwork by produceState<TrailNetwork?>(null, session, alongTrails || live != null, session.trailLines) {
+        if (alongTrails || live != null) value = session.trailNetwork()
     }
     /** While drawing: the trails plus those drawn but not yet confirmed, to snap onto. */
     val drawNetwork by produceState<TrailNetwork?>(null, session, addingTrails, session.trailLines, draft.finished) {
         if (addingTrails) value = session.trailNetwork(draft.finished.map { t -> t.map { it.at } })
     }
-    /** The route along trails, with the points it goes through. */
-    val rejoinPoint = live?.let { l -> l.route.line.pointAt(rejoinAt ?: l.progress.along) }
-    val routePoints = when {
-        findingBack -> listOfNotNull(routeStart) + tapPoints + listOfNotNull(rejoinPoint)
-        planning -> listOfNotNull(if (startOnMap) mapStart else routeStart) + tapPoints
-        else -> tapPoints.toList()
-    }
-    val measureRoute by produceState<Pair<List<LatLon>, TrailRoute>?>(null, alongTrails, trailNetwork, routePoints) {
+    /** The Stops tapped, and where Find route goes. */
+    val planStops = tapPoints + listOfNotNull(destination)
+    /** The route along trails or straight, with the points it goes through. */
+    val routePoints = if (planning) listOfNotNull(routeStart.takeIf { fromMe }) + planStops else emptyList()
+    val measureRoute by produceState<Pair<List<LatLon>, TrailRoute>?>(null, planning, planTrails, trailNetwork, routePoints) {
         val net = trailNetwork
-        value = if (alongTrails && net != null) routePoints to withContext(Dispatchers.Default) { net.route(routePoints) } else null
+        value = when {
+            !planning || routePoints.size < 2 -> null
+            !planTrails -> routePoints to straightRoute(routePoints)
+            net != null -> routePoints to withContext(Dispatchers.Default) { net.route(routePoints) }
+            else -> null
+        }
     }
     val currentRoute = measureRoute?.takeIf { it.first == routePoints }?.second
     /** Highlighted on the map. */
@@ -535,21 +525,16 @@ private fun MapContent(
 
     fun closeTools() {
         adding = null
-        measuring = false
         planning = false
-        findingRoute = false
-        startOnMap = false
-        mapStart = null
-        stopsBeforeStart = 0
-        findingBack = false
-        rejoinAt = null
+        destination = null
+        fromMe = false
         routeStart = null
         tapPoints.clear()
         revealRoute = false
         pressed = null
     }
 
-    /** Opening +, Measure or Navigate: the map stops moving by itself, and nothing else stays open. */
+    /** Opening + or Navigate: the map stops moving by itself, and nothing else stays open. */
     fun startTool() {
         closeTools()
         selectedId = null
@@ -579,10 +564,9 @@ private fun MapContent(
         startTool()
         planning = true
         routeStart = myLatLon
-        startOnMap = !onMap || stale || !hasLocationPermission || !locationOn
+        fromMe = onMap && !stale && hasLocationPermission && locationOn
         if (to == null) return
-        findingRoute = true
-        tapPoints += to
+        destination = to
         revealRoute = true
         if (myLatLon != null && !onMap) showMessage("You are ${Formats.distance(geo!!.distanceFromMap(myLatLon), units)} from this map. Tap where to start.")
     }
@@ -593,22 +577,14 @@ private fun MapContent(
         if (!recordingControls.hasPreciseLocation()) return recordingControls.askForPreciseLocation("Navigating")
         recordingControls.askToNotify()
         closeTools()
-        LiveChecks.start(route)
+        LiveChecks.start(route, myLatLon.takeIf { usableFix })
         if (!locationOn) showMessage("Navigating. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
-        else showMessage("Navigating. Your phone buzzes when you reach the route, and if you leave it.", SnackbarDuration.Long)
+        else showMessage("Navigating. Three buzzes: a new way from where you are. Two: you've reached a stop.", SnackbarDuration.Long)
     }
 
     /** Starts navigating [route]; asks first if there's a Live Route already. */
     fun requestLiveRoute(route: LiveRoute) {
         if (LiveChecks.live.value != null) replacingWith = route else startLiveRoute(route)
-    }
-
-    fun findWayBack() {
-        showLive = false
-        startTool()
-        findingBack = true
-        routeStart = myLatLon
-        revealRoute = true
     }
 
     fun pauseOrResumeRoute() {
@@ -800,7 +776,7 @@ private fun MapContent(
     LaunchedEffect(session) { session.followGlobal() }
     LaunchedEffect(session) { session.pruneGeometry() }
     LaunchedEffect(session) { session.renderTiles() }
-    // Built ahead once the map shows, so measuring along trails is ready when it's first used.
+    // Built ahead once the map shows, so finding routes along trails is ready when it's first used.
     LaunchedEffect(session, session.trailLines) {
         snapshotFlow { session.base }.first { it != null }
         session.trailNetwork()
@@ -844,44 +820,15 @@ private fun MapContent(
         }
     }
 
-    LaunchedEffect(planning, findingBack, myLatLon) {
+    LaunchedEffect(planning, myLatLon) {
         val me = myLatLon ?: return@LaunchedEffect
-        if (!planning && !findingBack) return@LaunchedEffect
+        if (!planning) return@LaunchedEffect
         if (routeStart?.let { Geodesy.distance(it, me) < ROUTE_START_M } != true) routeStart = me
     }
-    // Back on the route, or it was paused (here or in the notification) or stopped: there's no need for a way back.
-    LaunchedEffect(findingBack, live?.id, live?.paused, live?.progress?.where) {
-        val where = live?.progress?.where
-        // Any way back there is stays in use until another is chosen.
-        if (!findingBack || live?.paused == false && (where == Where.OFF || where == Where.WAY_BACK)) return@LaunchedEffect
-        closeTools()
-        if (live?.paused == false) showMessage("You're back on the route.")
-    }
-    // Only while the map is on screen, and from a new Position: the last one could be from when it was last looked at.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val rerouting = !findingBack && live?.needsReroute == true
-    LaunchedEffect(rerouting, live?.id, geo, session.trailLines) {
-        val id = live?.id
-        if (!rerouting || geo == null) return@LaunchedEffect
-        // Checked again once there's a way: this may not have been cancelled yet.
-        fun current() = LiveChecks.live.value?.takeIf { it.id == id && it.needsReroute && !findingBack }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val network = session.trailNetwork()
-            // Until there's a way (which ends this), as they may walk to where there is one.
-            while (true) {
-                val me = tracker.location.first { it != null && it.goodForRerouting() }!!.let { LatLon(it.latitude, it.longitude) }
-                val l = current() ?: break
-                if (geo.contains(me)) {
-                    val to = l.route.nextStop(l.progress)
-                    val margin = settings.routeMargin.value.toDouble()
-                    val found = withContext(Dispatchers.Default) {
-                        l.route.autoWayBack(me, network.route(listOf(me, l.route.line.pointAt(to))).parts(), l.progress, margin)
-                    }
-                    if (current() != null && found != null) LiveChecks.setWayBack(found)
-                }
-                delay(REROUTE_RETRY_MS)
-            }
-        }
+    // While navigating, new ways are found along this map's trails, even with the screen off.
+    LaunchedEffect(live != null, trailNetwork) {
+        val network = trailNetwork
+        if (live != null && network != null) LiveChecks.useTrails(network)
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {
@@ -924,10 +871,10 @@ private fun MapContent(
     }
 
     // Projected ahead, so drawing only has to apply the pan and zoom.
-    val liveDrawn = remember(live?.route, live?.progress?.walked, geo) { live?.let { l -> geo?.let { drawnRoute(l, it) } } }
-    val wayBackDrawn = remember(live?.progress?.wayBack, geo) { live?.progress?.wayBack?.let { w -> geo?.let { drawnParts(w.parts, it) } } }
+    // Again as progress is made, but not for every Position: only every few metres.
+    val liveAlong = live?.progress?.along?.let { (it / 5).toInt() }
+    val liveDrawn = remember(live?.route, liveAlong, live?.arrived, geo) { live?.let { l -> geo?.let { drawnRoute(l, it) } } }
     val routeDrawn = remember(measureRoute, geo) { measureRoute?.let { (_, r) -> geo?.let { drawnParts(r.parts(), it) } } }
-    val liveStops = remember(live?.route) { live?.route?.let { r -> r.stops.map(r.line::pointAt) }.orEmpty() }
 
     Box(Modifier.fillMaxSize()) {
         MapView(
@@ -973,16 +920,7 @@ private fun MapContent(
                     // Along trails, a tap close to a trail goes on it.
                     val snap = if (alongTrails) trailNetwork?.snap(p) else null
                     val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
-                    val q = if (near) snap.point else p
-                    val onLive = if (findingBack) live?.let { l -> l.route.rejoinPlace(p, l.progress) } else null
-                    if (onLive != null && (proj.toScreen(live!!.route.line.pointAt(onLive)) - pos).getDistance() <= with(density) { 24.dp.toPx() }) {
-                        rejoinAt = onLive
-                    } else if (needsStart) {
-                        mapStart = q
-                        stopsBeforeStart = tapPoints.size
-                    } else {
-                        tapPoints += q
-                    }
+                    tapPoints += if (near) snap.point else p
                 } else {
                     val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
                     val hit = hitTest(session.shownFeatures, pos, session.geometry!!, viewport, density.density, pinHeight)
@@ -1017,12 +955,8 @@ private fun MapContent(
                 val shown = session.shownFeatures
                 val mid = viewport.toScreen(viewport.center)
                 val metersPerDp = Geodesy.distance(proj.toLatLon(mid), proj.toLatLon(mid + Offset(100f, 0f))) / 100 * this.density
-                // Under the shapes, so a track being recorded shows over it.
-                liveDrawn?.let { drawWalked(it.walked, viewport) }
                 drawShapes(shown, selectedId, session.geometry!!, viewport, quietLineWidthDp(metersPerDp))
-                liveDrawn?.let { drawRouteParts(it.ahead, MapStyle.navigationLine, casing = true, viewport) }
-                // Hidden while finding another, which looks the same.
-                if (!findingBack) wayBackDrawn?.let { drawRouteParts(it, MapStyle.wayBack, casing = true, viewport) }
+                liveDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
                 if (addingTrails) {
                     if (trailMode == TrailMode.PICK) mapLines?.let { drawPickableLines(it, usedLines, draft.picked.toSet(), viewport) }
                     drawTrails(session.trailFeatures, session.geometry, viewport)
@@ -1032,22 +966,13 @@ private fun MapContent(
                 // Points over every line, including the live track, so they're never hidden.
                 drawPins(shown, selectedId, session.geometry, viewport)
                 // The last route until the new one is found (a few ms), rather than flashing straight lines.
-                if ((planning || findingBack) && !addingTrails) {
-                    routeDrawn?.let { drawRouteParts(it, if (planning) MapStyle.navigationLine else MapStyle.wayBack, casing = true, viewport) }
-                } else if (tapping && !addingTrails) {
-                    drawMeasurement(tapPoints, adding == AddMode.AREA, proj, if (alongTrails) measureRoute?.second else null)
-                }
-                live?.let { l -> drawStops(liveStops, l.progress.stopsDone, proj, viewport) }
                 if (planning && !addingTrails) {
-                    // Where to go can be known before where to start.
-                    val starts = (if (startOnMap) mapStart else routeStart) != null
-                    drawStops(if (starts) routePoints else listOf(null) + tapPoints, emptySet(), proj, viewport)
+                    routeDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
+                } else if (tapping && !addingTrails) {
+                    drawMeasurement(tapPoints, adding == AddMode.AREA, proj, null)
                 }
-                if (findingBack) {
-                    tapPoints.forEach { drawRejoin(it, proj) }
-                    rejoinPoint?.let { drawRejoin(it, proj) }
-                }
-                if (!findingBack) live?.progress?.wayBack?.let { drawRejoin(live!!.route.line.pointAt(it.rejoinAt), proj) }
+                live?.let { l -> drawStops(l.route.stops, l.progress.next, proj, viewport) }
+                if (planning && !addingTrails) drawStops(planStops, 0, proj, viewport)
                 searchPoint?.let { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
                 if (placing) drawCrosshair(viewport.toScreen(viewport.center))
@@ -1153,7 +1078,7 @@ private fun MapContent(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // With the bars hidden, a small chip keeps recording visible.
                     if (chromeHidden && recordingHere) RecordingChip(recording, units)
-                    if (chromeHidden) live?.let { LiveChip(it.status(myLatLon, usableFix), units) }
+                    if (chromeHidden) live?.let { LiveChip(it.status(), units) }
                     if (geo != null) ScaleBar(geo, viewport, units)
                 }
                 Spacer(Modifier.weight(1f))
@@ -1182,7 +1107,7 @@ private fun MapContent(
                     val liveNow = live
                     if (liveNow != null) {
                         LiveStatusRow(
-                            status = liveNow.status(myLatLon, usableFix),
+                            status = liveNow.status(),
                             track = recording.takeIf { recordingHere },
                             units = units,
                             onOpenRoute = { showLive = true },
@@ -1263,66 +1188,37 @@ private fun MapContent(
                                 onConfirm = { confirmTrails() },
                                 onClose = { if (pendingCount > 0) confirmingClose = true else addingTrails = false },
                             )
-                        } else if (measuring) {
-                            MeasurePanel(
-                                points = tapPoints,
-                                mode = measureMode,
-                                trails = trailNetwork.takeIf { alongTrails },
-                                route = currentRoute,
-                                hasLineLayers = alongTrails && session.features.any { it.type == FeatureType.LINE && it.layerId != FeatureLayer.DEFAULT_ID },
-                                units = units,
-                                onModeChange = { measureMode = it },
-                                onOpenLayers = { showList = true },
-                                onAddTrails = { startAddingTrails() },
-                                onImport = { importLauncher.launch(IMPORT_TYPES) },
-                                onUndo = { tapPoints.removeLastOrNull() },
-                                onSave = { saveShape(false, if (alongTrails) currentRoute!!.points else tapPoints.toList()) },
-                                onClose = { closeTools() },
-                            )
                         } else if (planning) {
                             PlanPanel(
-                                finding = findingRoute,
-                                startOnMap = startOnMap,
-                                stops = tapPoints.size,
+                                fromMe = fromMe,
+                                alongTrails = planTrails,
+                                stops = planStops.size,
+                                finding = destination != null,
                                 route = currentRoute?.takeIf { it.pieces.isNotEmpty() },
                                 noTrails = trailNetwork?.isEmpty == true,
                                 waitingFor = when {
-                                    startOnMap || routeStart != null -> null
+                                    !fromMe || routeStart != null -> null
                                     !hasLocationPermission -> "Location isn't allowed"
                                     !locationOn -> "Device location is off"
                                     else -> "Waiting for GPS…"
                                 },
-                                needsStart = needsStart,
-                                canUndo = tapPoints.isNotEmpty() || startOnMap && mapStart != null,
                                 units = units,
-                                // Choosing the start or undoing a Stop makes the route the user's own: the view is theirs too.
-                                onStartOnMap = {
-                                    if (!it && !hasLocationPermission) onRequestLocationPermission()
-                                    startOnMap = it
+                                // Choosing these or undoing a Stop makes the route the user's own: the view is theirs too.
+                                onFromMe = {
+                                    if (it && !hasLocationPermission) onRequestLocationPermission()
+                                    fromMe = it
                                     revealRoute = false
                                 },
+                                onAlongTrails = { planTrails = it },
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    if (startOnMap && mapStart != null && tapPoints.size <= stopsBeforeStart) mapStart = null
-                                    else tapPoints.removeLastOrNull()
+                                    if (tapPoints.isNotEmpty()) tapPoints.removeAt(tapPoints.lastIndex) else destination = null
                                 },
                                 onSave = { currentRoute?.let { saveShape(false, it.points) } },
-                                onStart = { currentRoute?.let { requestLiveRoute(it.toLiveRoute()) } },
-                                onClose = { closeTools() },
-                            )
-                        } else if (findingBack) {
-                            WayBackPanel(
-                                stops = tapPoints.size,
-                                rejoinChosen = rejoinAt != null,
-                                route = currentRoute?.takeIf { it.pieces.isNotEmpty() },
-                                units = units,
-                                onUndo = { if (tapPoints.isEmpty()) rejoinAt = null else tapPoints.removeAt(tapPoints.lastIndex) },
-                                onUse = {
-                                    val route = currentRoute
-                                    val at = rejoinAt ?: live?.progress?.along
-                                    closeTools()
-                                    if (route != null && at != null) LiveChecks.setWayBack(WayBack(route.parts(), at))
+                                onStart = {
+                                    val follow = if (planTrails) Follow.TRAILS else Follow.LINES
+                                    currentRoute?.let { requestLiveRoute(it.toLiveRoute(planStops, fromMe, follow)) }
                                 },
                                 onClose = { closeTools() },
                             )
@@ -1356,10 +1252,6 @@ private fun MapContent(
                                     startTool()
                                     if (onMap) viewport.centerOn(geo.toPage(myLatLon))
                                     adding = AddMode.POINT
-                                },
-                                onMeasure = {
-                                    startTool()
-                                    measuring = true
                                 },
                                 // While there's a Live Route, its details (on any map).
                                 navigating = live != null,
@@ -1539,14 +1431,12 @@ private fun MapContent(
     }
     if (showAlerts) {
         val alerts by LiveChecks.alerts.collectAsState()
-        val alertsOn by settings.alertsOn.collectAsState()
-        val onlyDuring by settings.alertsOnlyDuring.collectAsState()
+        val alertsWhen by settings.alertsWhen.collectAsState()
         // All the global ones, not only those on this map. A global layer's features on this map are in both.
         val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
         AlertsScreen(
             mapOn = entry.id !in alertsOffMaps,
-            allOn = alertsOn,
-            onlyDuring = onlyDuring,
+            alertsWhen = alertsWhen,
             alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
             recent = recent.filter { it.route == null },
             units = units,
@@ -1571,21 +1461,15 @@ private fun MapContent(
     if (showLive && details != null) {
         LiveRouteSheet(
             live = details,
-            status = details.status(myLatLon, usableFix),
+            status = details.status(),
             units = units,
             recent = recent.filter { it.route == details.id },
             onShow = { showLive = false; showEvent(it) },
-            noWayBack = when {
-                geo == null -> "Open a map with location information to find a way back."
-                myLatLon == null -> "Waiting for GPS…"
-                else -> null
-            },
             // Closed first, as it would cover the message.
             onPauseResume = { showLive = false; pauseOrResumeRoute() },
-            onFindWayBack = { findWayBack() },
-            onRemoveWayBack = { LiveChecks.setWayBack(null) },
+            onRemoveStop = LiveChecks::removeStop,
+            onMoveStop = LiveChecks::moveStop,
             onMute = LiveChecks::setMuted,
-            onMuteGpsLost = LiveChecks::setGpsLostMuted,
             onSave = { showLive = false; saveLiveRoute() },
             onStop = { showLive = false; LiveChecks.stopAsked.value = true },
             onDismiss = { showLive = false },
@@ -1912,7 +1796,6 @@ private fun MainToolbar(
     recordingHere: Boolean,
     shownCount: Int,
     onAdd: () -> Unit,
-    onMeasure: () -> Unit,
     navigating: Boolean,
     onNavigate: () -> Unit,
     onTrack: () -> Unit,
@@ -1921,7 +1804,6 @@ private fun MainToolbar(
     Toolbar(
         listOf(
             ToolbarItem(Icons.Filled.Add, "Add", enabled = georeferenced, onClick = onAdd),
-            ToolbarItem(Icons.Filled.Straighten, "Measure", enabled = georeferenced, onClick = onMeasure),
             ToolbarItem(Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating, onClick = onNavigate),
             // Works on maps without location information too: the track is kept in Tracks.
             ToolbarItem(if (recordingHere) Icons.Filled.Stop else Icons.Filled.FiberManualRecord, if (recordingHere) "Stop track" else "Track", onClick = onTrack),
@@ -2172,75 +2054,6 @@ private fun TrailPanel(
 
 private const val MANY_LIKE = 300
 
-private enum class MeasureMode(val label: String) { TRAILS("Trails"), DISTANCE("Distance") }
-
-/** Measure: the way between tapped points, along trails or straight, which can be saved as a line. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MeasurePanel(
-    points: List<LatLon>,
-    mode: MeasureMode,
-    /** Along trails: the network, null while it's built. */
-    trails: TrailNetwork?,
-    /** Along trails: the route through [points], null while it's found. */
-    route: TrailRoute?,
-    /** Whether any layer has lines that could be used as trails. */
-    hasLineLayers: Boolean,
-    units: Units,
-    onModeChange: (MeasureMode) -> Unit,
-    onOpenLayers: () -> Unit,
-    onAddTrails: () -> Unit,
-    onImport: () -> Unit,
-    onUndo: () -> Unit,
-    onSave: () -> Unit,
-    onClose: () -> Unit,
-) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ModeChips(MeasureMode.entries, mode, { it.label }, onModeChange, Modifier.weight(1f))
-            IconButton(onClick = onUndo, enabled = points.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.Undo, "Remove last point") }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close measure") }
-        }
-        if (mode == MeasureMode.TRAILS && trails?.isEmpty == true) {
-            // Nothing to save: the ways to get trails instead (under the text if they don't fit).
-            FlowRow(horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
-                val link = LinkAnnotation.Clickable(
-                    "layers",
-                    TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)),
-                ) { onOpenLayers() }
-                Text(
-                    buildAnnotatedString {
-                        if (hasLineLayers) {
-                            append("Turn on trail lines in ")
-                            withLink(link) { append("Layers") }
-                        } else {
-                            append("No usable trail data on this map.")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    // Scrolls rather than being cut off on narrow screens or at large font sizes.
-                    modifier = Modifier.weight(1f).heightIn(max = 48.dp).verticalScroll(rememberScrollState()),
-                )
-                TextButton(onClick = onImport) { Text("Import") }
-                Button(onClick = onAddTrails) { Text("Add trails") }
-            }
-            return@Column
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val (result, isHint) = when {
-                mode == MeasureMode.TRAILS && trails == null -> "Finding the trails…" to true
-                points.size < 2 -> "Tap the map to add points" to true
-                mode == MeasureMode.TRAILS && route == null -> "Finding the route…" to true
-                mode == MeasureMode.TRAILS -> routeText(route!!, units) to false
-                else -> Formats.distance(Geodesy.pathLength(points), units) to false
-            }
-            ResultText(result, isHint, Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = onSave, enabled = !isHint) { Text("Save line") }
-        }
-    }
-}
-
 /** A scale bar for the centre of the screen, at a round length no wider than ~100dp. */
 @Composable
 private fun ScaleBar(geo: GeoReference, viewport: MapViewport, units: Units) {
@@ -2347,12 +2160,5 @@ private const val STALE_FIX_SECONDS = 30
 /** A route from you starts again from where you are once you've moved this far (m). */
 private const val ROUTE_START_M = 10.0
 
-/** Height of the bottom panel's content in every mode (toolbar, adding, measuring, search). */
+/** Height of the bottom panel's content in every mode (toolbar, adding, navigate, search). */
 private val PANEL_HEIGHT = 112.dp
-
-/** New and accurate enough to find a way back from. */
-private fun Location.goodForRerouting() =
-    hasAccuracy() && accuracy <= MAX_ACCURACY_M && SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos < 10_000_000_000L
-
-/** How often to look for a way back to a Live Route, until there is one. */
-private const val REROUTE_RETRY_MS = 15_000L

@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.geotrailmaps.MainActivity
 import org.geotrailmaps.R
+import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Units
@@ -43,7 +44,7 @@ internal fun Context.ongoingNotification(): Notification {
     val settings = Settings(this)
     val units = settings.units.value
     val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
-    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition, usable = true)
+    val live = LiveChecks.live.value?.takeIf { !it.paused && !it.arrived }?.status()
         ?.let { "${it.label} · ${it.value(units)}" }
     val alerts = LiveChecks.alertsActive
     // The first of these running is the title, and the rest go under it.
@@ -117,7 +118,7 @@ internal object PausedRouteNotification {
     private const val ID = 6
 
     fun show(context: Context) {
-        val status = LiveChecks.live.value?.status(null, usable = false) ?: return
+        val status = LiveChecks.live.value?.status() ?: return
         context.gpsChannel()
         context.getSystemService(NotificationManager::class.java).notify(
             ID,
@@ -138,7 +139,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     PAUSE -> TrackRecorder.pause(app)
                     PAUSE_ROUTE -> LiveChecks.pause()
-                    ALERTS_OFF -> LiveChecks.setAlertsOn(false)
+                    ALERTS_OFF -> LiveChecks.setAlertsWhen(AlertsWhen.OFF)
                     STOP -> {
                         val stopped = TrackRecorder.stop(app)
                         val text = if (stopped is TrackRecorder.Stopped.Saved) "${stopped.message} It's in Tracks." else stopped?.message

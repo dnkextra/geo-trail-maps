@@ -23,6 +23,9 @@ class RouteLine(val points: List<LatLon>, val segmentStarts: Set<Int> = emptySet
         .runningFold(0.0) { sum, d -> sum + d }
     val length: Double get() = alongs.lastOrNull() ?: 0.0
 
+    /** How far along the line point [i] is. */
+    fun alongOf(i: Int): Double = alongs.getOrElse(i) { length }
+
     /**
      * The closest place on each pass of the line within [reach] of [p], in order along it. The
      * line has to go [APART_M] further away in between for two places to count as separate

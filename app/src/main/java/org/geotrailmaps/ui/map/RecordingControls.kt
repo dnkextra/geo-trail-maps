@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.Units
+import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.TrackRecorder
 
@@ -56,11 +57,12 @@ class RecordingControls(
         requestLocationPermission.value()
     }
 
-    /** Turns every Alert on or off, asking for precise location first if they need it. */
-    fun setAlertsOn(on: Boolean) {
+    /** Sets when every Alert works, asking for precise location first if they need it. */
+    fun setAlertsWhen(whenOn: AlertsWhen) {
+        val on = whenOn != AlertsWhen.OFF
         if (on && !hasPreciseLocation()) return askForPreciseLocation("Proximity alerts")
         if (on) askToNotify()
-        LiveChecks.setAlertsOn(on)
+        LiveChecks.setAlertsWhen(whenOn)
         if (on && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {
             show("Proximity alerts are on. Device location is off: turn it on for them to work.", SnackbarDuration.Long)
         }

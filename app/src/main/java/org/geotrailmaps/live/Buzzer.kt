@@ -15,19 +15,18 @@ import kotlin.math.sin
 
 /** Each buzz's timings (ms off, on, off, on…) and how strong each is (0–255, where the phone can vary it). */
 private fun Buzz.pattern(): Pair<List<Long>, List<Int>> = when (this) {
+    Buzz.ON -> listOf(0L, 180, 140, 180, 140, 180) to listOf(0, 220, 0, 220, 0, 220)
     Buzz.OFF -> listOf(0L, 900, 300, 900) to listOf(0, 255, 0, 255)
-    Buzz.ON -> listOf(0L, 180, 250, 180) to listOf(0, 110, 0, 110)
-    Buzz.CHANGED_COURSE -> listOf(0L, 180, 140, 180, 140, 180) to listOf(0, 220, 0, 220, 0, 220)
-    Buzz.ARRIVED -> listOf(0L, 1_400) to listOf(0, 120)
 }
 
 /**
  * Buzzes, even with the screen off. Several are one vibration with gaps, as a second would cut
  * off the first, and the phone could be asleep by the time it was due. [onSilent]: as an alarm,
  * which normally gets through silent mode and Do Not Disturb, though the phone's settings can
- * still block it. [sound]: with sounds in the same rhythm, but never in those modes. Main thread only.
+ * still block it. [sound]: with sounds in the same rhythm, but never in those modes. Without
+ * [vibrate], it's only the sounds. Main thread only.
  */
-fun Context.buzz(buzzes: List<Buzz>, onSilent: Boolean, sound: Boolean) {
+fun Context.buzz(buzzes: List<Buzz>, vibrate: Boolean, onSilent: Boolean, sound: Boolean) {
     if (buzzes.isEmpty()) return
     val patterns = buzzes.mapIndexed { i, b -> b.pattern().let { (times, strengths) -> (if (i == 0) times else listOf(BETWEEN_MS) + times.drop(1)) to strengths } }
     val effect = VibrationEffect.createWaveform(
@@ -36,7 +35,7 @@ fun Context.buzz(buzzes: List<Buzz>, onSilent: Boolean, sound: Boolean) {
         -1,
     )
     val usage = if (onSilent) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION
-    getSystemService(VibratorManager::class.java).defaultVibrator
+    if (vibrate) getSystemService(VibratorManager::class.java).defaultVibrator
         .vibrate(effect, VibrationAttributes.createForUsage(usage))
     if (sound && soundsAllowed()) BuzzSound.play(patterns.map { it.first }, buzzes.map { it.pitch })
 }
@@ -45,13 +44,11 @@ private fun Context.soundsAllowed() =
     getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL &&
         getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
 
-/** Hz: high enough for a phone's speaker, with Off the lowest and On the highest. */
+/** Hz: high enough for a phone's speaker, with Off lower than On. */
 private val Buzz.pitch: Double
     get() = when (this) {
         Buzz.OFF -> 600.0
         Buzz.ON -> 1_200.0
-        Buzz.CHANGED_COURSE -> 900.0
-        Buzz.ARRIVED -> 1_000.0
     }
 
 /** Plays the sounds as one clip, for the same reason the buzzes are one vibration. */

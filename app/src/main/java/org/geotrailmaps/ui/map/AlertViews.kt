@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.data.Formats
+import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.live.Alert
@@ -78,7 +79,8 @@ data class FeatureAlert(val feature: Feature, val alert: Alert, val everywhere: 
 
 /** In a Feature's sheet: opens the Alert editor. */
 @Composable
-fun AlertRow(alert: Alert?, alertsOn: Boolean, mapAlertsOn: Boolean, onlyDuring: Boolean, onClick: () -> Unit) {
+fun AlertRow(alert: Alert?, alertsWhen: AlertsWhen, mapAlertsOn: Boolean, onClick: () -> Unit) {
+    val alertsOn = alertsWhen != AlertsWhen.OFF
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -92,7 +94,7 @@ fun AlertRow(alert: Alert?, alertsOn: Boolean, mapAlertsOn: Boolean, onlyDuring:
                     "Alert: ${alert.kind.label.lowercase()} · ${repeatText(alert)}" + when {
                         !alertsOn -> " (all alerts are off)"
                         !mapAlertsOn -> " (this map's alerts are off)"
-                        onlyDuring -> " (only while recording or navigating)"
+                        alertsWhen == AlertsWhen.WHILE_ACTIVE -> " (only while recording or navigating)"
                         else -> ""
                     }
                 else -> "Alert: off"
@@ -210,13 +212,12 @@ private fun AlertEditor(
 fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls: RecordingControls, onClose: () -> Unit) {
     val alerts by LiveChecks.alerts.collectAsState()
     val units by settings.units.collectAsState()
-    val onlyDuring by settings.alertsOnlyDuring.collectAsState()
     /** Asking whether to turn Alerts on, after one was saved: for this map's id, or "" for a global layer's. */
     var askingFor by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf("") }
     var explaining by remember { mutableStateOf(false) }
     fun askIfOff() {
-        if (!settings.alertsOn.value || saved in settings.alertsOffMaps.value) askingFor = saved
+        if (settings.alertsWhen.value == AlertsWhen.OFF || saved in settings.alertsOffMaps.value) askingFor = saved
     }
     if (feature != null) key(feature.id) {
         AlertEditor(
@@ -224,7 +225,7 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
             onSave = {
                 LiveChecks.setAlert(feature.id, it)
                 // The first one that could keep using GPS for as long as it's on.
-                explaining = it.until == null && !settings.alertsOnlyDuring.value && !settings.alertBatteryShown
+                explaining = it.until == null && settings.alertsWhen.value != AlertsWhen.WHILE_ACTIVE && !settings.alertBatteryShown
                 saved = mapId.orEmpty()
                 if (!explaining) askIfOff()
                 onClose()
@@ -234,52 +235,62 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
         )
     }
     if (explaining) {
-        fun choose(onlyDuring: Boolean) {
+        // Choosing when they work turns them on, if they were off.
+        fun choose(whenOn: AlertsWhen) {
             settings.alertBatteryShown = true
-            if (onlyDuring) LiveChecks.setAlertsOnlyDuring(true)
+            controls.setAlertsWhen(whenOn)
             explaining = false
             askIfOff()
         }
         // Like the route notice, only its buttons close it.
         AlertBatteryDialog(units, choosing = true, onDismiss = {}) {
-            TextButton(onClick = { choose(onlyDuring = false) }) { Text("Any time") }
-            TextButton(onClick = { choose(onlyDuring = true) }) { Text("Only while recording or navigating") }
+            TextButton(onClick = { choose(AlertsWhen.ANY_TIME) }) { Text("Any time") }
+            TextButton(onClick = { choose(AlertsWhen.WHILE_ACTIVE) }) { Text("Only while recording or navigating") }
         }
     }
     askingFor?.let { id ->
-        val allOff = !settings.alertsOn.value
+        val allOff = settings.alertsWhen.value == AlertsWhen.OFF
         val mapOff = id in settings.alertsOffMaps.value
+        fun turnOn(whenOn: AlertsWhen?) {
+            askingFor = null
+            if (mapOff) LiveChecks.setMapAlertsOn(id, true)
+            if (whenOn != null) controls.setAlertsWhen(whenOn)
+        }
         TurnAlertsOnDialog(
             text = when {
-                allOff && mapOff -> "The alert is saved, but alerts are off in Settings and for this map. This turns both on. " + checksText(onlyDuring)
-                allOff -> "The alert is saved, but alerts are off. " + checksText(onlyDuring)
+                allOff && mapOff -> "The alert is saved, but alerts are off in Settings and for this map. This turns both on. Any time, the app checks your location in the background."
+                allOff -> "The alert is saved, but alerts are off. Any time, the app checks your location in the background."
                 else -> "The alert is saved, but this map's alerts are off."
             },
-            onTurnOn = {
-                askingFor = null
-                if (mapOff) LiveChecks.setMapAlertsOn(id, true)
-                if (allOff) controls.setAlertsOn(true)
-            },
             onDismiss = { askingFor = null },
-        )
+        ) {
+            if (allOff) {
+                TextButton(onClick = { turnOn(AlertsWhen.WHILE_ACTIVE) }) { Text("While recording or navigating") }
+                TextButton(onClick = { turnOn(AlertsWhen.ANY_TIME) }) { Text("Any time") }
+            } else {
+                TextButton(onClick = { turnOn(null) }) { Text("Turn on") }
+            }
+        }
     }
 }
 
-/** Saving an Alert that can't go off. */
+/** Saving an Alert that can't go off. [buttons] turn them on. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TurnAlertsOnDialog(text: String, onTurnOn: () -> Unit, onDismiss: () -> Unit) {
+private fun TurnAlertsOnDialog(text: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Turn proximity alerts on?") },
         text = { Text(text) },
-        confirmButton = { TextButton(onClick = onTurnOn) { Text("Turn on") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
+        // Wraps onto more lines with large fonts.
+        confirmButton = {
+            FlowRow(horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Not now") }
+                buttons()
+            }
+        },
     )
 }
-
-private fun checksText(onlyDuring: Boolean) =
-    if (onlyDuring) "While they're on, they work when you're recording or navigating, including in the background."
-    else "While they're on, the app checks your location in the background."
 
 /** How Alerts use battery, and how to use less: before the first with no end time, and from Settings. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -300,7 +311,7 @@ fun AlertBatteryDialog(units: Units, choosing: Boolean, onDismiss: () -> Unit, b
                 )
                 Text("To use less:", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "• Set alerts to work only while recording or navigating. Recording keeps GPS on anyway, and so does navigating once you reach the route, so alerts add little. Before you reach it, being close to an alert can use more.\n" +
+                    "• Set alerts to work only while recording or navigating. Recording and navigating keep GPS on anyway, so alerts add little.\n" +
                         "• Use Until… to give an alert an end time.\n" +
                         "• Turn off alerts near where you spend your time. One near home usually costs the most.\n" +
                         "• Turn all alerts off when you don't need them.",
@@ -322,10 +333,8 @@ fun AlertBatteryDialog(units: Units, choosing: Boolean, onDismiss: () -> Unit, b
 fun AlertsScreen(
     /** This map's own Alerts. */
     mapOn: Boolean,
-    /** All Alerts, in Settings. */
-    allOn: Boolean,
-    /** They only work while recording or navigating. */
-    onlyDuring: Boolean,
+    /** When all Alerts work, in Settings. */
+    alertsWhen: AlertsWhen,
     alerts: List<FeatureAlert>,
     /** Without the Live Route's, which are in its details. */
     recent: List<RecentEvent>,
@@ -361,8 +370,8 @@ fun AlertsScreen(
                 ListItem(
                     headlineContent = { Text("Alert settings for all maps") },
                     supportingContent = {
-                        if (!allOn) Text("All alerts are off", color = MaterialTheme.colorScheme.error)
-                        else Text(if (onlyDuring) "On, only while recording or navigating" else "On")
+                        if (alertsWhen == AlertsWhen.OFF) Text("All alerts are off", color = MaterialTheme.colorScheme.error)
+                        else Text(alertsWhen.label)
                     },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                     modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),

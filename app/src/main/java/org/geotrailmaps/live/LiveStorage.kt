@@ -5,8 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /*
- * Live Routes and recent events as JSON. The route never changes, so it's kept apart from its
- * progress, which is small and saved often.
+ * Live Routes and recent events as JSON. The route only changes with a new way, so it's kept
+ * apart from its progress, which is small and saved often.
  */
 
 private fun <T> JSONArray.map(read: JSONArray.(Int) -> T): List<T> = List(length()) { read(it) }
@@ -22,29 +22,28 @@ private fun partsToJson(parts: List<RoutePart>) = JSONArray().apply {
 private fun partsFromJson(a: JSONArray) = a.map { i -> getJSONObject(i).let { RoutePart(pointsFromJson(it.getJSONArray("points")), it.getBoolean("onTrail")) } }
 
 internal fun routeToJson(id: String, route: LiveRoute): String =
-    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", JSONArray(route.stops)).toString()
+    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", pointsToJson(route.stops))
+        .put("stopsAlong", JSONArray().apply { route.stopsAlong.forEach { put(it ?: JSONObject.NULL) } })
+        .put("follow", route.follow.name).toString()
 
 internal fun routeFromJson(text: String): Pair<String, LiveRoute> = JSONObject(text).let { o ->
-    o.getString("id") to LiveRoute(partsFromJson(o.getJSONArray("parts")), o.getJSONArray("stops").map { getDouble(it) })
+    o.getString("id") to LiveRoute(
+        partsFromJson(o.getJSONArray("parts")),
+        pointsFromJson(o.getJSONArray("stops")),
+        o.getJSONArray("stopsAlong").map { if (isNull(it)) null else getDouble(it) },
+        Follow.valueOf(o.getString("follow")),
+    )
 }
 
 /** What's needed to carry on after a restart: not what depends on Positions coming without a break. */
 internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
     JSONObject()
         .put("id", live.id)
-        .put("gpsLostMuted", live.gpsLostMuted)
         .put("paused", live.paused)
         .put("muted", live.muted)
-        .put("where", p.where.name)
         .put("along", p.along)
-        .put("direction", p.direction)
-        .put("furthest", p.furthest)
-        .put("stopsDone", JSONArray(p.stopsDone.toList()))
-        .put("walked", JSONArray().apply { p.walked.forEach { put(JSONArray(listOf(it.from, it.to))) } })
-        .put("arrived", p.arrived)
-        .apply { p.joinedAt?.let { put("joinedAt", it) } }
-        .apply { p.change?.let { put("change", JSONObject().put("from", it.from).put("at", it.at).put("jumped", it.jumped)) } }
-        .apply { p.wayBack?.let { put("wayBack", JSONObject().put("parts", partsToJson(it.parts)).put("rejoinAt", it.rejoinAt).put("auto", it.auto)) } }
+        .put("next", p.next)
+        .put("off", p.off)
         .toString()
 }
 
@@ -52,19 +51,8 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
 internal fun liveFromJson(id: String, route: LiveRoute, text: String): LiveNow {
     val o = JSONObject(text)
     if (o.getString("id") != id) return LiveNow(id, route)
-    val progress = LiveProgress(
-        where = Where.valueOf(o.getString("where")),
-        along = o.getDouble("along"),
-        direction = o.getInt("direction"),
-        furthest = o.getDouble("furthest"),
-        joinedAt = if (o.has("joinedAt")) o.getDouble("joinedAt") else null,
-        change = o.optJSONObject("change")?.let { CourseChange(it.getDouble("from"), it.getDouble("at"), since = 0, jumped = it.getBoolean("jumped")) },
-        stopsDone = o.getJSONArray("stopsDone").map { getInt(it) }.toSet(),
-        walked = o.getJSONArray("walked").map { i -> getJSONArray(i).let { Walked(it.getDouble(0), it.getDouble(1)) } },
-        arrived = o.getBoolean("arrived"),
-        wayBack = o.optJSONObject("wayBack")?.let { WayBack(partsFromJson(it.getJSONArray("parts")), it.getDouble("rejoinAt"), it.optBoolean("auto")) },
-    )
-    return LiveNow(id, route, progress, o.getBoolean("gpsLostMuted"), o.optBoolean("paused"), o.optBoolean("muted"))
+    val progress = LiveProgress(along = o.getDouble("along"), next = o.getInt("next"), off = o.getBoolean("off"))
+    return LiveNow(id, route, progress, o.optBoolean("paused"), o.optBoolean("muted"))
 }
 
 /** Alerts by Feature id, each with the side of its edge someone was last on. */

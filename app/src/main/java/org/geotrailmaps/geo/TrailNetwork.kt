@@ -316,3 +316,7 @@ fun TrailNetwork.route(points: List<LatLon>): TrailRoute {
     }
     return TrailRoute(pieces, legEnds)
 }
+
+/** The route through [points] in order, straight from each to the next. */
+fun straightRoute(points: List<LatLon>): TrailRoute =
+    TrailRoute(points.zipWithNext().map { (a, b) -> TrailRoute.Piece(listOf(a, b), onTrail = false) }, (1 until points.size).toList())

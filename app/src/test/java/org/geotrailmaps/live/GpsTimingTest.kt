@@ -90,11 +90,10 @@ class GpsTimingTest {
     fun comingBackBuzzesOnlyIfLosingItDidAndOnceItIsClear() {
         val back = GpsWatch().turnedOn(0).reported(5 * minute, canBuzz = true).usable(6 * minute)
         val time = 6 * minute + SETTLE_MS
-        assertFalse(back.buzzDue(time - 1, LiveProgress()))
-        assertFalse("may have left the route", back.buzzDue(time, LiveProgress(leavingSince = time - 2_000)))
-        assertTrue(back.buzzDue(time, LiveProgress()))
-        assertFalse(back.buzzedBack().buzzDue(time, LiveProgress()))
+        assertFalse(back.buzzDue(time - 1))
+        assertTrue(back.buzzDue(time))
+        assertFalse(back.buzzedBack().buzzDue(time))
         val muted = GpsWatch().turnedOn(0).reported(5 * minute, canBuzz = false).usable(6 * minute)
-        assertFalse(muted.buzzDue(time, LiveProgress()))
+        assertFalse(muted.buzzDue(time))
     }
 }

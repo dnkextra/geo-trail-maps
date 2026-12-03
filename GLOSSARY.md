@@ -90,7 +90,7 @@ A way someone could go between Stops, along Trails, going straight across any Of
 _Avoid_: Directions, path
 
 **Live Route**:
-A Route being navigated, with its progress, direction and reached Stops. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate", and users see "Navigation" rather than this name.
+A Route being navigated, through its Stops, with how far along it someone is and which Stops they've reached. Like a satnav's, it's replaced by a new way from where they are when they leave it, and when its Stops change. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate", and users see "Navigation" rather than this name.
 _Avoid_: Navigation, guidance, followed route
 
 **Stop**:

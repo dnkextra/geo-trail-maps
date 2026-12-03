@@ -5,9 +5,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.SliderDefaults
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.buzz
 import org.geotrailmaps.live.Buzz
+import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.data.BuzzSwitch
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
@@ -188,20 +188,18 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                 }
             }
 
-            SectionTitle("Navigation")
-            BuzzSetting(settings, BuzzSwitch.LIVE_ROUTE)
-            BuzzSetting(settings, BuzzSwitch.GPS_LOST)
-
             SectionTitle("Proximity alerts", Modifier.onGloballyPositioned { alertsTop = it.positionInParent().y.roundToInt() })
-            val alertsOn by settings.alertsOn.collectAsState()
-            SwitchSetting("All alerts", "For all maps. Doesn't affect navigation.", alertsOn, controls::setAlertsOn)
-            val onlyDuring by settings.alertsOnlyDuring.collectAsState()
-            SwitchSetting(
-                "Only while recording or navigating",
-                "Saves battery. Otherwise, the app also checks your location in the background at other times. Paused tracks and routes don't count.",
-                onlyDuring, LiveChecks::setAlertsOnlyDuring,
-            )
-            BuzzSetting(settings, BuzzSwitch.ALERTS)
+            val alertsWhen by settings.alertsWhen.collectAsState()
+            ChoiceSetting("All alerts", alertsWhen.label, note = "For all maps. Doesn't affect navigation.") { close ->
+                for (w in AlertsWhen.entries) {
+                    val text = when (w) {
+                        AlertsWhen.ANY_TIME -> "The app checks your location in the background whenever an alert could go off"
+                        AlertsWhen.WHILE_ACTIVE -> "Saves battery: alerts never use GPS by themselves. Paused tracks and routes don't count."
+                        AlertsWhen.OFF -> null
+                    }
+                    Choice(w.label, text, selected = w == alertsWhen) { controls.setAlertsWhen(w); close() }
+                }
+            }
             var explaining by rememberSaveable { mutableStateOf(false) }
             LinkSetting("How alerts use battery") { explaining = true }
             if (explaining) AlertBatteryDialog(units, choosing = false, onDismiss = { explaining = false }) {
@@ -229,17 +227,20 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                     },
                 )
             }
+            BuzzSetting(settings, BuzzSwitch.VIBRATE, "To mute one route, use the switch in its details")
             BuzzSetting(settings, BuzzSwitch.SOUND, "Uses your notification volume. No sound on silent, vibrate or Do Not Disturb.")
-            BuzzSetting(settings, BuzzSwitch.ON_SILENT, "Your phone's own settings can still block buzzes")
+            val vibrate by settings.buzzes(BuzzSwitch.VIBRATE).collectAsState()
+            if (vibrate) BuzzSetting(settings, BuzzSwitch.ON_SILENT, "Vibrates even then. Your phone's own settings can still block it.")
             val onSilent by settings.buzzes(BuzzSwitch.ON_SILENT).collectAsState()
             val sound by settings.buzzes(BuzzSwitch.SOUND).collectAsState()
-            ChoiceSetting("Try the buzzes", "Feel each one, and see what it means") {
+            ChoiceSetting("Try the buzzes", "There are two kinds. Feel each one, and see what it means.") {
                 for (b in Buzz.entries) ListItem(
                     headlineContent = { Text(b.label) },
                     supportingContent = { Text(b.meaning) },
                     trailingContent = { Icon(Icons.Filled.PlayArrow, null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(onClickLabel = "Try this buzz", role = Role.Button) { context.buzz(listOf(b), onSilent, sound) },
+                    // Always vibrates, so it can be felt even with vibrating off.
+                    modifier = Modifier.clickable(onClickLabel = "Try this buzz", role = Role.Button) { context.buzz(listOf(b), vibrate = true, onSilent, sound) },
                 )
             }
 
