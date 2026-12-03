@@ -6,7 +6,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,6 +124,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
+import org.geotrailmaps.MainActivity
 import org.geotrailmaps.data.nearbyBox
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -601,6 +601,16 @@ private fun MapContent(
                 else showMessage("Route resumed. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
             }
         }
+    }
+
+    // Resume pressed in a paused notification, once a map is open.
+    val resumeAsked by LiveChecks.resumeAsked.collectAsState()
+    LaunchedEffect(resumeAsked) {
+        when (resumeAsked) {
+            MainActivity.RESUME_TRACK -> if (recording.status == TrackRecorder.Status.PAUSED) pauseOrResume()
+            MainActivity.RESUME_ROUTE -> if (live?.paused == true) pauseOrResumeRoute()
+        }
+        LiveChecks.resumeAsked.value = null
     }
 
     fun saveLiveRoute() {
@@ -1112,6 +1122,7 @@ private fun MapContent(
                             units = units,
                             onOpenRoute = { showLive = true },
                             onPauseResume = { pauseOrResumeRoute() },
+                            onStop = { LiveChecks.stopAsked.value = true },
                             onOpenTrack = { recording.trackId?.let { openEditor(it) } },
                         )
                     } else if (recordingHere) {
@@ -1256,7 +1267,7 @@ private fun MapContent(
                                 // While there's a Live Route, its details (on any map).
                                 navigating = live != null,
                                 onNavigate = { if (live != null) showLive = true else startPlanning() },
-                                onTrack = { if (recordingHere) recordingControls.requestStop() else requestRecording() },
+                                onTrack = { if (recordingHere) recording.trackId?.let { openEditor(it) } else requestRecording() },
                                 onLayers = { showList = true },
                             )
                             }
@@ -1805,8 +1816,8 @@ private fun MainToolbar(
         listOf(
             ToolbarItem(Icons.Filled.Add, "Add", enabled = georeferenced, onClick = onAdd),
             ToolbarItem(Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating, onClick = onNavigate),
-            // Works on maps without location information too: the track is kept in Tracks.
-            ToolbarItem(if (recordingHere) Icons.Filled.Stop else Icons.Filled.FiberManualRecord, if (recordingHere) "Stop track" else "Track", onClick = onTrack),
+            // Works on maps without location information too: the track is kept in Tracks. Like Navigate, it opens the details while active.
+            ToolbarItem(Icons.Filled.FiberManualRecord, "Track", onClick = onTrack),
             ToolbarItem(Icons.Filled.Layers, "Layers", badge = shownCount, onClick = onLayers),
         ),
     )

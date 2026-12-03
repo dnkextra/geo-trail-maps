@@ -61,6 +61,7 @@ internal fun alertsToJson(alerts: Map<String, Alert>, sides: Map<String, Side>):
         id,
         JSONObject().put("on", a.on).put("kind", a.kind.name).put("repeat", a.repeat.name).put("distance", a.distance)
             .apply { a.until?.let { put("until", it) } }
+            .apply { a.map?.let { put("map", it) } }
             .apply { sides[id]?.let { put("side", it.name) } },
     )
 }.toString()
@@ -74,6 +75,7 @@ internal fun alertsFromJson(text: String): Map<String, Pair<Alert, Side?>> = JSO
             repeat = AlertRepeat.valueOf(a.getString("repeat")),
             until = if (a.has("until")) a.getLong("until") else null,
             distance = a.getInt("distance"),
+            map = if (a.has("map")) a.getString("map") else null,
         )
         alert to if (a.has("side")) Side.valueOf(a.getString("side")) else null
     }

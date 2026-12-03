@@ -64,6 +64,9 @@ object LiveChecks {
     /** Stop navigating was pressed in the notification: the app asks, as it can't there. */
     val stopAsked = MutableStateFlow(false)
 
+    /** Resume was pressed in a paused notification ([MainActivity.RESUME_TRACK] or [MainActivity.RESUME_ROUTE]): the map resumes it, as GPS can't start from there. */
+    val resumeAsked = MutableStateFlow<String?>(null)
+
     private val _alerts = MutableStateFlow<Map<String, Alert>>(emptyMap())
     /** Alerts by Feature id. One whose Feature has been deleted does nothing. */
     val alerts: StateFlow<Map<String, Alert>> = _alerts
@@ -234,10 +237,13 @@ object LiveChecks {
             val now = following?.takeIf { it.id == live.id && it.route === live.route && it.progress.off } ?: return@launch
             val margin = settings.value.routeMargin.value.toDouble()
             val (route, progress) = now.route.rerouted(way, now.progress, margin)
+            // Starting away from the route isn't leaving it: there's nothing to buzz about.
+            val starting = now.progress.along == 0.0 && _recent.value.none { it.route == live.id }
+            val text = if (starting) "Route to Stop ${now.progress.next + 1}" else "Rerouted"
             setRoute(now.copy(route = route, progress = progress))
-            addRecent(listOf(RecentEvent(clockTime(me), "Rerouted", me.at, live.id)))
-            LiveNotifications.route(app, "Rerouted")
-            if (!now.muted) buzz(listOf(Buzz.OFF))
+            addRecent(listOf(RecentEvent(clockTime(me), text, me.at, live.id)))
+            LiveNotifications.route(app, text)
+            if (!now.muted && !starting) buzz(listOf(Buzz.OFF))
         }
     }
 
@@ -254,8 +260,9 @@ object LiveChecks {
     private class Target(val feature: Feature, val edge: AlertEdge)
 
     /** What [targets] were worked out from: compared by identity, as any change makes new ones. */
-    private class TargetsFrom(val alerts: Map<String, Alert>, val global: MapFeatures, val local: MapFeatures?, val margin: Int) {
-        fun same(o: TargetsFrom?) = o != null && alerts === o.alerts && global === o.global && local === o.local && margin == o.margin
+    private class TargetsFrom(val alerts: Map<String, Alert>, val global: MapFeatures, val local: List<MapFeatures>, val margin: Int) {
+        fun same(o: TargetsFrom?) = o != null && alerts === o.alerts && global === o.global && margin == o.margin &&
+            local.size == o.local.size && local.indices.all { local[it] === o.local[it] }
     }
 
     private var targetsFrom: TargetsFrom? = null
@@ -264,7 +271,7 @@ object LiveChecks {
     /** Alerts only work while recording or navigating, and neither is happening. */
     private var alertsWaiting = false
 
-    /** The Alerts that can fire at [time] (by the clock): those on global layers, and the last opened map's own. */
+    /** The Alerts that can fire at [time] (by the clock): those on global layers, and every map's own, unless its Alerts are off. */
     private fun targets(time: Long = System.currentTimeMillis()): Map<String, Target> {
         val alerts = _alerts.value
         // Nothing is loaded for Alerts unless they're used.
@@ -282,11 +289,13 @@ object LiveChecks {
         if (waiting) return emptyMap()
         val library = library.value
         val margin = settings.value.routeMargin.value
-        val map = settings.value.alertMap?.takeIf { library.get(it) != null && it !in settings.value.alertsOffMaps.value }
-        val from = TargetsFrom(alerts, library.global.value, map?.let(library::loadFeatures), margin)
+        // Only maps with Alerts are loaded.
+        val maps = alerts.values.mapNotNullTo(sortedSetOf()) { it.map }
+            .filter { library.get(it) != null && it !in settings.value.alertsOffMaps.value }
+        val from = TargetsFrom(alerts, library.global.value, maps.map(library::loadFeatures), margin)
         if (!from.same(targetsFrom)) {
             val old = allTargets
-            allTargets = (from.local?.features.orEmpty() + from.global.features).mapNotNull { f ->
+            allTargets = (from.local.flatMap { it.features } + from.global.features).mapNotNull { f ->
                 val edge = alerts[f.id]?.let { alertEdge(f, it, margin.toDouble()) }
                 if (edge == null) null else f.id to Target(f, edge)
             }.toMap()
@@ -360,10 +369,14 @@ object LiveChecks {
         GpsService.update(app)
     }
 
-    /** Map [id] was opened, so its own Alerts work now, in place of the last map's. */
+    /** Map [id] was opened: Alerts saved before they knew their map learn it, so they work from any map. */
     fun mapOpened(id: String) {
-        if (settings.value.alertMap == id) return
-        settings.value.alertMap = id
+        val alerts = _alerts.value
+        if (alerts.values.none { it.map == null }) return
+        val library = library.value
+        val own = library.loadFeatures(id).features.mapTo(HashSet()) { it.id } - library.global.value.features.map { it.id }.toSet()
+        if (alerts.none { (f, a) -> a.map == null && f in own }) return
+        changeAlerts(alerts.mapValues { (f, a) -> if (a.map == null && f in own) a.copy(map = id) else a })
         GpsService.update(app)
     }
 

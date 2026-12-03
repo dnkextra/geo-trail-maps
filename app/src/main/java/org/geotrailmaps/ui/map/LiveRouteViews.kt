@@ -233,8 +233,10 @@ fun LiveStatusRow(
     units: Units,
     onOpenRoute: () -> Unit,
     onPauseResume: () -> Unit,
+    onStop: () -> Unit,
     onOpenTrack: () -> Unit,
 ) {
+    val arrived = status.label == LiveStatus.ARRIVED
     val recording = track?.status == TrackRecorder.Status.RECORDING
     val now by produceState(System.currentTimeMillis(), recording) {
         while (recording) {
@@ -248,8 +250,9 @@ fun LiveStatusRow(
     val labelStyle = MaterialTheme.typography.labelMedium
     val valueStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Without the padding, icon and the gap after it, and the other half or Pause.
-        val room = with(LocalDensity.current) { ((if (track != null) maxWidth / 2 else maxWidth - 52.dp) - 52.dp).toPx() }
+        // Without the padding, icon and the gap after it, and the other half or the buttons.
+        val buttons = if (arrived) 52.dp else 100.dp
+        val room = with(LocalDensity.current) { ((if (track != null) maxWidth / 2 else maxWidth - buttons) - 52.dp).toPx() }
         val short = listOfNotNull(status.label, trackLabel.takeIf { track != null }).any { measurer.measure(it, labelStyle).size.width > room } ||
             listOfNotNull(status.value(units), trackValue).any { measurer.measure(it, valueStyle).size.width > room }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -259,18 +262,18 @@ fun LiveStatusRow(
                 status.number(units)?.takeIf { short } ?: status.value(units),
                 !short, "Open navigation", onOpenRoute, Modifier.weight(1f).background(back), front,
             )
-            if (track == null && status.label == LiveStatus.ARRIVED) {
-                // Nothing to pause.
-            } else if (track == null) {
-                // As in the recording bar. With both, there's only room for it in the details.
-                Box(Modifier.fillMaxHeight().background(back).padding(end = 4.dp), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onPauseResume) {
+            if (track == null) {
+                // As in the recording bar. With both, there's only room for them in the details.
+                Row(Modifier.fillMaxHeight().background(back).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Arrived: nothing to pause.
+                    if (!arrived) IconButton(onClick = onPauseResume) {
                         Icon(
                             if (status.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                             if (status.paused) "Resume route" else "Pause route",
                             tint = front,
                         )
                     }
+                    IconButton(onClick = onStop) { Icon(Icons.Filled.Stop, "Stop navigating", tint = front) }
                 }
             } else {
                 StatusHalf(

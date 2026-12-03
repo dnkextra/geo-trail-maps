@@ -19,6 +19,8 @@ data class Alert(
     val until: Long? = null,
     /** For points: how close counts as there (m). */
     val distance: Int = DEFAULT_ALERT_M,
+    /** The map whose own Feature it's on; null on a global layer, or if saved before this was kept, until that map is next opened. */
+    val map: String? = null,
 ) {
     fun expired(now: Long) = repeat == AlertRepeat.UNTIL && until != null && now >= until
 

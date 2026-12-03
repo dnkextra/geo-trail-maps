@@ -55,14 +55,13 @@ internal fun Context.ongoingNotification(): Notification {
             "Proximity alerts on".takeIf { alerts && (live != null || recording) },
         ).joinToString(" · ").ifEmpty { null },
         ongoing = true,
+        // Android shows three: each Pause first, then each Stop, then Alerts off.
         actions = listOfNotNull(
             RecordingActionReceiver.PAUSE.takeIf { recording },
+            RecordingActionReceiver.PAUSE_ROUTE.takeIf { live != null },
             RecordingActionReceiver.STOP.takeIf { recording },
-            // While recording, Pause pauses that, and there is no room for both.
-            RecordingActionReceiver.PAUSE_ROUTE.takeIf { live != null && !recording },
             MainActivity.STOP_NAVIGATING.takeIf { live != null },
             RecordingActionReceiver.ALERTS_OFF.takeIf { alerts },
-            // Android shows three.
         ).take(3),
     )
 }
@@ -78,15 +77,19 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
         // The ongoing notification (and its buttons) shows at once, not up to 10 s later.
         .apply { if (ongoing) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
         .apply {
+            val bothPause = RecordingActionReceiver.PAUSE in actions && RecordingActionReceiver.PAUSE_ROUTE in actions
             for (action in actions) {
-                // Stopping a Live Route asks first, which only the app can do.
-                val intent = if (action == MainActivity.STOP_NAVIGATING) openAppIntent(action) else PendingIntent.getBroadcast(
+                // Stopping a Live Route asks first, and resuming may need GPS to start, which only the app can do.
+                val inApp = action == MainActivity.STOP_NAVIGATING || action == MainActivity.RESUME_TRACK || action == MainActivity.RESUME_ROUTE
+                val intent = if (inApp) openAppIntent(action) else PendingIntent.getBroadcast(
                     this@gpsNotification, action.hashCode(),
                     Intent(this@gpsNotification, RecordingActionReceiver::class.java).setAction(action),
                     PendingIntent.FLAG_IMMUTABLE,
                 )
                 val label = when (action) {
-                    RecordingActionReceiver.PAUSE, RecordingActionReceiver.PAUSE_ROUTE -> "Pause"
+                    RecordingActionReceiver.PAUSE -> if (bothPause) "Pause track" else "Pause"
+                    RecordingActionReceiver.PAUSE_ROUTE -> if (bothPause) "Pause route" else "Pause"
+                    MainActivity.RESUME_TRACK, MainActivity.RESUME_ROUTE -> "Resume"
                     RecordingActionReceiver.STOP -> "Stop recording"
                     RecordingActionReceiver.ALERTS_OFF -> "Alerts off"
                     else -> "Stop navigating"
@@ -98,7 +101,7 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
 
 /**
  * Shown while a track is paused, so one left paused isn't forgotten (recording isn't
- * in the ongoing notification while paused). Resuming is done in the app.
+ * in the ongoing notification while paused). Resume opens the app, which resumes it.
  */
 internal object PausedNotification {
     private const val ID = 2
@@ -107,7 +110,7 @@ internal object PausedNotification {
         context.gpsChannel()
         // Without notification permission this does nothing, as for the ongoing notification.
         context.getSystemService(NotificationManager::class.java)
-            .notify(ID, context.gpsNotification("Track paused", trackText(Settings(context).units.value), ongoing = false, listOf(RecordingActionReceiver.STOP)))
+            .notify(ID, context.gpsNotification("Track paused", trackText(Settings(context).units.value), ongoing = false, listOf(MainActivity.RESUME_TRACK, RecordingActionReceiver.STOP)))
     }
 
     fun cancel(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)
@@ -122,7 +125,7 @@ internal object PausedRouteNotification {
         context.gpsChannel()
         context.getSystemService(NotificationManager::class.java).notify(
             ID,
-            context.gpsNotification(status.label, status.value(Settings(context).units.value), ongoing = false, listOf(MainActivity.STOP_NAVIGATING)),
+            context.gpsNotification(status.label, status.value(Settings(context).units.value), ongoing = false, listOf(MainActivity.RESUME_ROUTE, MainActivity.STOP_NAVIGATING)),
         )
     }
 

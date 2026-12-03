@@ -33,16 +33,16 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Stops:** listed in the details, with Next and Reached. Each one ahead can be removed, or moved earlier or later, which finds a new way from where you are through them. A Line or Track's can only be removed, which keeps its shape.
 - **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes twice. Reaching the last one is arriving: that shows Arrived, needs no more GPS, and only Stop is left to do.
 - **Mute this route:** one switch in the details, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
-- **Pausing:** Pause is in the status row (when no Track is there too), the details, and the notification (unless you're also recording). While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
+- **Pausing:** Pause is in the status row (when no Track is there too), the details, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
 - **Ending:** **Stop always asks and offers Save as line**, which saves the current way. Save as line is also in the details. The notification's **Stop navigating** button opens the app to ask.
-- **Status row:** there's one row, which splits in half when you're also recording. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
+- **Status row:** there's one row, which splits in half when you're also recording. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, they are in the details. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
 - **Recent** in the details lists new ways, Stops reached, arriving and GPS lost or back, newest first, as before.
 - **While one is running:** Navigate on the toolbar opens its details. Starting another asks before replacing it.
 
 ## Approved in the mocks
 
 - **Colours:** the planned Route and the Live Route are blue. The Live Route's part of the status row turns orange when you're off the Route.
-- **Toolbar with large text:** the buttons have equal widths, and their labels stop growing when they run out of room. "Stop track" can use two lines.
+- **Toolbar with large text:** the buttons have equal widths, and their labels stop growing when they run out of room. While recording or navigating, Track and Navigate open their details.
 - **Split status row with large text:** each half drops its icon and shows only its main number, such as "Off route / 360 m".
 - **No Trails:** Start still works, with **Add trails** beside it.
 
@@ -52,8 +52,8 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Firing:** Arrive fires at the edge or distance, and Leave fires a full margin beyond it. Each needs 10 s. A repeating Alert can't fire again until you've crossed back. A Once Alert turns off after firing. An Until Alert fires every time, then turns off when its time is up. You can turn either back on.
 - **If you're already there:** Arrive waits until you've left and come back, but Leave can fire the first time you go. This applies when an Alert or the Alerts switch is turned on, and after the Feature or its Alert is edited.
 - **Where they work:** Alerts in a Global layer work everywhere. Alerts in a Map layer work only when that Map was the last one opened. Hiding a Layer doesn't silence its Alerts. Alerts aren't exported, and deleting a Feature deletes its Alert.
-- **When they work:** one setting for all Alerts, in Settings: **On**, **While recording or navigating** or **Off** (the default). While recording or navigating, Alerts never use GPS by themselves. Paused Tracks and Live Routes don't count. Each time recording or navigating starts again after neither was running, Alerts start again, so being there already doesn't fire. Switching from one to the other without a break doesn't restart them.
-- **Battery notice:** the first time an Alert with no end time is saved (Once or Always, unless Alerts only work while recording or navigating), a dialog explains what affects battery use and how to use less. Its buttons choose **Any time** or **Only while recording or navigating**, which also turns Alerts on. **How alerts use battery** in Settings shows it again.
+- **When they work:** one setting for all Alerts, in Settings: **Always on**, **While recording or navigating** or **Off** (the default). While recording or navigating, Alerts never use GPS by themselves. Paused Tracks and Live Routes don't count. Each time recording or navigating starts again after neither was running, Alerts start again, so being there already doesn't fire. Switching from one to the other without a break doesn't restart them.
+- **Battery notice:** the first time an Alert with no end time is saved (Once or Always, unless Alerts only work while recording or navigating), a dialog explains what affects battery use and how to use less. Its buttons choose **Always on** or **While recording or navigating**, which also turns Alerts on. Without precise location, the choice is kept and set once it is allowed. **How alerts use battery** in Settings shows it again.
 - **Adding one:** the Feature's sheet has "Add alert", or a summary such as "Alert: arrive · once". Both open the same editor. If the Alerts switch is off, saving asks "Turn alerts on?".
 - **Names:** users see **Navigation**, not Live Route, which is only for the code and these docs. Alerts are **Proximity alerts** wherever the kind isn't clear (the menu, its screen, Settings and notifications), but just alerts on a Feature or once that's clear.
 - **Try the buzzes** opens a list that says what each buzz means. Tapping one plays it.
@@ -81,9 +81,10 @@ There are two buzzes. Two is on, entering, or good news; three is off, leaving, 
 - **GPS lost:** after about 5 minutes without a usable Position, a Live Route posts "Can't tell if you're on the route" and gives the Off buzz, at most once every 30 minutes. When GPS has been back for 10 s, it gives the On buzz, but only if losing it buzzed. Alerts alone get only a notification. The times when the app turns GPS off on purpose between slow checks don't count. The check can run late while the phone sleeps, and can't warn you if the app is killed or the phone dies.
 - **Buzzes in Settings**, under Navigation and proximity alerts, for both: **Vibrate**, **Play a sound**, **Also on silent / Do Not Disturb** (only while vibrating), and **Try the buzzes**. All are on by default except the sound. To silence one route, mute it. Buzzes use the alarm type on silent, which normally works then; the help text says phone settings can still block them. Sounds follow each buzz's rhythm, with a different pitch for each. They use the notification volume and never play on silent, vibrate or Do Not Disturb.
 - **Notifications:** event notifications make no sound and disappear after 10 minutes. One ongoing notification lists what's running. Android allows three buttons, so they're used in this order:
-    1. While recording, Pause and Stop recording.
-    2. With a Live Route, Pause (unless recording) and Stop navigating.
-    3. **Alerts off**, but only if there's room. With all three running, you turn Alerts off in the app.
+    1. Pause for each of recording and navigating ("Pause track" and "Pause route" with both).
+    2. Stop recording and Stop navigating, if there's room.
+    3. **Alerts off**, but only if there's room. Otherwise you turn Alerts off in the app.
+  A paused track or route has its own notification, with Resume and Stop. Resume opens the app, which resumes it once a map is open.
 
 ## GPS and battery
 

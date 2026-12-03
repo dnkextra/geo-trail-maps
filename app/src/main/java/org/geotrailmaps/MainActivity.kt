@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent?.action == STOP_NAVIGATING) LiveChecks.stopAsked.value = LiveChecks.live.value != null
+        if (intent?.action == RESUME_TRACK || intent?.action == RESUME_ROUTE) LiveChecks.resumeAsked.value = intent.action
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -105,6 +106,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** From the notification: opens the app to ask about stopping the Live Route. */
         const val STOP_NAVIGATING = "org.geotrailmaps.STOP_NAVIGATING"
+        const val RESUME_TRACK = "org.geotrailmaps.RESUME_TRACK"
+        const val RESUME_ROUTE = "org.geotrailmaps.RESUME_ROUTE"
     }
 }
 

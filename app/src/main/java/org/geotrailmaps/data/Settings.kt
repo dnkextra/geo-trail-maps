@@ -185,11 +185,6 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("alertBatteryShown", false)
         set(value) = prefs.edit { putBoolean("alertBatteryShown", value) }
 
-    /** The last map opened, whose own Alerts work; unlike [lastOpenMap], kept when it's closed. */
-    var alertMap: String?
-        get() = prefs.getString("alertMap", null)
-        set(value) = prefs.edit { putString("alertMap", value) }
-
     private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, it.default)) }
 
     fun buzzes(switch: BuzzSwitch): StateFlow<Boolean> = buzzSwitches.getValue(switch)
@@ -214,7 +209,7 @@ enum class BuzzSwitch(val key: String, val label: String, val default: Boolean =
 
 /** [ANY_TIME] can use GPS in the background by itself. [WHILE_ACTIVE]: only while recording or navigating, and not paused. */
 enum class AlertsWhen(val label: String) {
-    ANY_TIME("On"),
+    ANY_TIME("Always on"),
     WHILE_ACTIVE("While recording or navigating"),
     OFF("Off"),
 }

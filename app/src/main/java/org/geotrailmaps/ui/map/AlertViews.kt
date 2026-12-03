@@ -216,14 +216,16 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
     var askingFor by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf("") }
     var explaining by remember { mutableStateOf(false) }
+    // A choice waiting for precise location counts as made: it's set once that's allowed.
+    fun allOff() = settings.alertsWhen.value == AlertsWhen.OFF && controls.pendingAlertsWhen == null
     fun askIfOff() {
-        if (settings.alertsWhen.value == AlertsWhen.OFF || saved in settings.alertsOffMaps.value) askingFor = saved
+        if (allOff() || saved in settings.alertsOffMaps.value) askingFor = saved
     }
     if (feature != null) key(feature.id) {
         AlertEditor(
             feature, alerts[feature.id], everywhere = mapId == null, units,
             onSave = {
-                LiveChecks.setAlert(feature.id, it)
+                LiveChecks.setAlert(feature.id, it.copy(map = mapId))
                 // The first one that could keep using GPS for as long as it's on.
                 explaining = it.until == null && settings.alertsWhen.value != AlertsWhen.WHILE_ACTIVE && !settings.alertBatteryShown
                 saved = mapId.orEmpty()
@@ -244,12 +246,12 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
         }
         // Like the route notice, only its buttons close it.
         AlertBatteryDialog(units, choosing = true, onDismiss = {}) {
-            TextButton(onClick = { choose(AlertsWhen.ANY_TIME) }) { Text("Any time") }
-            TextButton(onClick = { choose(AlertsWhen.WHILE_ACTIVE) }) { Text("Only while recording or navigating") }
+            TextButton(onClick = { choose(AlertsWhen.ANY_TIME) }) { Text("Always on") }
+            TextButton(onClick = { choose(AlertsWhen.WHILE_ACTIVE) }) { Text("While recording or navigating") }
         }
     }
     askingFor?.let { id ->
-        val allOff = settings.alertsWhen.value == AlertsWhen.OFF
+        val allOff = allOff()
         val mapOff = id in settings.alertsOffMaps.value
         fun turnOn(whenOn: AlertsWhen?) {
             askingFor = null
@@ -258,15 +260,15 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
         }
         TurnAlertsOnDialog(
             text = when {
-                allOff && mapOff -> "The alert is saved, but alerts are off in Settings and for this map. This turns both on. Any time, the app checks your location in the background."
-                allOff -> "The alert is saved, but alerts are off. Any time, the app checks your location in the background."
+                allOff && mapOff -> "The alert is saved, but alerts are off in Settings and for this map. This turns both on. Always on, the app checks your location in the background whenever an alert could go off."
+                allOff -> "The alert is saved, but alerts are off. Always on, the app checks your location in the background whenever an alert could go off."
                 else -> "The alert is saved, but this map's alerts are off."
             },
             onDismiss = { askingFor = null },
         ) {
             if (allOff) {
                 TextButton(onClick = { turnOn(AlertsWhen.WHILE_ACTIVE) }) { Text("While recording or navigating") }
-                TextButton(onClick = { turnOn(AlertsWhen.ANY_TIME) }) { Text("Any time") }
+                TextButton(onClick = { turnOn(AlertsWhen.ANY_TIME) }) { Text("Always on") }
             } else {
                 TextButton(onClick = { turnOn(null) }) { Text("Turn on") }
             }

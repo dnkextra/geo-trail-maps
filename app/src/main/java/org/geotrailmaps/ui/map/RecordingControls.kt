@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -57,10 +58,18 @@ class RecordingControls(
         requestLocationPermission.value()
     }
 
+    /** Chosen while precise location wasn't allowed: it's set once it is. */
+    var pendingAlertsWhen by mutableStateOf<AlertsWhen?>(null)
+        private set
+
     /** Sets when every Alert works, asking for precise location first if they need it. */
     fun setAlertsWhen(whenOn: AlertsWhen) {
         val on = whenOn != AlertsWhen.OFF
-        if (on && !hasPreciseLocation()) return askForPreciseLocation("Proximity alerts")
+        if (on && !hasPreciseLocation()) {
+            pendingAlertsWhen = whenOn
+            return askForPreciseLocation("Proximity alerts")
+        }
+        pendingAlertsWhen = null
         if (on) askToNotify()
         LiveChecks.setAlertsWhen(whenOn)
         if (on && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {
@@ -178,5 +187,10 @@ fun rememberRecordingControls(showMessage: (String, SnackbarDuration) -> Unit, o
     val currentRequestLocation = rememberUpdatedState(onRequestLocationPermission)
     return remember(context, lifecycle, scope) {
         RecordingControls(context, lifecycle, scope, notificationPermission, currentShowMessage, currentRequestLocation)
+    }.also { controls ->
+        // Back from the permission dialog or app settings.
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            controls.pendingAlertsWhen?.let { if (controls.hasPreciseLocation()) controls.setAlertsWhen(it) }
+        }
     }
 }
