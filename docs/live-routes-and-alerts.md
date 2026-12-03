@@ -70,12 +70,12 @@ A Live Route is the way from where it was last found through each Stop still ahe
 
 ## Buzzes and notifications
 
-There are two buzzes. Three is on, entering, or good news; two is off, leaving, or bad news.
+There are two buzzes. Two is on, entering, or good news; three is off, leaving, or bad news.
 
 | Buzz | Pattern | Used for |
 |---|---|---|
-| **On** | Three short buzzes | A new way from where you are, Arrive Alerts, GPS back |
-| **Off** | Two long, strong buzzes | Reaching a Stop or arriving, Leave Alerts, GPS lost |
+| **On** | Two short buzzes | Reaching a Stop or arriving, Arrive Alerts, GPS back |
+| **Off** | Three long, strong buzzes | Leaving the route (once the new way is found), Leave Alerts, GPS lost |
 
 - **Several events in one batch:** Recent lists them all. Every Alert that fires posts a notification, with at most one Alert buzz per batch. The Live Route buzzes first, then there's a short gap before the Alert buzz.
 - **GPS lost:** after about 5 minutes without a usable Position, a Live Route posts "Can't tell if you're on the route" and gives the Off buzz, at most once every 30 minutes. When GPS has been back for 10 s, it gives the On buzz, but only if losing it buzzed. Alerts alone get only a notification. The times when the app turns GPS off on purpose between slow checks don't count. The check can run late while the phone sleeps, and can't warn you if the app is killed or the phone dies.

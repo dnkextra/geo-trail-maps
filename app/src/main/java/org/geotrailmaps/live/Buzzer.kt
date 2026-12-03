@@ -15,8 +15,8 @@ import kotlin.math.sin
 
 /** Each buzz's timings (ms off, on, off, on…) and how strong each is (0–255, where the phone can vary it). */
 private fun Buzz.pattern(): Pair<List<Long>, List<Int>> = when (this) {
-    Buzz.ON -> listOf(0L, 180, 140, 180, 140, 180) to listOf(0, 220, 0, 220, 0, 220)
-    Buzz.OFF -> listOf(0L, 900, 300, 900) to listOf(0, 255, 0, 255)
+    Buzz.ON -> listOf(0L, 180, 140, 180) to listOf(0, 220, 0, 220)
+    Buzz.OFF -> listOf(0L, 600, 250, 600, 250, 600) to listOf(0, 255, 0, 255, 0, 255)
 }
 
 /**

@@ -217,15 +217,15 @@ fun LiveRoute.withStops(ahead: List<LatLon>, way: TrailRoute, progress: LiveProg
 /** A Line or Track keeps its shape: a Stop is just taken off it. */
 fun LiveRoute.withoutStop(i: Int) = copy(stops = stops.filterIndexed { j, _ -> j != i }, stopsAlong = stopsAlong.filterIndexed { j, _ -> j != i })
 
-/** The two buzzes: three short ones for good news or going on to something, two long ones for the opposite. */
+/** The two buzzes: two short ones for good news or going on to something, three long ones for the opposite. */
 enum class Buzz(val label: String, val meaning: String) {
-    ON("Three short buzzes", "A new route from where you are, you're at a place with a proximity alert, or GPS is back"),
-    OFF("Two long buzzes", "You reached a stop or the end of the route, you left a place with a proximity alert, or GPS was lost"),
+    ON("Two short buzzes", "You reached a stop or the end of the route, you're at a place with a proximity alert, or GPS is back"),
+    OFF("Three long buzzes", "You left the route and there's a new way from where you are, you left a place with a proximity alert, or GPS was lost"),
 }
 
 /** The buzz for what happened in a batch of Positions, if any. Leaving the route buzzes once the new way is found. */
 fun liveBuzz(events: List<LiveEventAt>): Buzz? =
-    if (events.any { it.event == LiveEvent.REACHED_STOP || it.event == LiveEvent.ARRIVED }) Buzz.OFF else null
+    if (events.any { it.event == LiveEvent.REACHED_STOP || it.event == LiveEvent.ARRIVED }) Buzz.ON else null
 
 private const val WAY_STEP_M = 2.0
 

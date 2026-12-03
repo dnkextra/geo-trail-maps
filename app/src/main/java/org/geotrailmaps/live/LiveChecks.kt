@@ -237,7 +237,7 @@ object LiveChecks {
             setRoute(now.copy(route = route, progress = progress))
             addRecent(listOf(RecentEvent(clockTime(me), "Rerouted", me.at, live.id)))
             LiveNotifications.route(app, "Rerouted")
-            if (!now.muted) buzz(listOf(Buzz.ON))
+            if (!now.muted) buzz(listOf(Buzz.OFF))
         }
     }
 
