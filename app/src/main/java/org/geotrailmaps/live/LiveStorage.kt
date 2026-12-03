@@ -44,6 +44,7 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
         .put("along", p.along)
         .put("next", p.next)
         .put("off", p.off)
+        .put("left", p.left)
         .toString()
 }
 
@@ -51,7 +52,7 @@ internal fun progressToJson(live: LiveNow): String = live.progress.let { p ->
 internal fun liveFromJson(id: String, route: LiveRoute, text: String): LiveNow {
     val o = JSONObject(text)
     if (o.getString("id") != id) return LiveNow(id, route)
-    val progress = LiveProgress(along = o.getDouble("along"), next = o.getInt("next"), off = o.getBoolean("off"))
+    val progress = LiveProgress(along = o.getDouble("along"), next = o.getInt("next"), off = o.getBoolean("off"), left = o.optBoolean("left"))
     return LiveNow(id, route, progress, o.optBoolean("paused"), o.optBoolean("muted"))
 }
 

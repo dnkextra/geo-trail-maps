@@ -109,6 +109,8 @@ data class LiveProgress(
     val next: Int = 0,
     /** Off the route, so it needs a new way from here. A new Live Route starts off, until it's clear it's being followed. */
     val off: Boolean = true,
+    /** Off because it was left, not because it's new: the new way from here is a reroute. */
+    val left: Boolean = false,
     /** Since when Positions have been off the route, while on it. */
     val leavingSince: Long? = null,
     /** The last usable Position. */
@@ -150,7 +152,7 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
     // The Stop itself first: reaching it is what the route is for.
     if (Geodesy.distance(p.at, stop) <= maxOf(minOf(margin, NEAR_M), error)) {
         happened(if (s.next == route.stops.lastIndex) LiveEvent.ARRIVED else LiveEvent.REACHED_STOP, s.next)
-        return s.copy(along = maxOf(s.along, route.stopsAlong[s.next] ?: s.along), next = s.next + 1, off = false, leavingSince = null)
+        return s.copy(along = maxOf(s.along, route.stopsAlong[s.next] ?: s.along), next = s.next + 1, off = false, left = false, leavingSince = null)
     }
     val reach = maxOf(margin, error)
     // Up to the next Stop, as getting past it without reaching it would skip it. Back a little,
@@ -160,12 +162,12 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
     val here = route.line.passes(p.at, Double.MAX_VALUE)
         .filter { it.along in from..to && it.distance <= route.reachAt(it.along, reach) }
         .minByOrNull { abs(it.along - s.along) }
-    if (here != null) return s.copy(along = maxOf(s.along, here.along), off = false, leavingSince = null)
+    if (here != null) return s.copy(along = maxOf(s.along, here.along), off = false, left = false, leavingSince = null)
     if (s.off) return s
     val since = s.leavingSince ?: p.time
     if (p.time - since < SETTLE_MS) return s.copy(leavingSince = since)
     happened(LiveEvent.LEFT_ROUTE, s.next)
-    return s.copy(off = true, leavingSince = null)
+    return s.copy(off = true, left = true, leavingSince = null)
 }
 
 /**

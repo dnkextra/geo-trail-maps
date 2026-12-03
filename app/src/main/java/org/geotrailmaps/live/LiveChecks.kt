@@ -238,7 +238,7 @@ object LiveChecks {
             val margin = settings.value.routeMargin.value.toDouble()
             val (route, progress) = now.route.rerouted(way, now.progress, margin)
             // Starting away from the route isn't leaving it: there's nothing to buzz about.
-            val starting = now.progress.along == 0.0 && _recent.value.none { it.route == live.id }
+            val starting = !now.progress.left
             val text = if (starting) "Route to Stop ${now.progress.next + 1}" else "Rerouted"
             setRoute(now.copy(route = route, progress = progress))
             addRecent(listOf(RecentEvent(clockTime(me), text, me.at, live.id)))

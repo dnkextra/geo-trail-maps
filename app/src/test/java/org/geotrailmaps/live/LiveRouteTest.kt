@@ -96,6 +96,15 @@ class LiveRouteTest {
     }
 
     @Test
+    fun leavingRightAtTheStartIsARerouteNotAStart() {
+        assertFalse("a new route is off, but not left", LiveProgress().left)
+        val (end, events) = follow(straight, walk(0 to 0, 0 to 150))
+        assertEquals(listOf(LiveEvent.LEFT_ROUTE), events.kinds())
+        assertTrue(end.off && end.left)
+        assertFalse("back on, it's no longer left", follow(straight, walk(0 to 150, 0 to 0, 100 to 0, from = end.last!!.time), end).first.left)
+    }
+
+    @Test
     fun comingBackIsOnAgainWithoutNews() {
         val (end, events) = follow(straight, walk(0 to 0, 300 to 0, 300 to 150, 300 to 0, 400 to 0))
         assertEquals(listOf(LiveEvent.LEFT_ROUTE), events.kinds())
