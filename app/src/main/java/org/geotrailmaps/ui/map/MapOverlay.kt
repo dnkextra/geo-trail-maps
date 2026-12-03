@@ -134,6 +134,39 @@ fun DrawScope.drawPins(features: List<Feature>, selectedId: String?, geometry: F
 }
 
 /**
+ * A small bell on each of [features] with an Alert: beside a point's pin head, or at the middle
+ * of a line or area, so it's clear what will buzz.
+ */
+fun DrawScope.drawAlertBells(features: List<Feature>, alerted: Set<String>, geometry: FeatureGeometry, viewport: MapViewport) {
+    if (alerted.isEmpty()) return
+    val bounds = viewport.visibleViewBounds()
+    val r = MapStyle.pinRadius.toPx() * 0.55f
+    for (f in features) {
+        if (f.id !in alerted || f.points.isEmpty()) continue
+        val xy = geometry.shape(f).xy
+        val i = if (f.type == FeatureType.POINT) 0 else (xy.size / 2) / 2
+        val at = Offset(xy[2 * i] * viewport.scale + viewport.offset.x, xy[2 * i + 1] * viewport.scale + viewport.offset.y)
+        if (at.x < bounds.left - 100f || at.x > bounds.right + 100f || at.y < bounds.top - 100f || at.y > bounds.bottom + 100f) continue
+        rotate(-viewport.rotation, at) {
+            // Up and to the right of a pin's head; on a line, just above it.
+            val c = if (f.type == FeatureType.POINT) at + Offset(MapStyle.pinRadius.toPx() * 1.1f, -MapStyle.pinHeight.toPx() - r * 0.2f) else at - Offset(0f, r * 1.6f)
+            drawCircle(Color.Black.copy(alpha = 0.3f), r + 1.5f * density, c)
+            drawCircle(Color.White, r + 0.5f * density, c)
+            drawEmoji("🔔", c, r * 1.5f)
+        }
+    }
+}
+
+/** While a point's Alert is edited: how close counts as there, [meters] around [at]. */
+fun DrawScope.drawAlertRadius(at: LatLon, meters: Int, proj: MapProjection) {
+    val c = proj.toScreen(at)
+    val edge = proj.toScreen(Geodesy.destination(at, 90.0, meters.toDouble()))
+    val radius = hypot(edge.x - c.x, edge.y - c.y)
+    drawCircle(MapStyle.locationAccuracy, radius, c)
+    drawCircle(MapStyle.locationDot, radius, c, style = Stroke(2f * density))
+}
+
+/**
  * A teardrop pin: a round head narrowing to a point at [tip]. The point sets it apart from
  * the round location dot even at a glance. An [icon] (emoji) takes the place of the dot, on a
  * white disc so it reads on any pin colour; the pin stays the same size.

@@ -46,12 +46,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.geotrailmaps.geo.LatLon
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -114,6 +118,9 @@ private fun repeatText(alert: Alert): String {
     return "until " + DateUtils.formatDateTime(LocalContext.current, until, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)
 }
 
+/** While a point's Alert is edited: the point, and how close counts as there (m), for the map to draw. */
+val editingRadius = MutableStateFlow<Pair<LatLon, Int>?>(null)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AlertEditor(
@@ -137,6 +144,9 @@ private fun AlertEditor(
     val meters = distance.toIntOrNull()?.let { (it * perUnit).roundToInt() }?.takeIf { it in ALERT_METERS }
     val point = feature.type == FeatureType.POINT
     val untilPassed = repeat == AlertRepeat.UNTIL && until <= now
+    // The map shows how far that is around the point.
+    LaunchedEffect(point, meters) { editingRadius.value = if (point && meters != null) feature.points.first() to meters else null }
+    DisposableEffect(Unit) { onDispose { editingRadius.value = null } }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(

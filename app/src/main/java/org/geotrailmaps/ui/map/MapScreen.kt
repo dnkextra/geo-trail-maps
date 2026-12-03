@@ -366,6 +366,9 @@ private fun MapContent(
     var panelReversed by remember { mutableStateOf(false) }
     val lineRoute = remember(panelLine, panelReversed) { panelLine?.toLiveRoute(panelReversed) }
     val live by LiveChecks.live.collectAsState()
+    /** Features with an Alert get a bell. */
+    val alertIds = LiveChecks.alerts.collectAsState().value.keys
+    val radius by editingRadius.collectAsState()
     /** The Live Route's details are open. */
     var showLive by remember { mutableStateOf(false) }
     /** Waiting for a yes to replace the Live Route with this one. */
@@ -823,6 +826,13 @@ private fun MapContent(
         if (!navigationPanelOpen) return@LaunchedEffect
         if (routeStart?.let { Geodesy.distance(it, me) < ROUTE_START_M } != true) routeStart = me
     }
+    // A point whose Alert is being edited is brought into view, so its radius shows above the editor.
+    LaunchedEffect(radius?.first) {
+        val at = radius?.first ?: return@LaunchedEffect
+        val g = geo ?: return@LaunchedEffect
+        stopAutoMove()
+        viewport.centerOn(g.toPage(at))
+    }
     // While navigating, new ways are found along this map's trails, even with the screen off.
     LaunchedEffect(live != null, trailNetwork) {
         val network = trailNetwork
@@ -963,6 +973,8 @@ private fun MapContent(
                 }
                 // Points over every line, including the live track, so they're never hidden.
                 drawPins(shown, selectedId, session.geometry, viewport)
+                drawAlertBells(shown, alertIds, session.geometry, viewport)
+                radius?.let { (at, meters) -> drawAlertRadius(at, meters, proj) }
                 // The last route until the new one is found (a few ms), rather than flashing straight lines.
                 if (navigationPanelOpen && !addingTrails) {
                     routeDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
