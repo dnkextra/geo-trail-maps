@@ -1,0 +1,125 @@
+name: Build signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      match_public_version:
+        description: Match the latest public APK version so it can be reinstalled over this build
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'dnkextra/geo-trail-maps' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: apk-signing
+    env:
+      BUILD_TOOLS_VERSION: '36.0.0'
+      EXPECTED_CERT_SHA256: '857b0ecd5204161181ca9d74a70e19175dee31e0057dbab6614523ae3bd8f13a'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-37.0' "build-tools;$BUILD_TOOLS_VERSION"
+
+      - name: Read the latest public APK version
+        if: inputs.match_public_version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_dir=$(mktemp -d "$RUNNER_TEMP/public-apk.XXXXXX")
+          trap 'rm -rf -- "$release_dir"' EXIT
+          gh release download --repo "$GITHUB_REPOSITORY" \
+            --pattern 'geo-trail-maps-*.apk' --dir "$release_dir"
+          shopt -s nullglob
+          apks=("$release_dir"/*.apk)
+          if [[ ${#apks[@]} != 1 ]]; then
+            echo 'Expected one APK in the latest public release.' >&2
+            exit 1
+          fi
+          build_tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          certificate=$("$build_tools/apksigner" verify --print-certs "${apks[0]}" |
+            sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+          if [[ "$certificate" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo 'The latest public APK has an unexpected signing certificate.' >&2
+            exit 1
+          fi
+          package_info=$("$build_tools/aapt2" dump badging "${apks[0]}" |
+            sed -n '/^package: /p')
+          version_code=$(sed -n "s/^package: name='org\.geotrailmaps' versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$package_info")
+          version_name=$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<< "$package_info")
+          if [[ ! "$version_code" =~ ^[1-9][0-9]*$ || ! "$version_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Could not read the expected app ID and version from the latest public APK.' >&2
+            exit 1
+          fi
+          printf 'PUBLIC_VERSION_CODE=%s\nPUBLIC_VERSION_NAME=%s\n' "$version_code" "$version_name" >> "$GITHUB_ENV"
+
+      - name: Test and build the signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SIGNING_CREDENTIALS: ${{ secrets.RELEASE_CREDENTIALS_ENV }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$SIGNING_CREDENTIALS" ]]; then
+            echo 'Set the signing secrets in the apk-signing GitHub environment.' >&2
+            exit 1
+          fi
+
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/apk-signing.XXXXXX")
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$signing_dir/release.keystore"
+          printf '%s\n' "$SIGNING_CREDENTIALS" > "$signing_dir/credentials.env"
+          unset KEYSTORE_BASE64 SIGNING_CREDENTIALS
+          export GEO_TRAIL_MAPS_SIGNING_DIR="$signing_dir"
+
+          version_args=()
+          if [[ -n "${PUBLIC_VERSION_CODE:-}" ]]; then
+            version_args+=("-PgeoTrailMaps.releaseVersionCode=$PUBLIC_VERSION_CODE")
+            version_args+=("-PgeoTrailMaps.releaseVersionName=$PUBLIC_VERSION_NAME")
+          fi
+          ./gradlew --no-daemon "${version_args[@]}" :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify and package the APK
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          build_tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          certificate=$("$build_tools/apksigner" verify --print-certs "$apk" |
+            sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+          if [[ "$certificate" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo 'The test APK has an unexpected signing certificate.' >&2
+            exit 1
+          fi
+          if [[ -n "${PUBLIC_VERSION_CODE:-}" ]]; then
+            package_info=$("$build_tools/aapt2" dump badging "$apk" | sed -n '/^package: /p')
+            if [[ "$package_info" != "package: name='org.geotrailmaps' versionCode='$PUBLIC_VERSION_CODE' versionName='$PUBLIC_VERSION_NAME'"* ]]; then
+              echo 'The test APK does not match the public APK identity and version.' >&2
+              exit 1
+            fi
+          fi
+          mkdir -p "$RUNNER_TEMP/signed-apk"
+          cp "$apk" "$RUNNER_TEMP/signed-apk/geo-trail-maps-test.apk"
+          zip -q -r "$RUNNER_TEMP/signed-apk/geo-trail-maps-licenses.zip" LICENSE THIRD_PARTY_NOTICES.md licenses/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: geo-trail-maps-signed-apk
+          path: |
+            ${{ runner.temp }}/signed-apk/geo-trail-maps-test.apk
+            ${{ runner.temp }}/signed-apk/geo-trail-maps-licenses.zip
+          if-no-files-found: error
+          retention-days: 1
