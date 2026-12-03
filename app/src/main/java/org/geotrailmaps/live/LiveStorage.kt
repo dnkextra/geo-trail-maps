@@ -93,12 +93,12 @@ internal fun alertsFromJson(text: String): Map<String, Pair<Alert, Side?>> = JSO
 
 internal fun recentToJson(recent: List<RecentEvent>): String = JSONArray().apply {
     recent.forEach { e ->
-        put(JSONObject().put("time", e.time).put("text", e.text).apply { e.at?.let { put("at", JSONArray(listOf(it.lat, it.lon))) } })
+        put(JSONObject().put("time", e.time).put("text", e.text).putOpt("route", e.route).apply { e.at?.let { put("at", JSONArray(listOf(it.lat, it.lon))) } })
     }
 }.toString()
 
 internal fun recentFromJson(text: String): List<RecentEvent> = JSONArray(text).map { i ->
     getJSONObject(i).let { o ->
-        RecentEvent(o.getLong("time"), o.getString("text"), o.optJSONArray("at")?.let { LatLon(it.getDouble(0), it.getDouble(1)) })
+        RecentEvent(o.getLong("time"), o.getString("text"), o.optJSONArray("at")?.let { LatLon(it.getDouble(0), it.getDouble(1)) }, if (o.has("route")) o.getString("route") else null)
     }
 }

@@ -72,7 +72,7 @@ A Layer kept with no one Map, shown on every Map its Features reach or come near
 _Avoid_: Shared layer, all-maps layer
 
 **Alert**:
-A buzz set on a Feature, for arriving there, leaving it, or both. A Feature can have one, and it isn't exported.
+A buzz set on a Feature, for arriving there, leaving it, or both. A Feature can have one, and it isn't exported. Where the kind isn't clear, users see "Proximity alerts".
 _Avoid_: Geofence, reminder, alarm
 
 ## Trails and finding the way
@@ -90,7 +90,7 @@ A way someone could go between Stops, along Trails, going straight across any Of
 _Avoid_: Directions, path
 
 **Live Route**:
-A Route being navigated, with its progress, direction and reached Stops. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate".
+A Route being navigated, with its progress, direction and reached Stops. It's a copy, so changing what it was made from doesn't change it. The action is "Navigate", and users see "Navigation" rather than this name.
 _Avoid_: Navigation, guidance, followed route
 
 **Stop**:

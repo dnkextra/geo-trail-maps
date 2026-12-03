@@ -31,15 +31,16 @@ data class LiveNow(
     val paused: Boolean = false,
     /** It doesn't buzz at all. Alerts still do. */
     val muted: Boolean = false,
-    /** A way back was removed, so no other is found automatically until they've been back on the route. */
+    /** A way back (or to the route) was removed, so no other is found automatically until they've been on the route. */
     val noReroute: Boolean = false,
 ) {
-    /** Off the route, so rerouting (if it's on) should find a way back. */
-    val needsReroute: Boolean get() = !paused && !noReroute && progress.where == Where.OFF
+    /** Off the route, or yet to reach it, so rerouting should find a way there. */
+    val needsReroute: Boolean get() = !paused && !noReroute &&
+        (progress.where == Where.OFF || progress.where == Where.BEFORE && progress.wayBack == null)
 }
 
-/** Something that happened, for the Recent list; [time] is the clock's, in epoch milliseconds. */
-data class RecentEvent(val time: Long, val text: String, val at: LatLon?)
+/** Something that happened, for the Recent lists; [time] is the clock's, in epoch milliseconds. [route] is the Live Route it's about, if it is. */
+data class RecentEvent(val time: Long, val text: String, val at: LatLon?, val route: String? = null)
 
 /**
  * Checks Positions from [GpsService] against the Live Route and Alerts. Lives for the whole process, like
@@ -57,7 +58,7 @@ object LiveChecks {
     val navigating: Boolean get() = following != null
 
     private val _recent = MutableStateFlow<List<RecentEvent>>(emptyList())
-    /** The last [MAX_RECENT] events, newest first. */
+    /** The last [MAX_RECENT] events on the Live Route, and as many others (Alerts), newest first. */
     val recent: StateFlow<List<RecentEvent>> = _recent
 
     /** Stop navigating was pressed in the notification: the app asks, as it can't there. */
@@ -103,6 +104,7 @@ object LiveChecks {
     /** Starts navigating [route], in place of any Live Route there is. */
     fun start(route: LiveRoute) {
         val live = LiveNow(UUID.randomUUID().toString(), route)
+        forgetRouteEvents()
         _live.value = live
         stopAsked.value = false
         startFollowing()
@@ -138,7 +140,11 @@ object LiveChecks {
         change { it.copy(paused = false) }
     }
 
+    /** They're only listed with their route, so they go with it. */
+    private fun forgetRouteEvents() = setRecent(_recent.value.filter { it.route == null })
+
     fun stop() {
+        forgetRouteEvents()
         _live.value = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
@@ -155,17 +161,12 @@ object LiveChecks {
     fun setWayBack(wayBack: WayBack?) = change { live ->
         val p = live.progress
         when {
-            wayBack != null && (p.where == Where.OFF || p.where == Where.WAY_BACK) ->
+            wayBack != null && p.where != Where.ON ->
                 live.copy(progress = p.using(wayBack), noReroute = false)
             wayBack == null && p.wayBack != null ->
                 live.copy(progress = p.copy(where = if (p.where == Where.WAY_BACK) Where.OFF else p.where, wayBack = null, leavingSince = null, joiningSince = null), noReroute = true)
             else -> live // back on the route meanwhile
         }
-    }
-
-    fun setAutoReroute(on: Boolean) {
-        settings.value.setAutoReroute(on)
-        if (on) change { it.copy(noReroute = false) }
     }
 
     fun setMuted(muted: Boolean) = change { it.copy(muted = muted) }
@@ -212,7 +213,7 @@ object LiveChecks {
         if (waiting) return emptyMap()
         val library = library.value
         val margin = settings.value.routeMargin.value
-        val map = settings.value.alertMap?.takeIf { library.get(it) != null }
+        val map = settings.value.alertMap?.takeIf { library.get(it) != null && it !in settings.value.alertsOffMaps.value }
         val from = TargetsFrom(alerts, library.global.value, map?.let(library::loadFeatures), margin)
         if (!from.same(targetsFrom)) {
             val old = allTargets
@@ -253,6 +254,7 @@ object LiveChecks {
 
     /** Call before map [id] is deleted: its own Features go with it. */
     fun mapDeleted(id: String) {
+        settings.value.setMapAlertsOn(id, true) // forgets it
         if (_alerts.value.isNotEmpty()) featuresDeleted(
             library.value.loadFeatures(id).features.map { it.id } - library.value.global.value.features.map { it.id }.toSet(),
         )
@@ -286,6 +288,12 @@ object LiveChecks {
         GpsService.update(app)
     }
 
+    /** Turns map [id]'s own Alerts on or off together. Each one's switch stays as it is. They start again when turned on. */
+    fun setMapAlertsOn(id: String, on: Boolean) {
+        settings.value.setMapAlertsOn(id, on)
+        GpsService.update(app)
+    }
+
     /** Map [id] was opened, so its own Alerts work now, in place of the last map's. */
     fun mapOpened(id: String) {
         if (settings.value.alertMap == id) return
@@ -313,10 +321,8 @@ object LiveChecks {
         return fired
     }
 
-    fun clearRecent() {
-        _recent.value = emptyList()
-        save(recentFile) { recentToJson(emptyList()) }
-    }
+    /** Clears the events that aren't the Live Route's. */
+    fun clearAlertEvents() = setRecent(_recent.value.filter { it.route != null })
 
     /** Whether Positions are needed for anything here. */
     val active: Boolean get() = navigating || alertsActive
@@ -380,7 +386,7 @@ object LiveChecks {
         val live = following
         val s = settings.value
         gps = gps.reported(now, canBuzz = live != null && s.buzzes(BuzzSwitch.LIVE_ROUTE).value && s.buzzes(BuzzSwitch.GPS_LOST).value && !live.muted && !live.gpsLostMuted)
-        addRecent(listOf(RecentEvent(System.currentTimeMillis(), "GPS lost", lastUsable?.at)))
+        addRecent(listOf(RecentEvent(System.currentTimeMillis(), "GPS lost", lastUsable?.at, live?.id)))
         if (live != null) LiveNotifications.route(app, "Can't tell if you're on the route") else LiveNotifications.gpsLost(app)
         if (gps.buzzedAt == now) buzz(listOf(Buzz.OFF))
         return true
@@ -394,7 +400,7 @@ object LiveChecks {
             // Out of date now.
             if (navigating) LiveNotifications.cancelRoute(app)
             LiveNotifications.cancelGpsLost(app)
-            addRecent(listOf(RecentEvent(clockTime(usable.first()), "GPS is back", usable.first().at)))
+            addRecent(listOf(RecentEvent(clockTime(usable.first()), "GPS is back", usable.first().at, following?.id)))
         }
         val fired = ArrayList<Triple<CheckedPosition, Feature, Side>>()
         for (p in usable) {
@@ -428,7 +434,7 @@ object LiveChecks {
         }
         val last = usable.last()
         val (progress, events) = follow(before.route, before.progress, usable.filter { it.time >= startedAt }, settings.value.routeMargin.value.toDouble())
-        val beenBack = progress.where != Where.OFF || events.any { it.event == LiveEvent.BACK_ON_ROUTE }
+        val beenBack = progress.where == Where.ON || events.any { it.event == LiveEvent.REACHED_ROUTE } || events.any { it.event == LiveEvent.BACK_ON_ROUTE }
         val live = before.copy(progress = progress, noReroute = before.noReroute && !beenBack)
         _live.value = live
         if (events.isNotEmpty() || last.time - progressSavedAt >= SAVE_EVERY_MS) saveProgress(live)
@@ -441,7 +447,7 @@ object LiveChecks {
         val buzz = news ?: back
         // Other buzzes don't say whether you're on the route, so it still comes after them.
         if (buzz == Buzz.ON || buzz == Buzz.OFF || progress.where == Where.BEFORE) gps = gps.buzzedBack()
-        return buzz to events.map { it.toRecent() }
+        return buzz to events.map { it.toRecent(live.id) }
     }
 
     private fun backBuzz(progress: LiveProgress) = when {
@@ -457,7 +463,7 @@ object LiveChecks {
         Buzz.ARRIVED -> if (before.where == Where.BEFORE) "Reached the route" else "Arrived"
     }
 
-    private fun LiveEventAt.toRecent() = RecentEvent(
+    private fun LiveEventAt.toRecent(route: String) = RecentEvent(
         time = clockTime(position),
         text = when (event) {
             LiveEvent.REACHED_ROUTE -> "Reached the route"
@@ -470,6 +476,7 @@ object LiveChecks {
             LiveEvent.ARRIVED -> "Arrived"
         },
         at = position.at,
+        route = route,
     )
 
     /** Positions use a clock that isn't the time of day. */
@@ -483,7 +490,12 @@ object LiveChecks {
 
     /** [events] are newest first. */
     private fun addRecent(events: List<RecentEvent>) {
-        val list = (events + _recent.value).take(MAX_RECENT)
+        // Each kind has its own list, so neither pushes the other out.
+        val (route, others) = (events + _recent.value).partition { it.route != null }
+        setRecent((route.take(MAX_RECENT) + others.take(MAX_RECENT)).sortedByDescending { it.time })
+    }
+
+    private fun setRecent(list: List<RecentEvent>) {
         _recent.value = list
         save(recentFile) { recentToJson(list) }
     }

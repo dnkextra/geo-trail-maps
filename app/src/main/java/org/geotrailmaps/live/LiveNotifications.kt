@@ -11,7 +11,7 @@ import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.track.openAppIntent
 
-/** A Live Route's state, and its distance: what's left, or how far away the route is. [estimated]: part of it is a straight line. */
+/** A Live Route's state, and its distance: what's left, including getting (back) to the route. [estimated]: part of it is a straight line. */
 data class LiveStatus(val label: String, val distance: Double?, val distanceLabel: String, val estimated: Boolean = false) {
     val off get() = label == OFF_ROUTE || label == REROUTED
     val paused get() = label == PAUSED
@@ -29,55 +29,44 @@ data class LiveStatus(val label: String, val distance: Double?, val distanceLabe
     }
 }
 
-/** [me] is the latest Position, if there is one. [includeWayBack]: see [totalLeft], which uses the last one checked unless [me] is [usable]. */
-fun LiveNow.status(me: LatLon?, usable: Boolean, includeWayBack: Boolean): LiveStatus {
-    val status = status(me)
+/** [me] is the latest Position, if there is one. Unless it's [usable], the last one checked is used: see [totalLeft]. */
+fun LiveNow.status(me: LatLon?, usable: Boolean): LiveStatus {
+    if (paused) {
+        return if (progress.where == Where.BEFORE) LiveStatus(LiveStatus.PAUSED, route.line.length, "in all")
+        else LiveStatus(LiveStatus.PAUSED, progress.remaining(route), "left")
+    }
     val at = if (usable) me else progress.last?.at
-    if (!includeWayBack || paused || at == null && progress.where == Where.ON) return status
-    val total = at?.let(::totalLeft)
+    val total = if (at == null && progress.where == Where.ON) progress.remaining(route) to false else at?.let(::totalLeft)
     val estimated = total?.second == true
-    return status.copy(
-        label = if (estimated && progress.where != Where.BEFORE) LiveStatus.OFF_ROUTE else status.label,
-        distance = total?.first, distanceLabel = "left", estimated = estimated,
-    )
+    val label = when {
+        progress.where == Where.BEFORE -> "Navigating"
+        progress.where == Where.OFF || estimated -> LiveStatus.OFF_ROUTE
+        progress.where == Where.WAY_BACK -> if (progress.on) "On the way back" else LiveStatus.REROUTED
+        else -> if (progress.arrived) "Arrived" else "Navigating"
+    }
+    return LiveStatus(label, total?.first, "left", estimated)
 }
 
 /**
  * From [me] to the end of the route, and whether that's estimated: getting (back) to the route,
  * then the rest of it. Off any way back there is, it's straight to that first. Without one it's
- * straight to where the route was left or, before reaching it, its closest place. [me] can be
- * newer than [LiveProgress], so being clearly off is judged from it too.
+ * straight to where the route was left or, before reaching it, its start (as rerouting heads
+ * there), unless they're about to join it somewhere else. [me] can be newer than [LiveProgress],
+ * so being clearly off is judged from it too.
  */
 private fun LiveNow.totalLeft(me: LatLon): Pair<Double, Boolean>? {
     val way = progress.wayBack
-    val place = (way?.line ?: route.line).closest(me) ?: return null
+    val place = (if (way != null) way.line.closest(me) else route.joinPlace(me)) ?: return null
     val off = progress.where == Where.OFF || place.distance > CLEARLY_OFF_M
     return when {
-        progress.where == Where.BEFORE -> place.distance + route.line.length - place.along to true
         way != null -> (if (off) place.distance else 0.0) + way.line.length - place.along + progress.copy(along = way.rejoinAt).remaining(route) to off
+        progress.where == Where.BEFORE ->
+            (if (off) Geodesy.distance(me, route.line.pointAt(0.0)) + route.line.length else place.distance + route.line.length - place.along) to true
         else -> (if (off) Geodesy.distance(me, route.line.pointAt(progress.along)) else 0.0) + progress.remaining(route) to off
     }
 }
 
 private const val CLEARLY_OFF_M = 50.0
-
-private fun LiveNow.status(me: LatLon?): LiveStatus {
-    if (paused) {
-        return if (progress.where == Where.BEFORE) LiveStatus(LiveStatus.PAUSED, route.line.length, "in all")
-        else LiveStatus(LiveStatus.PAUSED, progress.remaining(route), "left")
-    }
-    fun away() = me?.let { route.line.closest(it)?.distance }
-    return when (progress.where) {
-        Where.BEFORE -> LiveStatus("Navigating", away(), "to the route")
-        Where.OFF -> LiveStatus(LiveStatus.OFF_ROUTE, away(), "away")
-        Where.WAY_BACK -> LiveStatus(
-            if (progress.on) "On the way back" else LiveStatus.REROUTED,
-            progress.wayBack?.line?.let { line -> me?.let { line.closest(it) }?.let { line.length - it.along } },
-            "to the route",
-        )
-        Where.ON -> LiveStatus(if (progress.arrived) "Arrived" else "Navigating", progress.remaining(route), "left")
-    }
-}
 
 /** Notifications for things that happened. They make no sound, as buzzing is separate, and go after 10 minutes. */
 internal object LiveNotifications {
@@ -95,14 +84,14 @@ internal object LiveNotifications {
     fun alert(context: Context, tag: String, text: String) = notify(context, ALERT_ID, text, tag)
 
     /** With Alerts alone, GPS isn't working. */
-    fun gpsLost(context: Context) = notify(context, GPS_LOST_ID, "Alerts can't tell where you are")
+    fun gpsLost(context: Context) = notify(context, GPS_LOST_ID, "Proximity alerts can't tell where you are")
 
     fun cancelGpsLost(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(GPS_LOST_ID)
 
     private fun notify(context: Context, id: Int, text: String, tag: String? = null) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Live routes and alerts", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, "Navigation and proximity alerts", NotificationManager.IMPORTANCE_LOW),
         )
         notifications.notify(
             tag, id,

@@ -25,7 +25,7 @@ internal const val RECORDING_CHANNEL = "recording"
 /** The channel of the ongoing and paused notifications; quiet, since they're updated as you move. */
 internal fun Context.gpsChannel() {
     getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(RECORDING_CHANNEL, "Recording, navigating and alerts", NotificationManager.IMPORTANCE_LOW),
+        NotificationChannel(RECORDING_CHANNEL, "Recording, navigation and proximity alerts", NotificationManager.IMPORTANCE_LOW),
     )
 }
 
@@ -43,15 +43,15 @@ internal fun Context.ongoingNotification(): Notification {
     val settings = Settings(this)
     val units = settings.units.value
     val recording = TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING
-    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition, usable = true, settings.includeWayBack.value)
+    val live = LiveChecks.live.value?.takeIf { !it.paused }?.status(LiveChecks.lastUsablePosition, usable = true)
         ?.let { "${it.label} · ${it.value(units)}" }
     val alerts = LiveChecks.alertsActive
     // The first of these running is the title, and the rest go under it.
     return gpsNotification(
-        title = live ?: if (recording || !alerts) "Recording track" else "Alerts on",
+        title = live ?: if (recording || !alerts) "Recording track" else "Proximity alerts on",
         text = listOfNotNull(
             if (recording) (if (live != null) "Recording · " else "") + trackText(units) else null,
-            "Alerts on".takeIf { alerts && (live != null || recording) },
+            "Proximity alerts on".takeIf { alerts && (live != null || recording) },
         ).joinToString(" · ").ifEmpty { null },
         ongoing = true,
         actions = listOfNotNull(
@@ -117,7 +117,7 @@ internal object PausedRouteNotification {
     private const val ID = 6
 
     fun show(context: Context) {
-        val status = LiveChecks.live.value?.status(null, usable = false, includeWayBack = false) ?: return
+        val status = LiveChecks.live.value?.status(null, usable = false) ?: return
         context.gpsChannel()
         context.getSystemService(NotificationManager::class.java).notify(
             ID,

@@ -10,16 +10,19 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.MAX_ACCURACY_M
+import org.geotrailmaps.live.RecentEvent
 import org.geotrailmaps.live.WayBack
 import org.geotrailmaps.live.Where
 import org.geotrailmaps.live.nextStop
 import org.geotrailmaps.live.parts
 import org.geotrailmaps.live.rejoinPlace
 import org.geotrailmaps.live.status
+import org.geotrailmaps.live.autoWayBack
 import org.geotrailmaps.track.TrackRecorder
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -199,6 +202,7 @@ import org.geotrailmaps.geo.route
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.render.BasemapTiles
+import org.geotrailmaps.ui.SettingsScreen
 import org.geotrailmaps.ui.theme.MapStyle
 
 @Composable
@@ -356,17 +360,19 @@ private fun MapContent(
     val placing = adding == AddMode.POINT
     /** Navigate: tapping the Stops of a route, to start as a Live Route. */
     var planning by remember { mutableStateOf(false) }
-    /** Whether that route starts where you are; null until it's known if you're on this map. */
-    var fromMeChosen by remember { mutableStateOf<Boolean?>(null) }
-    val fromMe = planning && fromMeChosen != false
-    /** Where to go is known but not where to start, so without [fromMe] the next tap is the start. */
-    var destinationGiven by remember { mutableStateOf(false) }
+    /** Navigate was opened with Find route: its route can be saved too. */
+    var findingRoute by remember { mutableStateOf(false) }
+    /** That route starts at [mapStart], not where you are. Once Navigate is open, only the user changes it. */
+    var startOnMap by remember { mutableStateOf(false) }
+    /** Where it starts on the map, kept apart from its Stops (and while it isn't used); null until it's tapped. */
+    var mapStart by remember { mutableStateOf<LatLon?>(null) }
+    /** How many Stops there were when [mapStart] was tapped, so they're undone in order. */
+    var stopsBeforeStart by remember { mutableIntStateOf(0) }
+    val needsStart = planning && startOnMap && mapStart == null
     /** Find way back: a path to the Live Route, joining it at [rejoinAt] along it, or (null) where it was left. */
     var findingBack by remember { mutableStateOf(false) }
     var rejoinAt by remember { mutableStateOf<Double?>(null) }
     val live by LiveChecks.live.collectAsState()
-    val includeWayBack by settings.includeWayBack.collectAsState()
-    val autoReroute by settings.autoReroute.collectAsState()
     /** The Live Route's details are open. */
     var showLive by remember { mutableStateOf(false) }
     /** Waiting for a yes to replace the Live Route with this one. */
@@ -406,7 +412,7 @@ private fun MapContent(
     val rejoinPoint = live?.let { l -> l.route.line.pointAt(rejoinAt ?: l.progress.along) }
     val routePoints = when {
         findingBack -> listOfNotNull(routeStart) + tapPoints + listOfNotNull(rejoinPoint)
-        fromMe -> listOfNotNull(routeStart) + tapPoints
+        planning -> listOfNotNull(if (startOnMap) mapStart else routeStart) + tapPoints
         else -> tapPoints.toList()
     }
     val measureRoute by produceState<Pair<List<LatLon>, TrailRoute>?>(null, alongTrails, trailNetwork, routePoints) {
@@ -423,6 +429,9 @@ private fun MapContent(
     var showList by remember { mutableStateOf(false) }
     /** The Alerts screen is open, over the map. */
     var showAlerts by remember { mutableStateOf(false) }
+    /** Settings is open at its Alerts section, over the Alerts screen. */
+    var showAlertSettings by remember { mutableStateOf(false) }
+    val alertsOffMaps by settings.alertsOffMaps.collectAsState()
     /** Whose Alert is being edited. */
     var alertFor by remember { mutableStateOf<String?>(null) }
     /** Which groups are open in the Features list, kept while the map is open. */
@@ -528,8 +537,10 @@ private fun MapContent(
         adding = null
         measuring = false
         planning = false
-        fromMeChosen = null
-        destinationGiven = false
+        findingRoute = false
+        startOnMap = false
+        mapStart = null
+        stopsBeforeStart = 0
         findingBack = false
         rejoinAt = null
         routeStart = null
@@ -563,25 +574,17 @@ private fun MapContent(
         viewport.reveal(pts.minOf { it.x }.toFloat(), pts.minOf { it.y }.toFloat(), pts.maxOf { it.x }.toFloat(), pts.maxOf { it.y }.toFloat())
     }
 
-    /** Turns From me on or off, keeping the Stops: only where the route starts changes. */
-    fun chooseFromMe(on: Boolean) {
-        if (on && !fromMe && !destinationGiven) tapPoints.removeFirstOrNull()
-        if (on != fromMe) destinationGiven = tapPoints.isNotEmpty()
-        fromMeChosen = on
-    }
-
-    /** Opens Navigate, from where you are if you're on this map. With [to], that's where to go. */
+    /** Opens Navigate, from where you are if GPS says you're on this map. With [to] (Find route), that's where to go. */
     fun startPlanning(to: LatLon? = null) {
         startTool()
         planning = true
         routeStart = myLatLon
-        if (myLatLon != null) fromMeChosen = onMap
-        if (!hasLocationPermission) onRequestLocationPermission()
+        startOnMap = !onMap || stale || !hasLocationPermission || !locationOn
         if (to == null) return
+        findingRoute = true
         tapPoints += to
-        destinationGiven = true
         revealRoute = true
-        if (myLatLon != null && !onMap) showMessage("You are ${Formats.distance(geo!!.distanceFromMap(myLatLon), units)} from this map. Tap where to start, or turn on From me.")
+        if (myLatLon != null && !onMap) showMessage("You are ${Formats.distance(geo!!.distanceFromMap(myLatLon), units)} from this map. Tap where to start.")
     }
 
     /** Starts navigating [route]. Any Live Route there is should already have been asked about. */
@@ -844,8 +847,6 @@ private fun MapContent(
     LaunchedEffect(planning, findingBack, myLatLon) {
         val me = myLatLon ?: return@LaunchedEffect
         if (!planning && !findingBack) return@LaunchedEffect
-        // The first fix tells whether you're on this map.
-        if (planning && fromMeChosen == null) chooseFromMe(onMap)
         if (routeStart?.let { Geodesy.distance(it, me) < ROUTE_START_M } != true) routeStart = me
     }
     // Back on the route, or it was paused (here or in the notification) or stopped: there's no need for a way back.
@@ -858,12 +859,12 @@ private fun MapContent(
     }
     // Only while the map is on screen, and from a new Position: the last one could be from when it was last looked at.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val rerouting = autoReroute && !findingBack && live?.needsReroute == true
+    val rerouting = !findingBack && live?.needsReroute == true
     LaunchedEffect(rerouting, live?.id, geo, session.trailLines) {
         val id = live?.id
         if (!rerouting || geo == null) return@LaunchedEffect
         // Checked again once there's a way: this may not have been cancelled yet.
-        fun current() = LiveChecks.live.value?.takeIf { it.id == id && it.needsReroute && !findingBack && settings.autoReroute.value }
+        fun current() = LiveChecks.live.value?.takeIf { it.id == id && it.needsReroute && !findingBack }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val network = session.trailNetwork()
             // Until there's a way (which ends this), as they may walk to where there is one.
@@ -872,9 +873,11 @@ private fun MapContent(
                 val l = current() ?: break
                 if (geo.contains(me)) {
                     val to = l.route.nextStop(l.progress)
-                    val found = withContext(Dispatchers.Default) { network.route(listOf(me, l.route.line.pointAt(to))) }
-                    // Not straight across country.
-                    if (current() != null && found.pieces.any { it.onTrail }) LiveChecks.setWayBack(WayBack(found.parts(), to, auto = true))
+                    val margin = settings.routeMargin.value.toDouble()
+                    val found = withContext(Dispatchers.Default) {
+                        l.route.autoWayBack(me, network.route(listOf(me, l.route.line.pointAt(to))).parts(), l.progress, margin)
+                    }
+                    if (current() != null && found != null) LiveChecks.setWayBack(found)
                 }
                 delay(REROUTE_RETRY_MS)
             }
@@ -974,9 +977,9 @@ private fun MapContent(
                     val onLive = if (findingBack) live?.let { l -> l.route.rejoinPlace(p, l.progress) } else null
                     if (onLive != null && (proj.toScreen(live!!.route.line.pointAt(onLive)) - pos).getDistance() <= with(density) { 24.dp.toPx() }) {
                         rejoinAt = onLive
-                    } else if (destinationGiven && !fromMe) {
-                        destinationGiven = false
-                        tapPoints.add(0, q)
+                    } else if (needsStart) {
+                        mapStart = q
+                        stopsBeforeStart = tapPoints.size
                     } else {
                         tapPoints += q
                     }
@@ -1037,7 +1040,7 @@ private fun MapContent(
                 live?.let { l -> drawStops(liveStops, l.progress.stopsDone, proj, viewport) }
                 if (planning && !addingTrails) {
                     // Where to go can be known before where to start.
-                    val starts = fromMe && routeStart != null || !fromMe && !destinationGiven
+                    val starts = (if (startOnMap) mapStart else routeStart) != null
                     drawStops(if (starts) routePoints else listOf(null) + tapPoints, emptySet(), proj, viewport)
                 }
                 if (findingBack) {
@@ -1150,7 +1153,7 @@ private fun MapContent(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // With the bars hidden, a small chip keeps recording visible.
                     if (chromeHidden && recordingHere) RecordingChip(recording, units)
-                    if (chromeHidden) live?.let { LiveChip(it.status(myLatLon, usableFix, includeWayBack), units) }
+                    if (chromeHidden) live?.let { LiveChip(it.status(myLatLon, usableFix), units) }
                     if (geo != null) ScaleBar(geo, viewport, units)
                 }
                 Spacer(Modifier.weight(1f))
@@ -1179,7 +1182,7 @@ private fun MapContent(
                     val liveNow = live
                     if (liveNow != null) {
                         LiveStatusRow(
-                            status = liveNow.status(myLatLon, usableFix, includeWayBack),
+                            status = liveNow.status(myLatLon, usableFix),
                             track = recording.takeIf { recordingHere },
                             units = units,
                             onOpenRoute = { showLive = true },
@@ -1278,30 +1281,33 @@ private fun MapContent(
                             )
                         } else if (planning) {
                             PlanPanel(
-                                fromMe = fromMe,
+                                finding = findingRoute,
+                                startOnMap = startOnMap,
                                 stops = tapPoints.size,
                                 route = currentRoute?.takeIf { it.pieces.isNotEmpty() },
                                 noTrails = trailNetwork?.isEmpty == true,
                                 waitingFor = when {
-                                    !fromMe || routeStart != null -> null
-                                    !hasLocationPermission -> "Allow location, or turn off From me"
-                                    !locationOn -> "Turn on device location, or turn off From me"
-                                    else -> "Waiting for GPS, or turn off From me"
+                                    startOnMap || routeStart != null -> null
+                                    !hasLocationPermission -> "Location isn't allowed"
+                                    !locationOn -> "Device location is off"
+                                    else -> "Waiting for GPS…"
                                 },
-                                needsStart = destinationGiven && !fromMe,
+                                needsStart = needsStart,
+                                canUndo = tapPoints.isNotEmpty() || startOnMap && mapStart != null,
                                 units = units,
                                 // Choosing the start or undoing a Stop makes the route the user's own: the view is theirs too.
-                                onFromMe = {
-                                    if (it && !hasLocationPermission) onRequestLocationPermission()
-                                    chooseFromMe(it)
+                                onStartOnMap = {
+                                    if (!it && !hasLocationPermission) onRequestLocationPermission()
+                                    startOnMap = it
                                     revealRoute = false
                                 },
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    tapPoints.removeLastOrNull()
-                                    if (tapPoints.isEmpty()) destinationGiven = false
+                                    if (startOnMap && mapStart != null && tapPoints.size <= stopsBeforeStart) mapStart = null
+                                    else tapPoints.removeLastOrNull()
                                 },
+                                onSave = { currentRoute?.let { saveShape(false, it.points) } },
                                 onStart = { currentRoute?.let { requestLiveRoute(it.toLiveRoute()) } },
                                 onClose = { closeTools() },
                             )
@@ -1394,6 +1400,7 @@ private fun MapContent(
             },
             // Not for a track being recorded: it's always where you are.
             onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
+            mapAlertsOn = entry.id !in alertsOffMaps || global.features.any { it.id == f.id },
             onSave = session::upsert,
             onDelete = {
                 if (f.id == selectedId) selectedId = null
@@ -1526,66 +1533,48 @@ private fun MapContent(
         RouteNoticeDialog(onOk = { settings.routeNoticeShown = true; routeNoticeShown = true })
     }
 
-    val alerts by LiveChecks.alerts.collectAsState()
-    val alertsOn by settings.alertsOn.collectAsState()
-    val featureAlerts = if (!showAlerts && !showLive) emptyList() else remember(alerts, global, session.features) {
-        // All the global ones, not only those on this map. A global layer's features on this map are in both.
-        val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
-        all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } }
-    }
-    fun turnAlert(a: FeatureAlert, on: Boolean) {
-        // One whose time is up needs a new time first.
-        if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
-        else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
+    val recent by LiveChecks.recent.collectAsState()
+    fun showEvent(e: RecentEvent) {
+        if (geo != null && e.at != null) goTo(e.at) else showMessage("This PDF has no location information.")
     }
     if (showAlerts) {
+        val alerts by LiveChecks.alerts.collectAsState()
+        val alertsOn by settings.alertsOn.collectAsState()
         val onlyDuring by settings.alertsOnlyDuring.collectAsState()
-        val recent by LiveChecks.recent.collectAsState()
+        // All the global ones, not only those on this map. A global layer's features on this map are in both.
+        val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
         AlertsScreen(
-            on = alertsOn,
+            mapOn = entry.id !in alertsOffMaps,
+            allOn = alertsOn,
             onlyDuring = onlyDuring,
-            alerts = featureAlerts,
-            recent = recent,
+            alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
+            recent = recent.filter { it.route == null },
             units = units,
-            onTurn = recordingControls::setAlertsOn,
-            onTurnOnlyDuring = LiveChecks::setAlertsOnlyDuring,
-            onTurnAlert = ::turnAlert,
-            onEdit = { alertFor = it.feature.id },
-            onShow = { e ->
-                showAlerts = false
-                if (geo != null && e.at != null) goTo(e.at) else showMessage("This PDF has no location information.")
+            onTurnMap = { LiveChecks.setMapAlertsOn(entry.id, it) },
+            onSettings = { showAlertSettings = true },
+            onTurnAlert = { a, on ->
+                // One whose time is up needs a new time first.
+                if (on && a.alert.expired(System.currentTimeMillis())) alertFor = a.feature.id
+                else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
             },
-            onClear = LiveChecks::clearRecent,
+            onEdit = { alertFor = it.feature.id },
+            onShow = { showAlerts = false; showEvent(it) },
+            onClear = LiveChecks::clearAlertEvents,
             onBack = { showAlerts = false },
         )
     }
+    if (showAlertSettings) SettingsScreen(settings, onRequestLocationPermission, atAlerts = true, onBack = { showAlertSettings = false })
     val alertFeature = session.features.find { it.id == alertFor } ?: global.features.find { it.id == alertFor }
-    AlertEditing(alertFeature, everywhere = global.features.any { it.id == alertFor }, settings, recordingControls) { alertFor = null }
+    AlertEditing(alertFeature, mapId = entry.id.takeIf { global.features.none { it.id == alertFor } }, settings, recordingControls) { alertFor = null }
 
     val details = live
     if (showLive && details != null) {
-        val margin by settings.routeMargin.collectAsState()
-        val direction = details.progress.direction
-        val along by produceState<List<Pair<FeatureAlert, Double>>?>(null, details.route, direction, featureAlerts, margin) {
-            value = withContext(Dispatchers.Default) { alertsAlong(details.route, direction, featureAlerts, margin.toDouble()) }
-        }
         LiveRouteSheet(
             live = details,
-            status = details.status(myLatLon, usableFix, includeWayBack),
+            status = details.status(myLatLon, usableFix),
             units = units,
-            // As they are now, so a switch changes at once.
-            alerts = along?.mapNotNull { (a, at) -> featureAlerts.find { it.feature.id == a.feature.id }?.let { it to at } },
-            alertsOn = alertsOn,
-            includeWayBack = includeWayBack,
-            autoReroute = autoReroute,
-            onTurnAlert = { a, on ->
-                if (on && a.alert.expired(System.currentTimeMillis())) showLive = false // for the editor
-                turnAlert(a, on)
-            },
-            onEditAlert = { showLive = false; alertFor = it.feature.id },
-            onAllAlerts = { showLive = false; showAlerts = true },
-            onIncludeWayBack = settings::setIncludeWayBack,
-            onAutoReroute = LiveChecks::setAutoReroute,
+            recent = recent.filter { it.route == details.id },
+            onShow = { showLive = false; showEvent(it) },
             noWayBack = when {
                 geo == null -> "Open a map with location information to find a way back."
                 myLatLon == null -> "Waiting for GPS…"
@@ -1679,7 +1668,7 @@ private fun MapMenu(
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "More") }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Alerts") }, onClick = { open = false; onAlerts() })
+            DropdownMenuItem(text = { Text("Proximity alerts") }, onClick = { open = false; onAlerts() })
             DropdownMenuItem(text = { Text("Zoom to whole map") }, onClick = { open = false; onZoomToMap() })
             DropdownMenuItem(text = { Text("Import GPX / KML…") }, enabled = canImport, onClick = { open = false; onImport() })
             DropdownMenuItem(text = { Text("Download features…") }, enabled = canExport, onClick = { open = false; onExport() })

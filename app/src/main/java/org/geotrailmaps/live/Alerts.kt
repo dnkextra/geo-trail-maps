@@ -79,26 +79,4 @@ fun Alert.firesOn(side: Side) = kind == AlertKind.BOTH || (kind == AlertKind.ARR
 /** How far [p] is from crossing the closest of [edges], either way; null if there are none. */
 fun distanceToEdge(edges: Collection<AlertEdge>, p: LatLon): Double? = edges.minOfOrNull { abs(it.outside(p)) }
 
-/** How far along the route someone walking it in [direction] first gets inside [edge]; null if they never do. */
-fun LiveRoute.firstInside(edge: AlertEdge, direction: Int): Double? {
-    // Each part separately, so a gap isn't checked.
-    val ordered = if (direction > 0) parts else parts.reversed().map { it.copy(points = it.points.reversed()) }
-    var start = 0.0
-    for (line in ordered.map { RouteLine(it.points) }) {
-        if (line.points.isEmpty()) continue
-        var at = 0.0
-        while (true) {
-            val outside = edge.outside(line.pointAt(at))
-            if (outside <= 0) return if (direction > 0) start + at else this.line.length - start - at
-            if (at >= line.length) break
-            // The edge can't be any closer than that along the route.
-            at = minOf(at + maxOf(outside, ALONG_STEP_M), line.length)
-        }
-        start += line.length
-    }
-    return null
-}
-
-private const val ALONG_STEP_M = 5.0
-
 const val DEFAULT_ALERT_M = 100

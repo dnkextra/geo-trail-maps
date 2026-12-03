@@ -345,6 +345,8 @@ fun FeatureEditSheet(
     track: TrackSheet? = null,
     /** Opens its Alert's editor; null hides it. */
     onAlert: (() -> Unit)? = null,
+    /** False if this feature is kept with a map whose Alerts are off. */
+    mapAlertsOn: Boolean = true,
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
     val nameCounts by settings.nameCounts.collectAsState()
@@ -522,7 +524,7 @@ fun FeatureEditSheet(
                 val alerts by LiveChecks.alerts.collectAsState()
                 val alertsOn by settings.alertsOn.collectAsState()
                 val onlyDuring by settings.alertsOnlyDuring.collectAsState()
-                AlertRow(alerts[feature.id], alertsOn, onlyDuring) { close(); onAlert() }
+                AlertRow(alerts[feature.id], alertsOn, mapAlertsOn, onlyDuring) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(

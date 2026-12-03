@@ -11,7 +11,9 @@ import java.util.Random
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Routes and walks on a flat grid in metres, east and north of a point. */
 class LiveRouteTest {
@@ -293,7 +295,7 @@ class LiveRouteTest {
         assertEquals(Where.OFF, left.where)
         assertTrue(events.isEmpty())
         assertNull(liveBuzz(started, left, events))
-        assertEquals("from the way back", 200.0 + 200 + 700, LiveNow("", straight, left).status(at(300.0, 400.0), usable = true, includeWayBack = true).distance!!, 2.0)
+        assertEquals("from the way back", 200.0 + 200 + 700, LiveNow("", straight, left).status(at(300.0, 400.0), usable = true).distance!!, 2.0)
         val (joined, more) = follow(straight, walk(300 to 400, 300 to 150, from = left.last!!.time), left)
         assertEquals(Where.WAY_BACK, joined.where)
         assertTrue(more.isEmpty())
@@ -332,6 +334,38 @@ class LiveRouteTest {
         assertTrue(events.any { it.event == LiveEvent.REACHED_STOP && it.stop == 1 })
     }
 
+    private fun way(vararg xy: Pair<Int, Int>) = listOf(RoutePart(xy.map { (x, y) -> at(x.toDouble(), y.toDouble()) }, onTrail = true))
+
+    @Test
+    fun anAutomaticWayBackEndsWhereItReachesTheRoute() {
+        val off = LiveProgress(where = Where.OFF, along = 300.0, stopsDone = setOf(0))
+        // 100 m to the route, then along it to the Stop.
+        val back = straight.wayBack(way(350 to 100, 350 to 0, 500 to 0), 500.0, off, 12.5)
+        assertEquals(350.0, back.rejoinAt, 1.0)
+        assertEquals(100.0, back.line.length, 1.0)
+        assertTrue(back.auto)
+        val status = LiveNow("", straight, off.using(back)).status(at(350.0, 100.0), usable = true)
+        assertEquals(100.0 + 650, status.distance!!, 2.0)
+
+        val parts = way(350 to 200, 350 to 100) + way(350 to 100, 350 to 0) + way(350 to 0, 500 to 0)
+        assertEquals("in a later part", 200.0, straight.wayBack(parts, 500.0, off, 12.5).line.length, 1.0)
+        assertEquals("behind where it was left", 200.0, straight.wayBack(way(200 to 100, 200 to 0, 500 to 0), 500.0, off, 12.5).rejoinAt, 1.0)
+        val reverse = straight.wayBack(way(450 to 100, 450 to 0, 0 to 0), 0.0, off.copy(along = 600.0, direction = -1), 12.5)
+        assertEquals("the other way", 450.0, reverse.rejoinAt, 1.0)
+    }
+
+    @Test
+    fun anAutomaticWayBackDoesNotSkipAStopOrAnOverlap() {
+        val off = LiveProgress(where = Where.OFF, along = 300.0, stopsDone = setOf(0))
+        val past = straight.wayBack(way(700 to 100, 700 to -100, 500 to -100, 500 to 0), 500.0, off, 12.5)
+        assertEquals(500.0, past.rejoinAt, 15.0)
+        assertEquals("crosses the route past the Stop", 500.0, past.line.length, 2.0)
+
+        val outAndBack = route(0 to 0, 1000 to 0, 0 to 0)
+        val over = outAndBack.wayBack(way(400 to 100, 400 to 0, 0 to 0), outAndBack.line.length, off, 12.5)
+        assertEquals("on the way out", 400.0, over.rejoinAt, 2.0)
+    }
+
     @Test
     fun reroutingGoesToTheNextStopInTheExpectedDirection() {
         val on = LiveProgress(where = Where.OFF, along = 300.0, stopsDone = setOf(0))
@@ -342,11 +376,55 @@ class LiveRouteTest {
     }
 
     @Test
-    fun distanceLeftCanIncludeTheWayBack() {
-        fun left(progress: LiveProgress, x: Double, y: Double, include: Boolean = true, usable: Boolean = true) =
-            LiveNow("", straight, progress).status(at(x, y), usable, include)
+    fun aWayToTheRouteIsNotNewsUntilItIsReached() {
+        val before = follow(straight, walk(-300 to 300, -300 to 290)).first
+        val way = straight.autoWayBack(before.last!!.at, way(-300 to 290, -300 to 0, 0 to 0), before, 25.0)!!
+        assertEquals(0.0, way.rejoinAt, 1.0)
+        val started = before.using(way)
+        assertEquals(Where.BEFORE, started.where)
+        val status = LiveNow("", straight, started).status(before.last!!.at, usable = true)
+        assertEquals("Navigating", status.label)
+        assertEquals(590.0 + 1000, status.distance!!, 20.0)
+        assertFalse(status.estimated)
+        val (along, events) = follow(straight, walk(-300 to 290, -300 to 0, -100 to 0, from = before.last!!.time), started)
+        assertEquals(Where.BEFORE, along.where)
+        assertTrue(along.wayBack != null && events.isEmpty())
+        assertFalse(LiveNow("", straight, along).needsReroute)
+
+        val (left, nothing) = follow(straight, walk(-100 to 0, -100 to 200, from = along.last!!.time), along)
+        assertEquals(Where.BEFORE, left.where)
+        assertTrue(left.wayBack == null && nothing.isEmpty())
+        assertNull(liveBuzz(along, left, nothing))
+        assertTrue("so another is found", LiveNow("", straight, left).needsReroute)
+
+        val (on, reached) = follow(straight, walk(-100 to 0, 100 to 0, from = along.last!!.time), along)
+        assertEquals(Where.ON, on.where)
+        assertNull(on.wayBack)
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), reached.kinds())
+    }
+
+    @Test
+    fun aWayToTheRouteIsMostlyAlongTrails() {
+        fun off(vararg xy: Pair<Int, Int>) = way(*xy).map { it.copy(onTrail = false) }
+        val before = LiveProgress()
+        fun found(metres: Int, progress: LiveProgress = before) =
+            straight.autoWayBack(at(-300.0, 100.0 + metres), off(-300 to 100 + metres, -300 to 100) + way(-300 to 100, -300 to 0, 0 to 0), progress, 25.0)
+        assertTrue(found(55) != null)
+        assertNull("too far off trail", found(70))
+        assertTrue("the limit is only before reaching it", found(70, before.copy(where = Where.OFF)) != null)
+        assertNull("straight across country", straight.autoWayBack(at(-300.0, 0.0), off(-300 to 0, 0 to 0), before.copy(where = Where.OFF), 25.0))
+        assertNull("about to join it", straight.autoWayBack(at(300.0, 20.0), off(300 to 20, 0 to 0), before, 25.0))
+        // Wherever it first gets to the route, as it can be joined anywhere. Only that far counts.
+        val middle = straight.autoWayBack(at(400.0, 100.0), way(400 to 100, 400 to -20) + off(400 to -20, 0 to -20, 0 to 0), before, 25.0)!!
+        assertEquals(400.0, middle.rejoinAt, 2.0)
+        assertEquals(100.0, middle.line.length, 2.0)
+    }
+
+    @Test
+    fun distanceLeftIncludesTheWayBack() {
+        fun left(progress: LiveProgress, x: Double, y: Double, usable: Boolean = true) =
+            LiveNow("", straight, progress).status(at(x, y), usable)
         val off = LiveProgress(where = Where.OFF, along = 300.0)
-        assertEquals(100.0, left(off, 600.0, 100.0, include = false).distance!!, 2.0)
         // To where it was left, then the rest.
         assertEquals(Math.hypot(300.0, 100.0) + 700, left(off, 600.0, 100.0).distance!!, 2.0)
         assertTrue(left(off, 600.0, 100.0).estimated)
@@ -355,7 +433,10 @@ class LiveRouteTest {
         assertEquals(300.0 + 500, left(back, 400.0, 200.0).distance!!, 2.0)
         assertFalse(left(back, 400.0, 200.0).estimated)
         assertEquals("the other way", 300.0 + 500, left(back.copy(direction = -1), 400.0, 200.0).distance!!, 2.0)
-        assertEquals(50.0 + 800, left(LiveProgress(), 200.0, 50.0).distance!!, 2.0)
+        assertEquals("to its start", Math.hypot(200.0, 100.0) + 1000, left(LiveProgress(), 200.0, 100.0).distance!!, 2.0)
+        assertEquals("about to join it", 40.0 + 800, left(LiveProgress(), 200.0, 40.0).distance!!, 2.0)
+        val loop = route(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0)
+        assertEquals("at the start of a loop, not its end", 2000.0, LiveNow("", loop).status(at(0.0, 1.0), usable = true).distance!!, 5.0)
         assertEquals(700.0, left(off.copy(where = Where.ON), 300.0, 0.0).distance!!, 2.0)
         // Already clearly off, though the last batch said otherwise.
         val arrived = LiveProgress(where = Where.ON, along = straight.line.length, arrived = true)
@@ -370,7 +451,7 @@ class LiveRouteTest {
         val checked = back.copy(last = CheckedPosition(at(400.0, 200.0), 8.0, 0))
         assertEquals(300.0 + 500, left(checked, 500.0, 0.0, usable = false).distance!!, 2.0)
         assertNull(left(back, 500.0, 0.0, usable = false).distance)
-        assertNull("waiting for GPS", LiveNow("", straight, off).status(null, usable = false, includeWayBack = true).distance)
+        assertNull("waiting for GPS", LiveNow("", straight, off).status(null, usable = false).distance)
     }
 
     @Test
@@ -400,6 +481,55 @@ class LiveRouteTest {
         assertEquals("only leaving matters by the end", Buzz.OFF, buzz(LiveProgress(), 0 to 0, 300 to 0, 300 to 100))
         val off = follow(straight, walk(300 to 0, 300 to 100, from = on.last!!.time), on).first
         assertEquals(Buzz.ON, buzz(off, 300 to 100, 300 to 0, 340 to 0))
+    }
+
+    /**
+     * 30 minutes standing still. GPS drifts slowly from where they are, rather than jumping
+     * about it: [accuracy] is the 68% radius, and the drift changes over about a minute.
+     */
+    private fun parked(x: Double, accuracy: Double, seed: Long): List<CheckedPosition> {
+        val random = Random(seed)
+        val spread = accuracy / 1.51
+        val keep = exp(-2.0 / 60)
+        val change = spread * sqrt(1 - keep * keep)
+        var dx = random.nextGaussian() * spread
+        var dy = random.nextGaussian() * spread
+        return List(900) { i ->
+            dx = dx * keep + random.nextGaussian() * change
+            dy = dy * keep + random.nextGaussian() * change
+            CheckedPosition(at(x + dx, dy), accuracy, (i + 1) * 2_000L)
+        }
+    }
+
+    @Test
+    fun oneWrongPositionAheadIsNotTurningBack() {
+        val start = stay(0, 0, 14, 0).map { it.copy(accuracy = 20.0) }
+        val ahead = CheckedPosition(at(36.0, 0.0), 20.0, 16_000)
+        val (_, events) = follow(straight, start + ahead + stay(0, 0, 60, 16_000).map { it.copy(accuracy = 20.0) })
+        assertEquals(listOf(LiveEvent.REACHED_ROUTE), events.kinds())
+        val poor = ahead.copy(accuracy = 45.0)
+        val (_, then) = follow(straight, stay(0, 0, 14, 0) + poor.copy(at = at(45.0, 0.0)) + stay(0, 0, 60, 16_000))
+        assertEquals("even once GPS is good again", listOf(LiveEvent.REACHED_ROUTE), then.kinds())
+    }
+
+    @Test
+    fun standingStillGoesNowhere() {
+        val wrong = setOf(LiveEvent.CHANGED_COURSE, LiveEvent.BACK_ON_COURSE, LiveEvent.ARRIVED)
+        for (length in listOf(40, 3_000)) for (x in listOf(0.0, length / 2.0)) for (accuracy in listOf(10.0, 20.0, 45.0)) for (seed in 1L..10L) {
+            // Part way along a tiny route, it's too close to the end to tell.
+            if (length == 40 && x > 0) continue
+            val (_, events) = follow(route(0 to 0, length to 0), parked(x, accuracy, seed))
+            assertEquals("$length m route at $x, accuracy $accuracy, seed $seed", emptyList<LiveEvent>(), events.map { it.event }.filter { it in wrong })
+        }
+    }
+
+    @Test
+    fun turningBackIsStillNoticedWithWorseGps() {
+        for ((accuracy, within) in listOf(5.0 to 60, 20.0 to 120)) {
+            val there = walk(0 to 0, 400 to 0).map { it.copy(accuracy = accuracy) }
+            val back = walk(400 to 0, 400 - within to 0, from = there.last().time).map { it.copy(accuracy = accuracy) }
+            assertEquals("accuracy $accuracy", listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), follow(straight, there + back).second.kinds())
+        }
     }
 
     @Test
@@ -435,7 +565,7 @@ class LiveRouteTest {
     @Test
     fun aShortRouteCanBeFinishedBackwards() {
         val short = route(0 to 0, 34 to 0)
-        val (there, events) = follow(short, stay(34, 0, 20, 0) + walk(34 to 0, 0 to 0, from = 20_000))
+        val (there, events) = follow(short, stay(34, 0, 20, 0) + walk(34 to 0, 0 to 0, from = 20_000) + stay(0, 0, 14, 46_000))
         assertEquals(listOf(LiveEvent.REACHED_ROUTE, LiveEvent.CHANGED_COURSE), events.kinds())
         assertEquals(listOf(LiveEvent.ARRIVED), follow(short, stay(0, 0, 130, there.last!!.time), there).second.kinds())
     }

@@ -52,17 +52,17 @@ class RecordingControls(
     private fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = showMessage.value(text, duration)
 
     fun askForPreciseLocation(what: String = "Recording a track") {
-        show("$what need${if (what == "Alerts") "" else "s"} precise location. Allow it, then try again.")
+        show("$what need${if (what == "Proximity alerts") "" else "s"} precise location. Allow it, then try again.")
         requestLocationPermission.value()
     }
 
     /** Turns every Alert on or off, asking for precise location first if they need it. */
     fun setAlertsOn(on: Boolean) {
-        if (on && !hasPreciseLocation()) return askForPreciseLocation("Alerts")
+        if (on && !hasPreciseLocation()) return askForPreciseLocation("Proximity alerts")
         if (on) askToNotify()
         LiveChecks.setAlertsOn(on)
         if (on && !context.getSystemService(LocationManager::class.java).isLocationEnabled) {
-            show("Alerts are on. Device location is off: turn it on for them to work.", SnackbarDuration.Long)
+            show("Proximity alerts are on. Device location is off: turn it on for them to work.", SnackbarDuration.Long)
         }
     }
 

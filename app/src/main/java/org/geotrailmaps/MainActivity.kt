@@ -279,7 +279,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     }
 
     when {
-        showSettings -> SettingsScreen(app.settings, onBack = { showSettings = false })
+        showSettings -> SettingsScreen(app.settings, requestLocationPermission, onBack = { showSettings = false })
         showTracks -> TracksScreen(
             library = app.library,
             settings = app.settings,

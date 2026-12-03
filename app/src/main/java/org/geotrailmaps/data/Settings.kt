@@ -161,24 +161,6 @@ class Settings(context: Context) {
         _routeMargin.value = value
     }
 
-    private val _includeWayBack = MutableStateFlow(prefs.getBoolean("includeWayBack", false))
-    /** A Live Route's distance left always includes getting (back) to it. */
-    val includeWayBack: StateFlow<Boolean> = _includeWayBack
-
-    fun setIncludeWayBack(value: Boolean) {
-        prefs.edit { putBoolean("includeWayBack", value) }
-        _includeWayBack.value = value
-    }
-
-    private val _autoReroute = MutableStateFlow(prefs.getBoolean("autoReroute", false))
-    /** Looking at the map while off a Live Route finds a way to its next Stop. */
-    val autoReroute: StateFlow<Boolean> = _autoReroute
-
-    fun setAutoReroute(value: Boolean) {
-        prefs.edit { putBoolean("autoReroute", value) }
-        _autoReroute.value = value
-    }
-
     private val _alertsOn = MutableStateFlow(prefs.getBoolean("alertsOn", false))
     /** The main switch for every Alert. */
     val alertsOn: StateFlow<Boolean> = _alertsOn
@@ -195,6 +177,16 @@ class Settings(context: Context) {
     fun setAlertsOnlyDuring(value: Boolean) {
         prefs.edit { putBoolean("alertsOnlyDuring", value) }
         _alertsOnlyDuring.value = value
+    }
+
+    private val _alertsOffMaps = MutableStateFlow(prefs.getStringSet("alertsOffMaps", null).orEmpty().toSet())
+    /** Maps whose own Alerts are all off, whatever each one's switch says. */
+    val alertsOffMaps: StateFlow<Set<String>> = _alertsOffMaps
+
+    fun setMapAlertsOn(id: String, on: Boolean) {
+        val off = if (on) _alertsOffMaps.value - id else _alertsOffMaps.value + id
+        prefs.edit { putStringSet("alertsOffMaps", off) }
+        _alertsOffMaps.value = off
     }
 
     /** Whether how Alerts use battery has been explained: see AlertBatteryDialog. */
@@ -222,11 +214,11 @@ class Settings(context: Context) {
 
 const val DEFAULT_MARGIN_M = 25
 
-/** What buzzes, in Settings. [key] is what it's stored under. */
+/** The buzz switches in Settings. [key] is what each is stored under. */
 enum class BuzzSwitch(val key: String, val label: String, val default: Boolean = true) {
-    LIVE_ROUTE("buzzLiveRoute", "Live route"),
-    ALERTS("buzzAlerts", "Alerts"),
-    GPS_LOST("buzzGpsLost", "GPS lost"),
+    LIVE_ROUTE("buzzLiveRoute", "Buzz while navigating"),
+    ALERTS("buzzAlerts", "Buzz for proximity alerts"),
+    GPS_LOST("buzzGpsLost", "Buzz when GPS is lost while navigating"),
     SOUND("buzzSound", "Play a sound with each buzz", default = false),
     ON_SILENT("buzzOnSilent", "Buzz on silent / Do Not Disturb"),
 }
