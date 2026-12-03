@@ -6,6 +6,7 @@ import org.geotrailmaps.geo.PagePoint
 /** A latitude/longitude box, for finding which maps a global feature shows on. */
 data class LatLonBox(val south: Double, val west: Double, val north: Double, val east: Double) {
     fun intersects(o: LatLonBox) = south <= o.north && o.south <= north && west <= o.east && o.west <= east
+    fun union(o: LatLonBox) = LatLonBox(minOf(south, o.south), minOf(west, o.west), maxOf(north, o.north), maxOf(east, o.east))
 
     companion object {
         fun of(points: List<LatLon>): LatLonBox? = if (points.isEmpty()) null else LatLonBox(
@@ -16,15 +17,22 @@ data class LatLonBox(val south: Double, val west: Double, val north: Double, val
 
 /**
  * The box within which features count as near the map: its whole page, margins included, so
- * erring toward showing them. Wider than its Map area (inside the neatline), which is what
+ * erring toward showing them (for an off-map area, its area). Wider than its Map area (inside the neatline), which is what
  * being on the map means. Null without georeferencing.
  */
 fun MapEntry.nearbyBox(): LatLonBox? {
     val g = geo ?: return null
-    val w = pageWidth.toDouble()
-    val h = pageHeight.toDouble()
-    // Corners and edge midpoints: edges can bow a little once projected.
-    val page = listOf(0.0 to 0.0, w / 2 to 0.0, w to 0.0, w to h / 2, w to h, w / 2 to h, 0.0 to h, 0.0 to h / 2)
+    // An off-map area has no page beyond its area (a rectangle on its page), which grows to take in what's added.
+    val (left, top, right, bottom) = if (offMap) {
+        listOf(g.neatline.minOf { it.x }, g.neatline.minOf { it.y }, g.neatline.maxOf { it.x }, g.neatline.maxOf { it.y })
+    } else listOf(0.0, 0.0, pageWidth.toDouble(), pageHeight.toDouble())
+    val mx = (left + right) / 2
+    val my = (top + bottom) / 2
+    // Corners and edge midpoints: edges can bow a little once projected. An off-map area's
+    // edges bow most where they cross the middle of its page (where it was made), which an
+    // area grown to one side doesn't have at its midpoint.
+    val bow = if (offMap) (pageWidth / 2.0).coerceIn(left, right) else mx
+    val page = listOf(left to top, mx to top, bow to top, right to top, right to my, right to bottom, bow to bottom, mx to bottom, left to bottom, left to my)
     return runCatching { LatLonBox.of(page.map { (x, y) -> g.toLatLon(PagePoint(x, y)) }) }.getOrNull()
         ?.takeIf { listOf(it.south, it.west, it.north, it.east).all(Double::isFinite) }
 }

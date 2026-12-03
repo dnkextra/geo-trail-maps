@@ -46,6 +46,7 @@ import org.geotrailmaps.data.LayerKind
 /**
  * Picks a file name, a format and (when there's more than one) which features to download.
  * [onDownload] gets the name without extension, KML or not, and the chosen features in their original order.
+ * With [onDownloadRaw], a track's [org.geotrailmaps.track.RawPositions] are offered too, as "Raw GPS".
  */
 @Composable
 fun ExportDialog(
@@ -57,9 +58,13 @@ fun ExportDialog(
     defaultKml: Boolean = true,
     onDownload: (name: String, kml: Boolean, features: List<Feature>) -> Unit,
     onDismiss: () -> Unit,
+    /** Gets the name without extension. */
+    onDownloadRaw: ((name: String) -> Unit)? = null,
 ) {
     var name by rememberSaveable { mutableStateOf(defaultName) }
-    var kml by rememberSaveable { mutableStateOf(defaultKml) }
+    var format by rememberSaveable { mutableStateOf(if (defaultKml) KML else GPX) }
+    val kml = format == KML
+    val raw = format == RAW && onDownloadRaw != null
     // The ones unticked, so a feature added while this is open (a track being recorded) is included.
     val unticked = remember { mutableStateMapOf<String, Boolean>() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
@@ -75,7 +80,7 @@ fun ExportDialog(
     }
     val picked = features.count { it.id !in unticked }
     fun setAll(items: List<Feature>, on: Boolean) = items.forEach { if (on) unticked.remove(it.id) else unticked[it.id] = true }
-    val fileName = name.trim().replace(Regex("\\.(kml|gpx)$", RegexOption.IGNORE_CASE), "").trim()
+    val fileName = name.trim().replace(Regex("\\.(kml|gpx|csv)$", RegexOption.IGNORE_CASE), "").trim()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -90,23 +95,30 @@ fun ExportDialog(
                             value = name,
                             onValueChange = { name = it },
                             label = { Text("File name") },
-                            suffix = { Text(if (kml) ".kml" else ".gpx") },
+                            suffix = { Text(if (raw) ".csv" else if (kml) ".kml" else ".gpx") },
                             isError = fileName.isEmpty(),
                             supportingText = if (fileName.isEmpty()) ({ Text("Enter a file name") }) else null,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        val formats = listOf(KML to "KML", GPX to "GPX") + if (onDownloadRaw != null) listOf(RAW to "Raw GPS") else emptyList()
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            listOf(true to "KML", false to "GPX").forEachIndexed { i, (isKml, label) ->
+                            formats.forEachIndexed { i, (f, label) ->
                                 SegmentedButton(
-                                    selected = kml == isKml,
-                                    onClick = { kml = isKml },
-                                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                                    selected = format == f || f == GPX && format == RAW && !raw,
+                                    onClick = { format = f },
+                                    shape = SegmentedButtonDefaults.itemShape(i, formats.size),
+                                    // No check mark: three labels have to fit on a small phone.
+                                    icon = {},
                                 ) { Text(label, maxLines = 1) }
                             }
                         }
-                        if (features.size > 1) {
+                        if (raw) Text(
+                            "Every GPS position taken while this track recorded, including those left out of it, with accuracy, speed and bearing (CSV).",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (features.size > 1 && !raw) {
                             HorizontalDivider()
                             CheckRow(toggleState(picked, features.size), onClick = { setAll(features, picked < features.size) }) {
                                 Text("$picked of ${features.size} selected", style = MaterialTheme.typography.bodyMedium)
@@ -114,7 +126,7 @@ fun ExportDialog(
                         }
                     }
                 }
-                if (features.size > 1) for ((id, label, items) in groups) {
+                if (features.size > 1 && !raw) for ((id, label, items) in groups) {
                     val open = expanded[id] ?: (groups.size == 1)
                     item(key = "layer:$id") {
                         val inGroup = items.count { it.id !in unticked }
@@ -147,13 +159,17 @@ fun ExportDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = fileName.isNotEmpty() && picked > 0,
-                onClick = { onDownload(fileName, kml, features.filter { it.id !in unticked }) },
+                enabled = fileName.isNotEmpty() && (raw || picked > 0),
+                onClick = { if (raw) onDownloadRaw?.invoke(fileName) else onDownload(fileName, kml, features.filter { it.id !in unticked }) },
             ) { Text("Download") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+private const val KML = 0
+private const val GPX = 1
+private const val RAW = 2
 
 /** A checkbox and its label as one tap target, read by TalkBack as one checkbox. */
 @Composable

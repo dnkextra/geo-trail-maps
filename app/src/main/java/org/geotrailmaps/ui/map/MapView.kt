@@ -57,7 +57,19 @@ import kotlin.math.roundToInt
  * [screenToView].
  */
 @Stable
-class MapViewport(val pageWidth: Float, val pageHeight: Float) {
+class MapViewport(
+    val pageWidth: Float,
+    val pageHeight: Float,
+    /**
+     * Georeferenced maps: how far from the page's centre the view can go, in page points. The
+     * background map shows beyond the page, so the view goes past its edges freely (to
+     * follow you, navigate or draw off the map) and zooms out until it's this far each way.
+     * Only the map's georeferencing sets a limit: it's fitted to the map, and far away (at
+     * continent scale) it stops making sense. Null for maps without georeferencing: then at
+     * least part of the page stays in view, so the map can't get lost.
+     */
+    val freeReach: Float? = null,
+) {
     var scale by mutableFloatStateOf(1f)
         private set
     var offset by mutableStateOf(Offset.Zero)
@@ -78,7 +90,9 @@ class MapViewport(val pageWidth: Float, val pageHeight: Float) {
 
     private val fitScale get() = min(size.width / pageWidth, visibleHeight / pageHeight)
     // Zooming well out is useful with the background map: it shows where the map sits.
-    private val minScale get() = fitScale * 0.125f
+    private val minScale get() = (fitScale * 0.125f).let { bounded ->
+        freeReach?.let { min(bounded, size.width / (2 * it)) } ?: bounded
+    }
     private val maxScale get() = max(fitScale * 64f, 16f)
 
     /** Page to view coordinates (what the drawing code uses). */
@@ -145,6 +159,17 @@ class MapViewport(val pageWidth: Float, val pageHeight: Float) {
 
     fun panBy(delta: Offset) {
         fitted = false
+        val reach = freeReach
+        if (reach != null) {
+            // The view's centre stays within reach of the page's centre.
+            val o = offset + delta
+            val p = pivot
+            offset = Offset(
+                o.x.coerceIn(p.x - (pageWidth / 2 + reach) * scale, p.x - (pageWidth / 2 - reach) * scale),
+                o.y.coerceIn(p.y - (pageHeight / 2 + reach) * scale, p.y - (pageHeight / 2 - reach) * scale),
+            )
+            return
+        }
         // Keep part of the page in the area between the bars, so the map can't get lost.
         val w = pageWidth * scale
         val h = pageHeight * scale

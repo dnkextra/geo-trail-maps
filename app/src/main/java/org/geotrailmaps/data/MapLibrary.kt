@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.geotrailmaps.geo.GeoPdfParser
 import org.geotrailmaps.geo.GeoReference
+import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.PagePoint
 import org.geotrailmaps.geo.TrailNetwork
@@ -30,6 +31,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
@@ -61,9 +64,87 @@ data class MapEntry(
     val archived: Boolean = false,
     /** Pages in the PDF; only the first is shown. */
     val pageCount: Int = 1,
+    /**
+     * An off-map area: no PDF, just the background map, around where it was made. Its
+     * "page" is a frame [OFF_MAP_SIZE] points square at [OFF_MAP_METERS_PER_POINT], centred
+     * there; its Map area (the neatline) starts small and grows to take in what's added.
+     */
+    val offMap: Boolean = false,
 )
 
 const val NO_BASEMAP = "NONE"
+
+/**
+ * Side of an off-map area's frame, in points. Only the georeferencing is fitted to it: the
+ * view and the area itself can go well past it.
+ */
+const val OFF_MAP_SIZE = 4000
+/** Ground size of a point on an off-map area's frame: 5 m, so the frame is 20 km across. */
+const val OFF_MAP_METERS_PER_POINT = 5.0
+/** A new off-map area reaches this far each way from where it was made. */
+const val OFF_MAP_START_METERS = 500.0
+/** An off-map area grows to keep what's added at least this far inside its edge. */
+const val OFF_MAP_MARGIN_METERS = 200.0
+
+/**
+ * The rectangle on an off-map area's page around [points] (page points), reaching [margin]
+ * points past them, clockwise from the north-west: its neatline. Drawn on the page, where the
+ * neatline lives, so growing it never leaves out what it held.
+ */
+fun areaOutline(points: List<PagePoint>, margin: Double): List<PagePoint> {
+    val left = points.minOf { it.x } - margin
+    val top = points.minOf { it.y } - margin
+    val right = points.maxOf { it.x } + margin
+    val bottom = points.maxOf { it.y } + margin
+    return listOf(PagePoint(left, top), PagePoint(right, top), PagePoint(right, bottom), PagePoint(left, bottom))
+}
+
+/**
+ * Off-map area [geo]'s neatline grown to take in [points] with [OFF_MAP_MARGIN_METERS] around
+ * them (it never shrinks); null if it already does.
+ */
+fun grownOutline(geo: GeoReference, points: List<LatLon>): List<PagePoint>? {
+    val margin = OFF_MAP_MARGIN_METERS / OFF_MAP_METERS_PER_POINT
+    val wanted = points.map(geo::toPage).flatMap { p -> listOf(PagePoint(p.x - margin, p.y - margin), PagePoint(p.x + margin, p.y + margin)) }
+    if (wanted.all(geo::contains)) return null
+    // Points on its edge aren't inside it, so it may already be this.
+    return areaOutline(geo.neatline + wanted, 0.0).takeIf { it != geo.neatline }
+}
+
+/**
+ * A new, unsaved off-map area centred on [center] (see [MapEntry.offMap]): shown with only
+ * the background map. It's kept in the library once [MapLibrary.saveOffMap] saves it.
+ */
+fun offMapEntry(center: LatLon, name: String = "Off-map area"): MapEntry {
+    val half = OFF_MAP_SIZE / 2.0
+    val reach = half * OFF_MAP_METERS_PER_POINT
+    // North-up and square on the ground: each corner is reach north or south, then east or west.
+    fun corner(north: Boolean, east: Boolean, x: Double, y: Double): Pair<LatLon, PagePoint> {
+        val ns = Geodesy.destination(center, if (north) 0.0 else 180.0, reach)
+        return Geodesy.destination(ns, if (east) 90.0 else 270.0, reach) to PagePoint(x, y)
+    }
+    val s = OFF_MAP_SIZE.toDouble()
+    val corners = listOf(corner(true, false, 0.0, 0.0), corner(true, true, s, 0.0), corner(false, true, s, s), corner(false, false, 0.0, s))
+    // The middle too, so the centre is exact.
+    val cps = corners + (center to PagePoint(half, half))
+    val frame = GeoReference(cps, corners.map { it.second }, null)
+    return MapEntry(
+        id = UUID.randomUUID().toString(),
+        name = name,
+        importedAt = System.currentTimeMillis(),
+        fileSize = 0,
+        pageWidth = OFF_MAP_SIZE,
+        pageHeight = OFF_MAP_SIZE,
+        geo = frame.withNeatline(areaOutline(listOf(PagePoint(half, half)), OFF_MAP_START_METERS / OFF_MAP_METERS_PER_POINT)),
+        offMap = true,
+    )
+}
+
+/** The name an off-map area is saved with, e.g. "Off-map area, 3 Dec 2026"; renamed in My Maps like any map. */
+fun offMapName(date: Date, taken: Collection<String>): String {
+    val base = "Off-map area, " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(date)
+    return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in taken }
+}
 
 class ImportException(message: String) : Exception(message)
 
@@ -205,6 +286,41 @@ class MapLibrary(private val context: Context) {
         ok
     }
 
+    /**
+     * Keeps the off-map area [entry] (made by [offMapEntry], not saved yet) in the library,
+     * named for today (see [offMapName]), so what's added to it has a place to live and it
+     * can be opened again from My Maps. Returns the name, or null (and the user is told) if it
+     * couldn't be written. Saving one already saved just returns its name.
+     */
+    fun saveOffMap(entry: MapEntry): String? {
+        get(entry.id)?.let { return it.name }
+        val now = System.currentTimeMillis()
+        val named = entry.copy(name = offMapName(Date(now), _maps.value.map { it.name }.toSet()), importedAt = now)
+        val dir = File(root, named.id)
+        try {
+            dir.mkdirs()
+            writeMeta(named)
+        } catch (e: IOException) {
+            dir.deleteRecursively()
+            _messages.tryEmit("Couldn't save this area. Storage may be full.")
+            return null
+        }
+        _maps.update { (it + named).sortedBy { m -> m.name.lowercase() } }
+        // Anything kept before it was saved (e.g. a layer hidden here) is written now, with it.
+        features[named.id]?.let { saveFeatures(named.id, it) }
+        return named.name
+    }
+
+    /**
+     * Grows off-map area [id] to take in [points] (see [grownOutline]). Main thread only. False
+     * if it couldn't be saved, or it's not a saved off-map area.
+     */
+    fun growOffMap(id: String, points: List<LatLon>): Boolean {
+        val geo = get(id)?.takeIf { it.offMap }?.geo ?: return false
+        val outline = grownOutline(geo, points) ?: return true
+        return update(id) { it.copy(geo = geo.withNeatline(outline)) }
+    }
+
     fun setFolder(id: String, folder: String?) = update(id) { it.copy(folder = folder?.trim()?.ifEmpty { null }) }
 
     fun setArchived(id: String, archived: Boolean) = update(id) { it.copy(archived = archived) }
@@ -226,6 +342,20 @@ class MapLibrary(private val context: Context) {
         }
         _maps.update { list -> list.map { if (it.id == id) entry else it }.sortedBy { it.name.lowercase() } }
         return true
+    }
+
+    /**
+     * Whether feature [id] is in the global layers or on any map; maps not opened since the app
+     * started are checked in their files. Reads storage, so call it off the main thread. True
+     * when unsure (a file that can't be read), so nothing is cleaned up by mistake.
+     */
+    fun isStored(id: String): Boolean {
+        if (_global.value.features.any { it.id == id }) return true
+        return _maps.value.any { m ->
+            features[m.id]?.features?.any { it.id == id }
+                ?: featuresFile(m.id).takeIf { it.exists() }?.let { f -> runCatching { f.readText().contains("\"$id\"") }.getOrDefault(true) }
+                ?: false
+        }
     }
 
     fun delete(id: String) {
@@ -373,6 +503,7 @@ class MapLibrary(private val context: Context) {
             .put("basemap", e.basemap ?: JSONObject.NULL)
             .put("archived", e.archived)
             .put("pageCount", e.pageCount)
+            .apply { if (e.offMap) put("offMap", true) }
         e.geo?.let { g ->
             json.put(
                 "geo",
@@ -411,6 +542,7 @@ class MapLibrary(private val context: Context) {
             basemap = o.optStringOrNull("basemap"),
             archived = o.optBoolean("archived", false),
             pageCount = o.optInt("pageCount", 1),
+            offMap = o.optBoolean("offMap", false),
             geo = geo,
         )
     }

@@ -106,6 +106,7 @@ object TrackRecorder {
      */
     fun init(context: Context, library: Lazy<MapLibrary>) {
         this.library = library
+        RawPositions.init(context)
         val f = File(context.filesDir, "recording.csv")
         file = f
         if (!f.isFile || _state.value.status != Status.IDLE) return
@@ -181,6 +182,10 @@ object TrackRecorder {
         recordingSince = SystemClock.elapsedRealtime()
         _state.value = s
         file?.writeText(log.toString())
+        RawPositions.startSegment()
+        // Now and then, not at startup: the library is loaded by now, and this reads every map's features.
+        val store = library.value
+        cleanupScope.launch(Dispatchers.IO) { RawPositions.removeUnused(id, store::isStored) }
         PausedNotification.cancel(context)
         GpsService.update(context)
         watch(context.applicationContext)
@@ -277,6 +282,7 @@ object TrackRecorder {
         recordingSince = SystemClock.elapsedRealtime()
         _state.value = s.copy(status = Status.RECORDING, resumedAt = now)
         append("RESUME,$now")
+        RawPositions.startSegment()
         PausedNotification.cancel(context)
         GpsService.update(context)
     }
@@ -312,6 +318,7 @@ object TrackRecorder {
         val existing = track.trackId?.let { id -> g.features.find { it.id == id } }
         if (track.points.size < 2) {
             if (track.isNew && existing != null) store.updateGlobal { it.removeFeature(existing.id) }
+            if (track.isNew) track.trackId?.let(RawPositions::delete)
             clearLog()
             return null
         }
@@ -323,6 +330,7 @@ object TrackRecorder {
             // Under its own id if it was new, so a retry after a crash can't add it twice.
             addTrack(track, track.trackId?.takeIf { track.isNew } ?: UUID.randomUUID().toString(), newName)
         }
+        track.trackId?.let { RawPositions.rename(it, saved.id) }
         clearLogAfter(job, context, track, saved.id)
         return saved
     }
@@ -394,19 +402,28 @@ object TrackRecorder {
         withTimeoutOrNull(6_000) { flushPending.first { !it } }
     }
 
-    /** [maxAccuracyM] is the Settings choice ([org.geotrailmaps.data.TrackAccuracy]): less accurate fixes are skipped, null keeps all. */
+    /**
+     * [maxAccuracyM] is the Settings choice ([org.geotrailmaps.data.TrackAccuracy]): less accurate
+     * Positions are skipped, null keeps all. Skipped or not, each goes in [RawPositions].
+     */
     internal fun onLocation(location: Location, maxAccuracyM: Float?) {
         val s = _state.value
         if (s.status != Status.RECORDING) return
         // Held in a batch since before recording (a Live Route keeps GPS on while it's paused).
         if (location.elapsedRealtimeMillis < recordingSince) return
-        if (maxAccuracyM != null && location.hasAccuracy() && location.accuracy > maxAccuracyM) return
+        val kept = addPoint(s, location, maxAccuracyM)
+        s.trackId?.let { RawPositions.append(it, location, kept) }
+    }
+
+    /** Adds [location] to the track if it's accurate enough and far enough from the last point; what became of it, as [RawPositions] notes it. */
+    private fun addPoint(s: State, location: Location, maxAccuracyM: Float?): String {
+        if (maxAccuracyM != null && location.hasAccuracy() && location.accuracy > maxAccuracyM) return RawPositions.INACCURATE
         val p = LatLon(location.latitude, location.longitude)
         val last = s.points.lastOrNull()
         val step = last?.let { Geodesy.distance(it, p) } ?: 0.0
         if (last != null && step < MIN_SPACING_M) {
             gap = false // resumed where it left off: carry on the same segment
-            return // standing still: ignore GPS jitter
+            return RawPositions.TOO_CLOSE // standing still: ignore GPS jitter
         }
         val newSegment = gap && last != null
         gap = false
@@ -422,6 +439,7 @@ object TrackRecorder {
         if (newSegment) append("SEG")
         append("P,${p.lat},${p.lon},${alt ?: ""},${location.time}")
         if (_state.value.points.size - flushedPoints >= FLUSH_POINTS || System.currentTimeMillis() - flushedAt >= FLUSH_MS) flush()
+        return RawPositions.KEPT
     }
 
     /** Ascent with a 3 m dead band, so altitude noise doesn't add up. */

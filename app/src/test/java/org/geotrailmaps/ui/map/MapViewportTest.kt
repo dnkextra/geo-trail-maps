@@ -59,4 +59,27 @@ class MapViewportTest {
         assertEquals(1f, v.scale, 1e-4f) // 800 high in 1000, with the 0.8 margin
         assertTrue(v.shows(100f, 100f) && v.shows(600f, 900f))
     }
+
+    @Test
+    fun aBoundedViewKeepsPartOfThePageInView() {
+        val v = viewport()
+        v.panBy(Offset(-5000f, 0f))
+        assertTrue(v.toScreen(PagePoint(1000.0, 500.0)).x > 0f)
+    }
+
+    @Test
+    fun aFreeViewGoesAsFarAsItsReach() {
+        val v = MapViewport(1000f, 1000f, freeReach = 50_000f).apply { onSizeChanged(IntSize(1000, 1000)) }
+        v.panBy(Offset(-5000f, 0f))
+        assertEquals(5500.0, v.center.x, 0.5)
+        v.panBy(Offset(-1_000_000f, 0f))
+        assertEquals(50_500.0, v.center.x, 0.5)
+    }
+
+    @Test
+    fun aFreeViewZoomsOutToShowItsReach() {
+        val v = MapViewport(1000f, 1000f, freeReach = 50_000f).apply { onSizeChanged(IntSize(1000, 1000)) }
+        v.zoomBy(0.0001f, Offset(500f, 500f))
+        assertEquals(0.01f, v.scale, 1e-6f) // 100,000 points across 1000 pixels
+    }
 }

@@ -202,7 +202,8 @@ fun LiveRoute.rerouted(way: List<RoutePart>, progress: LiveProgress, margin: Dou
     val from = rejoin ?: limit
     val route = copy(parts = head.filter { it.points.size >= 2 } + partsFrom(from))
     val shift = route.line.length - (line.length - from)
-    return route.copy(stopsAlong = stopsAlong.map { a -> a?.let { maxOf(0.0, it - from + shift) } }) to
+    val ahead = stopsAlong.mapIndexed { i, a -> a?.takeIf { i >= progress.next }?.let { maxOf(0.0, it - from + shift) } }
+    return route.copy(stopsAlong = ahead) to
         LiveProgress(next = progress.next, off = false, last = progress.last)
 }
 

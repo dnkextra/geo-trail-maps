@@ -13,10 +13,11 @@ import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureExport
 import org.geotrailmaps.data.FeatureLayer
+import org.geotrailmaps.track.RawPositions
 import java.io.File
 import java.io.IOException
 
-/** A KML or GPX file written to the app's cache, ready to save or share. */
+/** A KML, GPX or CSV file written to the app's cache, ready to save or share. */
 class ExportedFile(val file: File, val mimeType: String)
 
 /** What became of an export: saved to Downloads under [savedAs], or null if only sharing is possible. */
@@ -26,21 +27,33 @@ class ExportResult(val export: ExportedFile, val savedAs: String?)
  * Writes [features] as KML or GPX and saves a copy in Downloads.
  * Null if the file couldn't be written at all; [ExportResult.savedAs] is null if only Downloads failed.
  */
-suspend fun exportFeatures(context: Context, name: String, features: List<Feature>, layers: List<FeatureLayer>, kml: Boolean): ExportResult? =
+suspend fun exportFeatures(context: Context, name: String, features: List<Feature>, layers: List<FeatureLayer>, kml: Boolean): ExportResult? {
+    // Pasted characters XML doesn't allow would make the file invalid.
+    val title = name.filterNot { it.isISOControl() || it == '\uFFFE' || it == '\uFFFF' }
+    return export(context, name, if (kml) "kml" else "gpx", if (kml) "application/vnd.google-earth.kml+xml" else "application/gpx+xml") { file ->
+        file.writeText(if (kml) FeatureExport.kml(title, features, layers) else FeatureExport.gpx(title, features))
+    }
+}
+
+/** Writes a copy of track [trackId]'s [RawPositions] as CSV and saves it in Downloads, as [exportFeatures]. */
+suspend fun exportRawPositions(context: Context, name: String, trackId: String): ExportResult? =
+    export(context, name, "csv", "text/csv") { file ->
+        (RawPositions.file(trackId) ?: throw IOException("No raw positions")).copyTo(file, overwrite = true)
+    }
+
+private suspend fun export(context: Context, name: String, extension: String, mimeType: String, write: (File) -> Unit): ExportResult? =
     withContext(Dispatchers.IO) {
         // Two exports with one name share the cache file: one at a time, so neither copies the other's half-written file.
         exportLock.withLock {
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val file = File(dir, "${fileNameFor(name)}.${if (kml) "kml" else "gpx"}")
-            // Pasted characters XML doesn't allow would make the file invalid.
-            val title = name.filterNot { it.isISOControl() || it == '\uFFFE' || it == '\uFFFF' }
+            val file = File(dir, "${fileNameFor(name)}.$extension")
             try {
-                file.writeText(if (kml) FeatureExport.kml(title, features, layers) else FeatureExport.gpx(title, features))
+                write(file)
             } catch (e: Exception) {
                 file.delete()
                 return@withContext null
             }
-            val export = ExportedFile(file, if (kml) "application/vnd.google-earth.kml+xml" else "application/gpx+xml")
+            val export = ExportedFile(file, mimeType)
             ExportResult(export, saveToDownloads(context, export))
         }
     }
@@ -104,8 +117,14 @@ private fun saveToDownloads(context: Context, export: ExportedFile): String? {
 suspend fun exportAndShare(
     context: Context, name: String, features: List<Feature>, layers: List<FeatureLayer>, kml: Boolean,
     offerShare: suspend (String) -> Boolean,
-): Boolean {
-    val result = exportFeatures(context, name, features, layers, kml) ?: return false
+): Boolean = share(context, exportFeatures(context, name, features, layers, kml), offerShare)
+
+/** As [exportAndShare], for track [trackId]'s [RawPositions]. */
+suspend fun exportRawPositionsAndShare(context: Context, name: String, trackId: String, offerShare: suspend (String) -> Boolean): Boolean =
+    share(context, exportRawPositions(context, name, trackId), offerShare)
+
+private suspend fun share(context: Context, result: ExportResult?, offerShare: suspend (String) -> Boolean): Boolean {
+    if (result == null) return false
     if (result.savedAs == null || offerShare("Saved ${result.savedAs} to Downloads")) shareExport(context, result.export)
     return true
 }

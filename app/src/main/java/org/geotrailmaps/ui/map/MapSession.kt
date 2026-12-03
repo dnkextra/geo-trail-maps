@@ -19,6 +19,8 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.NO_BASEMAP
 import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.nearbyBox
+import org.geotrailmaps.data.LatLonBox
+import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.data.overlaps
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.render.BasemapSource
@@ -43,8 +45,17 @@ import kotlin.math.sqrt
 
 /** Everything that lives while one map is open: renderer, view state and features. */
 class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
-    private val renderer = library.pdfRenderer(entry.id)
-    val viewport = MapViewport(renderer.width.toFloat(), renderer.height.toFloat())
+    /** Null for an off-map area, which has no PDF: only the background map is drawn. */
+    private val renderer = if (entry.offMap) null else library.pdfRenderer(entry.id)
+    private val pageWidth = renderer?.width?.toFloat() ?: entry.pageWidth.toFloat()
+    private val pageHeight = renderer?.height?.toFloat() ?: entry.pageHeight.toFloat()
+    /** How far the view can go from the page's centre (see [MapViewport.freeReach]); null without georeferencing. */
+    private val reachPoints: Float? = entry.geo?.let { g ->
+        val c = PagePoint(pageWidth / 2.0, pageHeight / 2.0)
+        val metersPer100 = runCatching { Geodesy.distance(g.toLatLon(c), g.toLatLon(PagePoint(c.x + 100, c.y))) }.getOrNull()
+        metersPer100?.takeIf { it.isFinite() && it > 0 }?.let { (FREE_REACH_METERS / metersPer100 * 100).toFloat() }
+    }
+    val viewport = MapViewport(pageWidth, pageHeight, freeReach = reachPoints)
 
     var base by mutableStateOf<RenderedRegion?>(null)
         private set
@@ -53,10 +64,10 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      * moment for a large map); null once it is, or when the map has none yet.
      */
     var preview by mutableStateOf(
-        library.loadPreview(entry.id)?.let { RenderedRegion(it, 0f, 0f, it.width / renderer.width.toFloat()) },
+        renderer?.let { library.loadPreview(entry.id) }?.let { RenderedRegion(it, 0f, 0f, it.width / pageWidth) },
     )
         private set
-    val tiles = PageTiles(renderer.width.toFloat(), renderer.height.toFloat())
+    val tiles = PageTiles(pageWidth, pageHeight)
     /** Changes whenever a tile or paper-free image arrives, so the map redraws. */
     var imagesVersion by mutableIntStateOf(0)
         private set
@@ -73,7 +84,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** False (and nothing changes) if it couldn't be saved. */
     fun setBasemap(source: BasemapSource?): Boolean {
         val choice = source?.id ?: NO_BASEMAP
-        return library.setBasemap(entry.id, choice).also { if (it) basemapChoice = choice }
+        // An off-map area not named yet isn't in the library: kept here until it's saved.
+        val unsaved = entry.offMap && library.get(entry.id) == null
+        return (unsaved || library.setBasemap(entry.id, choice)).also { if (it) basemapChoice = choice }
     }
 
     /**
@@ -87,9 +100,43 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     private var local by mutableStateOf(library.loadFeatures(entry.id))
     /** All the global layers; kept current by [followGlobal] while the map is open. */
     private var global by mutableStateOf(library.global.value)
-    val nearbyBox = entry.nearbyBox()
+    /** See [nearbyBox]; an off-map area's grows as things are added to it. */
+    var nearbyBox by mutableStateOf(entry.nearbyBox())
+        private set
+
+    /**
+     * Everywhere the view can go (see [reachPoints]): global features here are drawn and used
+     * past the map's edge, so the map carries on seamlessly. Null without georeferencing.
+     */
+    private val reachBox: LatLonBox? = entry.geo?.let { g ->
+        val r = reachPoints?.toDouble() ?: return@let null
+        val cx = pageWidth / 2.0
+        val cy = pageHeight / 2.0
+        // Edge midpoints too: the reach is a square on the page, a little curved on the ground.
+        val pts = listOf(-1 to -1, 0 to -1, 1 to -1, 1 to 0, 1 to 1, 0 to 1, -1 to 1, -1 to 0)
+            .map { (dx, dy) -> g.toLatLon(PagePoint(cx + dx * r, cy + dy * r)) }
+        runCatching { LatLonBox.of(pts) }.getOrNull()?.takeIf { b -> listOf(b.south, b.west, b.north, b.east).all(Double::isFinite) }
+    }?.let { it.union(nearbyBox ?: it) }
 
     suspend fun followGlobal(): Nothing = library.global.collect { global = it }
+
+    /**
+     * An off-map area grows to take in its own features, and the track being recorded while
+     * it's open, with some room around them. Runs while it's open; a no-op for maps.
+     */
+    suspend fun growArea() {
+        if (!entry.offMap) return
+        // Only the points recorded while it's open (by their fix times): a track already going
+        // when it opened, or one continued here, would stretch it over everywhere it went before.
+        val openedAt = System.currentTimeMillis()
+        fun recordedHere(t: LiveTrack) = t.points.filterIndexed { i, _ -> (t.track.times.getOrNull(i) ?: 0) >= openedAt }
+        snapshotFlow { local.features.flatMap { it.points } + liveTrack?.let(::recordedHere).orEmpty() }
+            .collect { points ->
+                if (points.isEmpty()) return@collect
+                // Only once it's saved: until then it has nothing of its own.
+                if (library.growOffMap(entry.id, points)) nearbyBox = library.get(entry.id)?.nearbyBox() ?: nearbyBox
+            }
+    }
 
     /** Keeps [geometry] to the features on this map, however they leave it. Runs while the map is open. */
     suspend fun pruneGeometry() {
@@ -103,7 +150,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      */
     var liveTrack by mutableStateOf<LiveTrack?>(null)
 
-    private val globalOverlapping by derivedStateOf { global.features.filter { overlaps(it, nearbyBox) } }
+    private val globalOverlapping by derivedStateOf { global.features.filter { overlaps(it, reachBox ?: nearbyBox) } }
 
     /** The global layers and features that overlap this map, and the track being recorded. */
     private val globalHere by derivedStateOf {
@@ -153,8 +200,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Whole page at a resolution that fits comfortably in memory (about 24 MB). */
     suspend fun renderBase() {
-        val w = renderer.width.toFloat()
-        val h = renderer.height.toFloat()
+        val renderer = renderer ?: return
+        val w = pageWidth
+        val h = pageHeight
         val scale = min(3000f / max(w, h), sqrt(6_000_000f / (w * h)))
         val bitmap = renderer.render(0f, 0f, scale, (w * scale).roundToInt(), (h * scale).roundToInt()) ?: return
         base = RenderedRegion(bitmap, 0f, 0f, scale)
@@ -206,7 +254,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
                 val tile = wanted.firstOrNull { t -> tiles[t].let { it == null || (colors != null && it.keyed == null) } } ?: break
                 val region = tiles[tile] ?: run {
                     val (w, h) = tiles.pixelSize(tile)
-                    val bitmap = renderer.render(tile.left, tile.top, tile.scale, w, h) ?: return // closed
+                    val bitmap = renderer?.render(tile.left, tile.top, tile.scale, w, h) ?: return // closed, or no PDF
                     RenderedRegion(bitmap, tile.left, tile.top, tile.scale)
                 }
                 val done = if (colors != null && region.keyed == null) {
@@ -387,7 +435,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** The lines in the PDF that can be picked as trails, read the first time they're needed. */
     suspend fun mapLines(): MapLines {
         mapLines?.let { return it }
-        val geo = entry.geo ?: return MapLines(emptyList()) { false }
+        val geo = entry.geo?.takeIf { renderer != null } ?: return MapLines(emptyList()) { false }
         return withContext(Dispatchers.IO) {
             val all = runCatching { PdfLayerLines.readAll(PdfFile.open(library.pdfFile(entry.id))) }.getOrDefault(emptyList())
             MapLines(all, geo::contains)
@@ -419,7 +467,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         trailCache.pdfTrails ?: withContext(Dispatchers.IO) { readPdfTrails() }.also { trailCache.pdfTrails = it }
 
     private fun readPdfTrails(): List<List<LatLon>> {
-        val geo = entry.geo ?: return emptyList()
+        val geo = entry.geo?.takeIf { renderer != null } ?: return emptyList()
         return runCatching { PdfLayerLines.read(PdfFile.open(library.pdfFile(entry.id)), Trails::looksLikeTrails) }.getOrDefault(emptyList())
             .filter { line -> line.any(geo::contains) } // not a legend's sample line
             .map { line -> line.map(geo::toLatLon) }
@@ -447,10 +495,16 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     override fun close() {
-        renderer.close()
+        renderer?.close()
         tiles.clear()
     }
 }
+
+/**
+ * How far past a map the view can go, and global features show: the map's georeferencing is
+ * fitted to it, and at continent scale it stops making sense.
+ */
+private const val FREE_REACH_METERS = 1_500_000.0
 
 /** The points so far of the track being recorded into the stored track [id]. */
 data class LiveTrack(val id: String, val points: List<org.geotrailmaps.geo.LatLon>, val track: org.geotrailmaps.data.TrackData)

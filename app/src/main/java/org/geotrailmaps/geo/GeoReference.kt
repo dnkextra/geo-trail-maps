@@ -33,6 +33,9 @@ class GeoReference(
     )
     private val toGroundTransform = toPageTransform.inverse()
 
+    /** The same georeferencing with another map area (an off-map area's grows). */
+    fun withNeatline(outline: List<PagePoint>) = GeoReference(controlPoints, outline, crsName)
+
     fun toPage(p: LatLon): PagePoint = projection.forward(p).let { toPageTransform.map(it.x, it.y) }
 
     fun toLatLon(p: PagePoint): LatLon = toGroundTransform.map(p.x, p.y).let { projection.inverse(it) }

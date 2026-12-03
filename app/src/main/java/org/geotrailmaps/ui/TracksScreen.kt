@@ -47,6 +47,7 @@ import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Units
+import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
 import android.location.Location
 import org.geotrailmaps.ui.map.ActivityBar
@@ -286,6 +287,7 @@ fun TracksScreen(
         val layer = global.layers.firstOrNull { it.id == track?.layerId }
         // Deleted meanwhile: nothing to show.
         if (track == null || layer == null) return@let
+        val hasRaw = remember(id) { RawPositions.exists(id) }
         ExportDialog(
             defaultName = track.name,
             features = listOf(track),
@@ -305,6 +307,16 @@ fun TracksScreen(
                 }
             },
             onDismiss = { exportingTrack = null },
+            onDownloadRaw = if (hasRaw) ({ name ->
+                exportingTrack = null
+                scope.launch {
+                    val written = exportRawPositionsAndShare(context, name, id) { text ->
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(text, "Share", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed
+                    }
+                    if (!written) show("Couldn't export the raw GPS positions of \"${track.name}\". Storage may be full.")
+                }
+            }) else null,
         )
     }
 

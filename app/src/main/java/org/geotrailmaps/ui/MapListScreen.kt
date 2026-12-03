@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Timeline
@@ -42,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -88,6 +90,8 @@ fun MapListScreen(
     importing: Boolean,
     snackbar: SnackbarHostState,
     onImport: () -> Unit,
+    /** Opens the background map alone, around where you are, for places no map covers. */
+    onOffMap: () -> Unit,
     onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
@@ -152,6 +156,7 @@ fun MapListScreen(
                             }
                         }
                         IconButton(onClick = onAlerts) { Icon(Icons.Filled.Notifications, "Proximity alerts") }
+                        IconButton(onClick = onOffMap) { Icon(Icons.Filled.Public, "New off-map area") }
                         IconButton(onClick = onTracks) { Icon(Icons.Filled.Timeline, "Tracks") }
                         IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings") }
                     },
@@ -183,6 +188,16 @@ fun MapListScreen(
                     "Import a geospatial PDF map, or open one from your files, email or browser with this app.",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                OutlinedButton(onClick = onOffMap, modifier = Modifier.padding(top = 24.dp)) {
+                    Icon(Icons.Filled.Public, null, Modifier.padding(end = 8.dp))
+                    Text("Off-map area")
+                }
+                Text(
+                    "No map for where you are? Use the background map alone.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -310,9 +325,14 @@ fun MapListScreen(
 /** The recording, paused or not; tapping it opens Tracks, where it can be paused, resumed or stopped. */
 private fun statusText(map: MapEntry, me: LatLon?, units: Units): String {
     val geo = map.geo ?: return "No location information"
-    if (me == null) return geo.crsName ?: "Georeferenced"
+    if (me == null) return if (map.offMap) "Off-map area" else geo.crsName ?: "Georeferenced"
     val d = geo.distanceFromMap(me)
-    return if (d == 0.0) "You are on this map" else "${Formats.distance(d, units)} away"
+    val where = when {
+        d > 0.0 -> "${Formats.distance(d, units)} away"
+        map.offMap -> "You are in this area"
+        else -> "You are on this map"
+    }
+    return if (map.offMap) "Off-map area · $where" else where
 }
 
 /**
@@ -350,7 +370,7 @@ private fun MapRow(
                 contentAlignment = Alignment.Center,
             ) {
                 image?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                    ?: Icon(Icons.Filled.Map, null)
+                    ?: Icon(if (map.offMap) Icons.Filled.Public else Icons.Filled.Map, null)
             }
         },
         headlineContent = { Text(map.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
@@ -361,7 +381,8 @@ private fun MapRow(
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     if (!map.archived) DropdownMenuItem(text = { Text("Move to folder…") }, onClick = { menu = false; onMove() })
-                    DropdownMenuItem(text = { Text("Export PDF…") }, onClick = { menu = false; onSavePdf() })
+                    // An off-map area has no PDF.
+                    if (!map.offMap) DropdownMenuItem(text = { Text("Export PDF…") }, onClick = { menu = false; onSavePdf() })
                     DropdownMenuItem(
                         text = { Text(if (map.archived) "Unarchive" else "Archive") },
                         onClick = { menu = false; onToggleArchived() },

@@ -21,6 +21,9 @@ val signingCreds: Map<String, String> = File(signingDir, "credentials.env")
     ?.associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
     .orEmpty()
 
+val releaseVersionCode = providers.gradleProperty("geoTrailMaps.releaseVersionCode")
+val releaseVersionName = providers.gradleProperty("geoTrailMaps.releaseVersionName")
+
 android {
     namespace = "org.geotrailmaps"
     compileSdk = 37
@@ -29,8 +32,8 @@ android {
         applicationId = "org.geotrailmaps"
         minSdk = 33
         targetSdk = 37
-        versionCode = 33
-        versionName = "0.9.16"
+        versionCode = releaseVersionCode.map { it.toInt() }.getOrElse(34)
+        versionName = releaseVersionName.getOrElse("0.9.17")
     }
 
     signingConfigs {

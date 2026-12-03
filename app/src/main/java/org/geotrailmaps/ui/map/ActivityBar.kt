@@ -13,6 +13,7 @@ import org.geotrailmaps.data.Units
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.RecentEvent
+import org.geotrailmaps.live.status
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.RenameDialog
 
@@ -55,7 +56,7 @@ fun ActivityBar(
 
 /**
  * The Live Route's details, while [open], wherever they're opened from. [onShow] shows a recent
- * event on the map; null where there's no map.
+ * event on the map; null where there's no map. [beforeSave]: as for [SaveRouteDialog].
  */
 @Composable
 fun LiveRouteDetails(
@@ -65,6 +66,7 @@ fun LiveRouteDetails(
     units: Units,
     onShow: ((RecentEvent) -> Unit)?,
     onDismiss: () -> Unit,
+    beforeSave: () -> Boolean = { true },
 ) {
     val live by LiveChecks.live.collectAsState()
     val recent by LiveChecks.recent.collectAsState()
@@ -93,12 +95,12 @@ fun LiveRouteDetails(
             onDismiss = onDismiss,
         )
     }
-    saving?.let { route -> SaveRouteDialog(route, library, controls) { saving = null } }
+    saving?.let { route -> SaveRouteDialog(route, library, controls, beforeSave) { saving = null } }
 }
 
-/** Names [route], then saves it in Saved routes: before Start or after. */
+/** Names [route], then saves it in Saved routes: before Start or after. Nothing is saved if [beforeSave] is false. */
 @Composable
-fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingControls, onDone: () -> Unit) {
+fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingControls, beforeSave: () -> Boolean = { true }, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     RenameDialog(
         title = "Save route",
@@ -106,6 +108,7 @@ fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingCo
         confirm = "Save",
         onRename = { name ->
             onDone()
+            if (!beforeSave()) return@RenameDialog
             val (line, saved) = saveAsLine(library, route, name)
             scope.launch { if (saved.await()) controls.show("Saved \"${line.name}\" in Saved routes.") }
         },

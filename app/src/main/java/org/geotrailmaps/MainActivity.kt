@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import org.geotrailmaps.data.ImportException
 import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
+import org.geotrailmaps.data.offMapEntry
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.LatLon
@@ -65,6 +66,7 @@ import org.geotrailmaps.ui.map.rememberRecordingControls
 import org.geotrailmaps.ui.map.defaultRouteName
 import org.geotrailmaps.ui.RenameDialog
 import org.geotrailmaps.live.LiveNow
+import org.geotrailmaps.ui.map.STALE_FIX_SECONDS
 import org.geotrailmaps.ui.theme.AppTheme
 
 class App : Application() {
@@ -182,6 +184,11 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     var focus by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showTracks by rememberSaveable { mutableStateOf(false) }
+    /**
+     * An off-map area opened from My Maps and not named yet: open while [openMapId] is its id.
+     * It's in the library once something is added to it.
+     */
+    var offMap by remember { mutableStateOf<MapEntry?>(null) }
     LaunchedEffect(Unit) {
         app.library.takeStartupNotice()?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         if (TrackRecorder.takeRecoveredFlag()) {
@@ -274,7 +281,12 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     val location by app.tracker.location.collectAsState()
     val units by app.settings.units.collectAsState()
     val mapSort by app.settings.mapSort.collectAsState()
-    val openEntry = maps.find { it.id == openMapId }
+    val openEntry = maps.find { it.id == openMapId } ?: offMap?.takeIf { it.id == openMapId }
+    // Left without being named: nothing was added, so there's nothing to keep.
+    LaunchedEffect(openMapId) { if (offMap?.id != openMapId) offMap = null }
+
+    /** Set by the open map: saves it first if it's an off-map area not saved yet; false if it couldn't be. */
+    val saveOpenArea = remember { mutableStateOf({ true }) }
 
     val stopAsked by LiveChecks.stopAsked.collectAsState()
     val live by LiveChecks.live.collectAsState()
@@ -287,6 +299,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             confirm = "Save and stop",
             onRename = { name ->
                 namingToStop = null
+                if (!saveOpenArea.value()) return@RenameDialog
                 // Kept if it couldn't be saved (the library says why), or another has started since.
                 scope.launch { if (saveAsLine(app.library, l.route, name).second.await() && LiveChecks.live.value?.id == l.id) LiveChecks.stop() }
             },
@@ -318,6 +331,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
         // Keyed, so the map being left isn't shown while the next one opens.
         openEntry != null -> key(openEntry.id) { MapScreen(
             entry = openEntry,
+            saveOpenArea = saveOpenArea,
             library = app.library,
             settings = app.settings,
             tracker = app.tracker,
@@ -341,6 +355,15 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             importing = importing,
             snackbar = snackbar,
             onImport = { picker.launch(arrayOf("application/pdf", "application/octet-stream")) },
+            onOffMap = {
+                // An old fix would put the area somewhere you were, not where you are.
+                val fix = location?.takeIf { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1e9 <= STALE_FIX_SECONDS }
+                when {
+                    !hasLocationPermission -> requestLocationPermission()
+                    fix == null -> scope.launch { snackbar.showSnackbar("Waiting for GPS… An off-map area starts where you are.") }
+                    else -> offMapEntry(LatLon(fix.latitude, fix.longitude)).let { offMap = it; openMapId = it.id }
+                }
+            },
             onOpen = { openMapId = it },
             onTracks = { showTracks = true },
             onlyOnMap = app.library::onlyOnMap,
