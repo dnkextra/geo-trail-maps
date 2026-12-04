@@ -9,7 +9,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.Follow
@@ -147,16 +146,10 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -405,27 +398,35 @@ private fun MapContent(
     /** Lines of [mapLines] already picked, which can't be picked again. */
     val usedLines = remember(mapLines, session.pickedLineEnds) { mapLines?.indicesOf(session.pickedLineEnds).orEmpty() }
     /** Built the first time it's needed, again when the trail layers change; null until then. */
-    val trailNetwork by produceState<TrailNetwork?>(null, session, alongTrails || live != null, session.trailLines) {
-        if (alongTrails || live != null) value = session.trailNetwork()
+    val builtTrails by produceState<Pair<List<List<LatLon>>, TrailNetwork>?>(null, session, alongTrails || live != null, session.trailLines) {
+        if (alongTrails || live != null) {
+            // What it's built from, as the last one is kept while the next is built.
+            val lines = session.trailLines
+            value = lines to session.trailNetwork()
+        }
     }
+    val trailNetwork = builtTrails?.second
     /** While drawing: the trails plus those drawn but not yet confirmed, to snap onto. */
     val drawNetwork by produceState<TrailNetwork?>(null, session, addingTrails, session.trailLines, draft.finished) {
         if (addingTrails) value = session.trailNetwork(draft.finished.map { t -> t.map { it.at } })
     }
     /** The Stops tapped, and where Find route goes. */
     val panelStops = tapPoints + listOfNotNull(destination)
-    /** The route along trails or straight, with the points it goes through. */
     val routePoints = if (navigationPanelOpen) listOfNotNull(routeStart.takeIf { fromMe }) + panelStops else emptyList()
-    val measureRoute by produceState<Pair<List<LatLon>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints) {
+    /** The route along trails or straight, with what it was found for: the points it goes through, whether along trails, and which trails. */
+    val measureRoute by produceState<Pair<Triple<List<LatLon>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints) {
         val net = trailNetwork
+        val key = Triple(routePoints, panelTrails, net)
         value = when {
             !navigationPanelOpen || routePoints.size < 2 -> null
-            !panelTrails -> routePoints to straightRoute(routePoints)
-            net != null -> routePoints to withContext(Dispatchers.Default) { net.route(routePoints) }
+            !panelTrails -> key to straightRoute(routePoints)
+            net != null -> key to withContext(Dispatchers.Default) { net.route(routePoints) }
             else -> null
         }
     }
-    val currentRoute = measureRoute?.takeIf { it.first == routePoints }?.second
+    /** Only once it's found for the Stops and trails as they are now: until then, Save and Start wait. */
+    val currentRoute = measureRoute?.takeIf { it.first.let { (points, trails, net) -> points == routePoints && trails == panelTrails && net === trailNetwork } }
+        ?.takeIf { !panelTrails || builtTrails?.first == session.trailLines }?.second
     /** Highlighted on the map. */
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
@@ -509,8 +510,6 @@ private fun MapContent(
     fun beginHere(from: Feature? = null, started: String = "Recording a track.", duration: SnackbarDuration = SnackbarDuration.Short) {
         if (recordingControls.begin(from, started, duration)) saveArea()
     }
-
-    fun pauseOrResume() = recordingControls.pauseOrResume(recording, location)
 
     /** Records more onto [f]. Its layer becomes global if it isn't, since recordings are saved there. */
     fun continueTrack(f: Feature) {
@@ -892,9 +891,13 @@ private fun MapContent(
     // A point whose Alert is being edited is brought into view, so its radius shows above the editor.
     LaunchedEffect(radius?.first) {
         val at = radius?.first ?: return@LaunchedEffect
+        // Not from the Alerts list: it covers the map, and the point may not be on this one.
+        if (showAlerts) return@LaunchedEffect
         val g = geo ?: return@LaunchedEffect
         stopAutoMove()
         viewport.centerOn(g.toPage(at))
+        // In portrait the editor covers about the lower half: the point goes in the upper part.
+        if (viewport.size.height > viewport.size.width) viewport.panBy(rotateBy(Offset(0f, -viewport.size.height * 0.2f), -viewport.rotation))
     }
     // While navigating, new ways are found along this map's trails, even with the screen off.
     LaunchedEffect(live != null, trailNetwork) {
@@ -992,6 +995,8 @@ private fun MapContent(
                     val snap = if (alongTrails) trailNetwork?.snap(p) else null
                     val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
                     tapPoints += if (near) snap.point else p
+                } else if (navigationPanelOpen) {
+                    // Navigate along a line: nothing to tap, and the panel stays in view.
                 } else {
                     val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
                     val hit = hitTest(session.shownFeatures, pos, session.geometry!!, viewport, density.density, pinHeight)
@@ -1042,7 +1047,7 @@ private fun MapContent(
                 if (navigationPanelOpen && !addingTrails) {
                     routeDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
                 } else if (tapping && !addingTrails) {
-                    drawMeasurement(tapPoints, adding == AddMode.AREA, proj, null)
+                    drawMeasurement(tapPoints, adding == AddMode.AREA, proj)
                 }
                 live?.let { l -> drawStops(l.route.stops, l.progress.next, proj, viewport) }
                 if (navigationPanelOpen && !addingTrails) drawStops(lineRoute?.stops ?: panelStops, 0, proj, viewport)
@@ -1323,7 +1328,6 @@ private fun MapContent(
                             StatusLine(geo, location, fixAgeSeconds, hasLocationPermission, locationOn, format, units, onRequestLocationPermission, openLocationSettings)
                             MainToolbar(
                                 georeferenced = geo != null,
-                                recordingHere = recordingHere,
                                 shownCount = session.shownFeatures.size,
                                 onAdd = {
                                     // Aim with the crosshair, starting at your position.
@@ -1365,7 +1369,7 @@ private fun MapContent(
                 geo == null -> null
                 f.type == FeatureType.POINT -> ({ openNavigationPanel(f.points.first()) })
                 // Not a track being recorded, as it's still growing.
-                f.type == FeatureType.LINE && f.points.size >= 2 && f.id != recording.trackId -> ({ openNavigationPanel(f) })
+                f.type == FeatureType.LINE && f.segments.any { it.size >= 2 } && f.id != recording.trackId -> ({ openNavigationPanel(f) })
                 else -> null
             },
             // Not for a track being recorded: it's always where you are.
@@ -1383,7 +1387,7 @@ private fun MapContent(
                 maps = remember(f.points, allMaps, layer?.global) {
                     trackMaps(f, if (layer?.global == true) allMaps else allMaps.filter { it.id == entry.id }, entry.id)
                 },
-                onPauseResume = { pauseOrResume() },
+                onPauseResume = recordingControls::pauseOrResume,
                 onStop = recordingControls::requestStop,
                 onVisible = { visible ->
                     if (!visible && f.id == selectedId) selectedId = null
@@ -1867,7 +1871,6 @@ private fun LocateButton(compass: Boolean, following: Boolean, onClick: () -> Un
 @Composable
 private fun MainToolbar(
     georeferenced: Boolean,
-    recordingHere: Boolean,
     shownCount: Int,
     onAdd: () -> Unit,
     navigating: Boolean,

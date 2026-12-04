@@ -367,6 +367,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
             }
             changeGlobal { it.remove() }
         }
+        LiveChecks.featuresMoved(ids, if (toGlobal) null else entry.id)
         return true
     }
 

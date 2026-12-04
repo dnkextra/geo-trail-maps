@@ -49,7 +49,6 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
-import android.location.Location
 import org.geotrailmaps.ui.map.ActivityBar
 import org.geotrailmaps.ui.map.LiveRouteDetails
 import org.geotrailmaps.ui.map.rememberRecordingControls
@@ -93,7 +92,6 @@ fun TracksScreen(
     library: MapLibrary,
     settings: Settings,
     maps: List<MapEntry>,
-    location: Location?,
     onRequestLocationPermission: () -> Unit,
     /** Opens map (first) zoomed to track (second). */
     onShowTrackOn: (String, String) -> Unit,
@@ -137,7 +135,6 @@ fun TracksScreen(
     fun setVisible(f: Feature, visible: Boolean) = library.updateGlobal { d -> d.withFeature(f.id) { it.copy(visible = visible) } }
 
     val controls = rememberRecordingControls(showMessage = { text, duration -> show(text, duration) }, onRequestLocationPermission = onRequestLocationPermission)
-    fun pauseOrResume() = controls.pauseOrResume(recording, location)
     val liveOn = LiveChecks.live.collectAsState().value != null
     var showLive by remember { mutableStateOf(false) }
 
@@ -246,7 +243,7 @@ fun TracksScreen(
             track = trackSheetFor(
                 f, layer, recording,
                 maps = remember(f.points, maps) { trackMaps(f, maps, null) },
-                onPauseResume = ::pauseOrResume,
+                onPauseResume = controls::pauseOrResume,
                 onStop = controls::requestStop,
                 onVisible = { setVisible(f, it) },
                 onDownload = { exportingTrack = f.id },

@@ -76,9 +76,6 @@ class RouteLine(val points: List<LatLon>, val segmentStarts: Set<Int> = emptySet
         }
     }
 
-    /** Whether there's a gap between [a] and [b] along the line. */
-    fun gapBetween(a: Double, b: Double) = segmentStarts.any { alongs[it] > minOf(a, b) && alongs[it] <= maxOf(a, b) }
-
     /** The point [along] the line. */
     fun pointAt(along: Double): LatLon {
         val i = alongs.binarySearch(along).let { if (it >= 0) it else -it - 2 }.coerceIn(0, points.lastIndex)

@@ -322,7 +322,6 @@ fun MapListScreen(
     }
 }
 
-/** The recording, paused or not; tapping it opens Tracks, where it can be paused, resumed or stopped. */
 private fun statusText(map: MapEntry, me: LatLon?, units: Units): String {
     val geo = map.geo ?: return "No location information"
     if (me == null) return if (map.offMap) "Off-map area" else geo.crsName ?: "Georeferenced"

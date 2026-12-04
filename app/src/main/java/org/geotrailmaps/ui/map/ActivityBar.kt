@@ -47,7 +47,7 @@ fun ActivityBar(
         track != null -> RecordingBar(
             state = track,
             units = units,
-            onPauseResume = { controls.resumeOrPause() },
+            onPauseResume = controls::pauseOrResume,
             onStop = controls::requestStop,
             onOpen = onOpenTrack,
         )

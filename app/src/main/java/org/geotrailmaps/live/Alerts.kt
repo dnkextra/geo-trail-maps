@@ -6,7 +6,12 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.pointInPolygon
 import kotlin.math.abs
 
-enum class AlertKind(val label: String) { ARRIVE("Arrive"), LEAVE("Leave"), BOTH("Both") }
+enum class AlertKind(val label: String) {
+    ARRIVE("Arrive"), LEAVE("Leave"), BOTH("Both");
+
+    /** What it buzzes for, where its chip's label alone wouldn't say. */
+    val summary get() = if (this == BOTH) "Arrive and leave" else label
+}
 
 enum class AlertRepeat(val label: String) { ONCE("Once"), ALWAYS("Always"), UNTIL("Until…") }
 

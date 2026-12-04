@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,7 +98,7 @@ fun AlertRow(alert: Alert?, alertsWhen: AlertsWhen, mapAlertsOn: Boolean, onClic
             when {
                 alert == null -> "Add alert"
                 alert.canFire(System.currentTimeMillis()) ->
-                    "Alert: ${alert.kind.label.lowercase()} · ${repeatText(alert)}" + when {
+                    "Alert: ${alert.kind.summary.lowercase()} · ${repeatText(alert)}" + when {
                         !alertsOn -> " (all alerts are off)"
                         !mapAlertsOn -> " (this map's alerts are off)"
                         alertsWhen == AlertsWhen.WHILE_ACTIVE -> " (only while recording or navigating)"
@@ -491,8 +492,7 @@ private fun LazyListScope.section(
             headlineContent = { Text(a.feature.name) },
             supportingContent = {
                 val near = if (a.feature.type == FeatureType.POINT) ", " + Formats.distance(a.alert.distance.toDouble(), units) else ""
-                val kind = if (a.alert.kind == AlertKind.BOTH) "Arrive and leave" else a.alert.kind.label
-                Text("$kind$near · ${repeatText(a.alert)}")
+                Text("${a.alert.kind.summary}$near · ${repeatText(a.alert)}")
             },
             // The row opens it; past the line, the switch turns it on or off.
             trailingContent = {
@@ -513,7 +513,7 @@ private fun LazyListScope.section(
 
 @Composable
 private fun Title(text: String, modifier: Modifier) =
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = modifier)
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = modifier.semantics { heading() })
 
 @Composable
 private fun Hint(text: String) =

@@ -81,7 +81,7 @@ class RecordingControls(
     /** Resume pressed in a paused notification: done at once, on whichever screen is open. */
     fun resumeAsked(action: String) {
         when (action) {
-            MainActivity.RESUME_TRACK -> if (TrackRecorder.state.value.status == TrackRecorder.Status.PAUSED) resumeOrPause()
+            MainActivity.RESUME_TRACK -> if (TrackRecorder.state.value.status == TrackRecorder.Status.PAUSED) pauseOrResume()
             MainActivity.RESUME_ROUTE -> if (LiveChecks.live.value?.paused == true) pauseOrResumeRoute()
         }
     }
@@ -138,16 +138,15 @@ class RecordingControls(
         return true
     }
 
-    fun pauseOrResume(recording: TrackRecorder.State, location: Location?) {
+    /** Pauses the recording, or resumes it from the latest fix (asking first if that's far from where it was paused). */
+    fun pauseOrResume() {
+        val recording = TrackRecorder.state.value
         when {
             recording.status == TrackRecorder.Status.RECORDING -> scope.launch { TrackRecorder.pause(app) }
             !hasPreciseLocation() -> askForPreciseLocation()
-            else -> resumeGap(recording, location)?.let { resumingFar = it } ?: TrackRecorder.resume(app)
+            else -> resumeGap(recording, lastFix())?.let { resumingFar = it } ?: TrackRecorder.resume(app)
         }
     }
-
-    /** Pauses the recording, or resumes it, from the latest fix. */
-    fun resumeOrPause() = pauseOrResume(TrackRecorder.state.value, lastFix())
 
     /** Asks for the track's name, then stops it. */
     fun requestStop() {
@@ -231,8 +230,10 @@ fun rememberRecordingControls(showMessage: (String, SnackbarDuration) -> Unit, o
         // Every screen has these controls, so Resume in a paused notification works on any of them.
         val resume by LiveChecks.resumeAsked.collectAsState()
         LaunchedEffect(resume) {
-            resume?.let(controls::resumeAsked)
+            // Taken first, so with two screens' controls (Settings over a map) only one acts on it.
+            val action = LiveChecks.resumeAsked.value ?: return@LaunchedEffect
             LiveChecks.resumeAsked.value = null
+            controls.resumeAsked(action)
         }
         // Back from the permission dialog or app settings.
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {

@@ -18,7 +18,6 @@ import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.geo.GeoReference
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
-import org.geotrailmaps.geo.TrailRoute
 import org.geotrailmaps.geo.pointInPolygon
 import org.geotrailmaps.ui.theme.MapStyle
 import kotlin.math.atan2
@@ -214,28 +213,21 @@ private fun teardrop(tip: Offset, head: Offset, r: Float): Path {
     }
 }
 
-fun DrawScope.drawMeasurement(points: List<LatLon>, area: Boolean, proj: MapProjection, route: TrailRoute? = null) {
+fun DrawScope.drawMeasurement(points: List<LatLon>, area: Boolean, proj: MapProjection) {
     if (points.isEmpty()) return
     val pts = points.map(proj::toScreen)
-    fun line(path: Path, dashed: Boolean) {
-        drawPath(path, casingFor(MapStyle.measureLine), style = Stroke(MapStyle.lineWidth.toPx() * 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(
-            path, MapStyle.measureLine,
-            style = Stroke(
-                width = MapStyle.lineWidth.toPx() * 0.75f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10 * density, 6 * density)) else null,
-            ),
-        )
-    }
-    if (route != null) {
-        for (piece in route.pieces) line(pathOf(piece.points.map(proj::toScreen), close = false), dashed = !piece.onTrail)
-    } else {
-        val path = pathOf(pts, close = area && pts.size > 2)
-        if (area && pts.size > 2) drawPath(path, MapStyle.measureFill)
-        line(path, dashed = true)
-    }
+    val path = pathOf(pts, close = area && pts.size > 2)
+    if (area && pts.size > 2) drawPath(path, MapStyle.measureFill)
+    drawPath(path, casingFor(MapStyle.measureLine), style = Stroke(MapStyle.lineWidth.toPx() * 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(
+        path, MapStyle.measureLine,
+        style = Stroke(
+            width = MapStyle.lineWidth.toPx() * 0.75f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10 * density, 6 * density)),
+        ),
+    )
     for (p in pts) {
         drawCircle(Color.White, MapStyle.measureVertexRadius.toPx() + 1.5f * density, p)
         drawCircle(MapStyle.measureLine, MapStyle.measureVertexRadius.toPx(), p)

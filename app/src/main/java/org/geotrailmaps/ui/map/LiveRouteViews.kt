@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -186,9 +187,10 @@ fun NavigationPanel(
                     leadingIcon = { Icon(Icons.Filled.MyLocation, null, Modifier.size(FilterChipDefaults.IconSize)) },
                 )
                 FilterChip(selected = alongTrails, onClick = { onAlongTrails(!alongTrails) }, label = { Text("Trails") })
+                if (alongTrails && noTrails) AssistChip(onClick = onAddTrails, label = { Text("Add trails") })
             }
             IconButton(onClick = onUndo, enabled = stops > 0) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last stop") }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigate") }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigation panel") }
         }
         val (result, isHint) = when {
             stops == 0 -> (if (fromMe) "Tap where to go" else "Tap where to start") to true
@@ -200,9 +202,7 @@ fun NavigationPanel(
         }
         PanelResult(result, isHint) {
             val compact = PaddingValues(horizontal = 12.dp)
-            // Along trails, there's nothing worth saving without them.
-            if (alongTrails && noTrails) TextButton(onClick = onAddTrails, contentPadding = compact) { Text("Add trails") }
-            else OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save") }
+            OutlinedButton(onClick = onSave, enabled = !isHint, contentPadding = compact) { Text("Save") }
             Button(onClick = onStart, enabled = !isHint, contentPadding = compact) { Text("Start") }
         }
     }
@@ -216,7 +216,7 @@ fun LineNavigationPanel(name: String, length: Double, reversed: Boolean, units: 
             Row(Modifier.weight(1f)) {
                 FilterChip(selected = reversed, onClick = onReverse, label = { Text("Reverse") })
             }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigate") }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigation panel") }
         }
         val from = if (reversed) "from its end" else "from its start"
         PanelResult("${Formats.distance(length, units)} along ${name.ifBlank { "the line" }}, $from", isHint = false) {

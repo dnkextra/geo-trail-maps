@@ -57,6 +57,19 @@ class LiveRouteTest {
     }
 
     @Test
+    fun aLoopStartedAtItsEndArrivesOnlyAtTheEnd() {
+        val loop = route(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0).let { r -> r.copy(stops = listOf(r.stops[0], r.stops[0]), stopsAlong = listOf(0.0, r.line.length)) }
+        // Started at the trailhead, the first Stop is reached already.
+        val start = LiveProgress(next = 1)
+        val (atStart, early) = follow(loop, walk(0 to 0, 30 to 0), start)
+        assertTrue(early.isEmpty())
+        assertFalse(atStart.arrived(loop))
+        val (end, events) = follow(loop, walk(0 to 0, 500 to 0, 500 to 500, 0 to 500, 0 to 0), start)
+        assertEquals(listOf(LiveEvent.ARRIVED), events.kinds())
+        assertTrue(end.arrived(loop))
+    }
+
+    @Test
     fun startsOffUntilItsFollowed() {
         assertTrue(LiveProgress().off)
         val (end, events) = follow(straight, walk(0 to 0, 100 to 0))
