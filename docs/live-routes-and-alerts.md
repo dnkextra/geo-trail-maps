@@ -2,7 +2,7 @@
 
 This is the agreed design. It's built on the branch `live-routes-and-alerts`, but hasn't been tried on a phone yet.
 
-It was then simplified to work like a satnav: a Live Route always guides you from where you are to the next Stop, and finds a new way when you leave it. That replaced the way back, the way to the route, changed course and direction, and the separate Measure tool. There are only two buzzes, and fewer settings.
+It was then simplified to work like a satnav: a Live Route always guides you from where you are to the next Stop, and finds a new way when you leave it. That replaced the way back, the way to the route, changed course and direction, and the separate Measure tool. There are only three buzzes, and fewer settings.
 
 ## Why
 
@@ -31,7 +31,7 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Rerouting:** as soon as you're off, it finds a way from your last Position to the next Stop, along the Trails of the last Map opened while navigating (straight lines if there are none, or for a route without Trails). It uses that way only as far as where it first gets back to the route before the next Stop, and the route from there, so a Line or Track keeps its shape. Where the route passes there more than once, it's the next pass ahead (or one up to 100 m behind). It runs in the background, with the screen off. After leaving the route, even right at the start, it says "Rerouted" and buzzes three times. Starting away from the route instead says "Route to Stop 1" (or the next Stop), without a buzz.
 - **Skipping a Stop:** it's still the next one, so you're routed back to it until you remove it.
 - **Stops:** listed in the details, with Next and Reached. Each one ahead can be removed, or moved earlier or later, which finds a new way from where you are through them. A Line or Track's can only be removed, which keeps its shape. **Undo remove** puts the last one removed back, until a Stop is reached or a Line or Track's way changes. Removing the last Stop left asks to stop navigating instead.
-- **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes twice. Reaching the last one is arriving: that shows Arrived, needs no more GPS, and only Stop is left to do.
+- **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes twice. Reaching the last one is arriving: that buzzes once, long, shows Arrived, needs no more GPS, and only Stop is left to do.
 - **Mute this route:** one switch in the details, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
 - **Pausing:** Pause is in the status row (when no Track is there too), the details, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
 - **Ending:** **Stop always asks and offers Save and stop**, which asks for a name and saves the current way. Save is also in the details. The notification's **Stop navigating** button opens the app to ask.
@@ -72,12 +72,13 @@ A Live Route is the way from where it was last found through each Stop still ahe
 
 ## Buzzes and notifications
 
-There are two buzzes. Two is on, entering, or good news; three is off, leaving, or bad news.
+There are three buzzes. Two is on, entering, or good news; three is off, leaving, or bad news; one long one is for arriving.
 
 | Buzz | Pattern | Used for |
 |---|---|---|
-| **On** | Two short buzzes | Reaching a Stop or arriving, Arrive Alerts, GPS back |
+| **On** | Two short buzzes | Reaching a Stop, Arrive Alerts, GPS back |
 | **Off** | Three long, strong buzzes | Leaving the route (once the new way is found), Leave Alerts, GPS lost |
+| **Arrived** | One long, strong buzz | Arriving at the last Stop of a Live Route |
 
 - **Several events in one batch:** Recent lists them all. Every Alert that fires posts a notification, with at most one Alert buzz per batch. The Live Route buzzes first, then there's a short gap before the Alert buzz.
 - **GPS lost:** after about 5 minutes without a usable Position, a Live Route posts "Can't tell if you're on the route" and gives the Off buzz, at most once every 30 minutes. When GPS has been back for 10 s, it gives the On buzz, but only if losing it buzzed. Alerts alone get only a notification. The times when the app turns GPS off on purpose between slow checks don't count. The check can run late while the phone sleeps, and can't warn you if the app is killed or the phone dies.

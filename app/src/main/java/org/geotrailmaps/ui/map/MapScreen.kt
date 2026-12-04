@@ -633,7 +633,7 @@ private fun MapContent(
         closeTools()
         LiveChecks.start(route, myLatLon.takeIf { usableFix })
         if (!locationOn) showMessage("Navigating. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
-        else showMessage("Navigating. Three buzzes: a new way from where you are. Two: you've reached a stop.", SnackbarDuration.Long)
+        else showMessage("Navigating. Three buzzes: a new way from where you are. Two: you've reached a stop. One long: you've arrived.", SnackbarDuration.Long)
     }
 
     /** Starts navigating [route]; asks first if there's a Live Route already. */

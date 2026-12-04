@@ -17,6 +17,7 @@ import kotlin.math.sin
 private fun Buzz.pattern(): Pair<List<Long>, List<Int>> = when (this) {
     Buzz.ON -> listOf(0L, 180, 140, 180) to listOf(0, 220, 0, 220)
     Buzz.OFF -> listOf(0L, 600, 250, 600, 250, 600) to listOf(0, 255, 0, 255, 0, 255)
+    Buzz.ARRIVED -> listOf(0L, 1_200) to listOf(0, 255)
 }
 
 /**
@@ -44,11 +45,12 @@ private fun Context.soundsAllowed() =
     getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL &&
         getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
 
-/** Hz: high enough for a phone's speaker, with Off lower than On. */
+/** Hz: high enough for a phone's speaker, with Off lower than On and Arrived between. */
 private val Buzz.pitch: Double
     get() = when (this) {
         Buzz.OFF -> 600.0
         Buzz.ON -> 1_200.0
+        Buzz.ARRIVED -> 900.0
     }
 
 /** Plays the sounds as one clip, for the same reason the buzzes are one vibration. */

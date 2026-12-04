@@ -401,7 +401,7 @@ fun LiveRouteSheet(
                             live.arrived -> "Stop navigating, or add stops by starting a new route."
                             live.paused -> "It won't buzz, and your progress won't change until you resume."
                             status.off -> "Finding a new way from where you are."
-                            else -> "If you leave the route, a new way to the next stop is found, with three buzzes. Reaching a stop gives two."
+                            else -> "If you leave the route, a new way to the next stop is found, with three buzzes. Reaching a stop gives two, and arriving gives one long one."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )

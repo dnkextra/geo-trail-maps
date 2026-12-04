@@ -235,7 +235,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
             if (vibrate) BuzzSetting(settings, BuzzSwitch.ON_SILENT, "Vibrates even then. Your phone's own settings can still block it.")
             val onSilent by settings.buzzes(BuzzSwitch.ON_SILENT).collectAsState()
             val sound by settings.buzzes(BuzzSwitch.SOUND).collectAsState()
-            ChoiceSetting("Try the buzzes", "There are two kinds. Feel each one, and see what it means.") {
+            ChoiceSetting("Try the buzzes", "There are three kinds. Feel each one, and see what it means.") {
                 for (b in Buzz.entries) ListItem(
                     headlineContent = { Text(b.label) },
                     supportingContent = { Text(b.meaning) },
