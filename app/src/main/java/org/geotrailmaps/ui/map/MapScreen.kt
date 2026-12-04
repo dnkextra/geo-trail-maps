@@ -1478,6 +1478,10 @@ private fun MapContent(
                 onBasemap = { session.setBasemap(it) },
                 onSeeThrough = { session.seeThrough = it },
                 onSeeThroughDone = session::saveSeeThrough,
+                onIconVisible = { icon, visible ->
+                    if (!visible && session.features.any { it.id == selectedId && it.icon == icon }) selectedId = null
+                    session.setIconVisible(icon, visible)
+                },
                 onFeatureVisible = { f, visible ->
                     if (!visible && f.id == selectedId) selectedId = null
                     session.setFeatureVisible(f.id, visible)
