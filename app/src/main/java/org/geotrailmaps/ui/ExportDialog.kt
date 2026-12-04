@@ -60,13 +60,15 @@ fun ExportDialog(
     onDismiss: () -> Unit,
     /** Gets the name without extension. */
     onDownloadRaw: ((name: String) -> Unit)? = null,
+    /** Whether each feature starts ticked; the others are listed, to tick if wanted. */
+    tickedAtFirst: (Feature) -> Boolean = { true },
 ) {
     var name by rememberSaveable { mutableStateOf(defaultName) }
     var format by rememberSaveable { mutableStateOf(if (defaultKml) KML else GPX) }
     val kml = format == KML
     val raw = format == RAW && onDownloadRaw != null
     // The ones unticked, so a feature added while this is open (a track being recorded) is included.
-    val unticked = remember { mutableStateMapOf<String, Boolean>() }
+    val unticked = remember { mutableStateMapOf<String, Boolean>().apply { features.filterNot(tickedAtFirst).forEach { put(it.id, true) } } }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
     // Features drawn in the app (or in a layer that's gone) first, then each layer.
