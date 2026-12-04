@@ -12,6 +12,9 @@ You plan a Route, then walk it from memory with your phone in your pocket. The p
 
 - **Toolbar:** Add · Navigate · Track · Layers. Measure is gone: Navigate does all it did, as it can always save its route.
 - **Navigation panel:** each tap on the map adds a Stop, numbered from 1. Two chips, **From me** and **Trails**, sit beside Undo and Close.
+    - **Stops list:** over the top of the map, like a satnav's, with where you are first (with From me), then each Stop with its name (a Point's, if it was put on one) and its distance from the one before. Each can be moved earlier or later or removed, and **Reverse** turns them all round. It folds away to show more map. The last Stop is red on the map and in the list.
+    - **Where a tap goes:** on a Stop, it picks it (or lets it go), and the next tap moves it there. On a pin, the Stop goes right on it. On the route, it goes between the two Stops that part joins. Otherwise it goes at the end (before where Find route goes), onto a trail if one is close.
+    - **Undo** steps back through every change to the Stops: adding, moving, removing, reordering and reversing.
     - **From me** starts the route where you are, and moves with you until you press Start. Without it, the route starts at Stop 1. It's on if, when Navigate opens, there's a recent GPS position on this Map. After that, only the user changes it. Find route turns it on whenever there's a recent position, on the Map or off it. Navigating always goes from where you are anyway: this is only about what's drawn and measured, and whether Stop 1 is where you start.
     - **Trails** (on by default) follows Trails, straight where there are none, and offers Add trails when the Map has none. Off, the route is straight lines, and so is any new way found for it.
     - **Save** and **Start** are always both there. Save asks for a name ("Route" and the date and time to start with) and saves into Saved routes, as it does after Start.

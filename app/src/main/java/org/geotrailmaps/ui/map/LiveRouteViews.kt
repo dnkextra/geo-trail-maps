@@ -161,6 +161,10 @@ fun NavigationPanel(
     stops: Int,
     /** Opened with Find route: Stops tapped go before where it goes. */
     finding: Boolean,
+    /** There's an edit to the Stops to undo. */
+    canUndo: Boolean,
+    /** What the next tap does while a Stop is picked to be moved, if one is. */
+    moving: String?,
     /** Null while it's found, or there's nothing to find. */
     route: TrailRoute?,
     /** Along trails, but the map has none to use. */
@@ -189,10 +193,11 @@ fun NavigationPanel(
                 FilterChip(selected = alongTrails, onClick = { onAlongTrails(!alongTrails) }, label = { Text("Trails") })
                 if (alongTrails && noTrails) AssistChip(onClick = onAddTrails, label = { Text("Add trails") })
             }
-            IconButton(onClick = onUndo, enabled = stops > 0) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last stop") }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close navigation panel") }
         }
         val (result, isHint) = when {
+            moving != null -> moving to true
             stops == 0 -> (if (fromMe) "Tap where to go" else "Tap where to start") to true
             !fromMe && stops == 1 -> (if (finding) "Tap where to start" else "Tap where to go") to true
             waitingFor != null -> waitingFor to true
@@ -436,7 +441,7 @@ fun LiveRouteSheet(
                 for (i in route.stops.indices) {
                     val done = i < progress.next
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).background(if (done) MapStyle.stopDone else MapStyle.stopAhead, CircleShape))
+                        Box(Modifier.size(12.dp).background(stopColor(i, count, progress.next), CircleShape))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(stopName(i, count), style = MaterialTheme.typography.bodyLarge)
@@ -568,14 +573,25 @@ fun DrawScope.drawRouteParts(parts: List<DrawnPart>, color: Color, casing: Boole
     }
 }
 
-/** A route's Stops, numbered as [stopName] does. Those before [next] are grey: they've been reached. */
-fun DrawScope.drawStops(stops: List<LatLon>, next: Int, proj: MapProjection, viewport: MapViewport) {
+/**
+ * A route's Stops, numbered as [stopName] does. Those before [next] are grey: they've been
+ * reached. The last is red, so the end stands out. [selected] has a ring: it's being moved.
+ */
+fun DrawScope.drawStops(stops: List<LatLon>, next: Int, proj: MapProjection, viewport: MapViewport, selected: Int? = null) {
     stops.forEachIndexed { i, p ->
         val c = proj.toScreen(p)
+        if (i == selected) drawCircle(MapStyle.stopSelected, 17f * density, c)
         drawCircle(Color.White, 12f * density, c)
-        drawCircle(if (i < next) MapStyle.stopDone else MapStyle.stopAhead, 10f * density, c)
+        drawCircle(stopColor(i, stops.size, next), 10f * density, c)
         rotate(-viewport.rotation, c) { drawStopNumber("${i + 1}", c) }
     }
+}
+
+/** As [drawStops] draws Stop [i] of [count]. */
+fun stopColor(i: Int, count: Int, next: Int = 0): Color = when {
+    i < next -> MapStyle.stopDone
+    i == count - 1 && count > 1 -> MapStyle.stopEnd
+    else -> MapStyle.stopAhead
 }
 
 private val numberPaint by lazy {

@@ -51,6 +51,10 @@ object MapStyle {
     val navigationLine = Color(0xFF1E88E5)
     val stopAhead = Color(0xFF1565C0)
     val stopDone = Color(0xFF616161)
+    /** The last Stop, where the route ends, as satnavs mark it. */
+    val stopEnd = Color(0xFFC62828)
+    /** Around a Stop picked to be moved. */
+    val stopSelected = Color(0xFFFFB300)
     /** The Live Route's status when off it: background and text, swapped for darker ones in the dark theme. */
     val offRouteLight = Color(0xFFFFDBCF)
     val offRouteText = Color(0xFF5F1600)
