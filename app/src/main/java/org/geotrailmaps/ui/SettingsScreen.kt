@@ -2,7 +2,6 @@ package org.geotrailmaps.ui
 
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.SliderDefaults
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.geotrailmaps.live.buzz
@@ -54,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -215,17 +215,23 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                 Formats.distance(margin.toDouble(), units),
                 note = "For navigation, and proximity alerts on lines and tracks. Alerts for leaving anything wait until you're this far past its edge. If GPS is less accurate than this, its accuracy is used instead.",
             ) {
-                Text(Formats.distance(margin.toDouble(), units), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                // The thumb follows the finger freely: only the stored value (and the label) snap to 5 m, and it's saved on release.
+                var dragged by remember { mutableFloatStateOf(margin.toFloat()) }
+                val shown = Formats.distance(((dragged / 5).roundToInt() * 5).toDouble(), units)
+                Text(shown, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
                 Slider(
-                    value = margin.toFloat(),
-                    onValueChange = { settings.setRouteMargin((it / 5).roundToInt() * 5) },
+                    value = dragged,
+                    onValueChange = { dragged = it },
+                    onValueChangeFinished = {
+                        val saved = (dragged / 5).roundToInt() * 5
+                        // Settles on what's saved, so the thumb matches the label.
+                        dragged = saved.toFloat()
+                        settings.setRouteMargin(saved)
+                    },
                     valueRange = 10f..100f,
-                    // 5 m steps, without the tick dots they'd draw.
-                    steps = 17,
-                    colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
                     modifier = Modifier.padding(horizontal = 16.dp).semantics {
                         contentDescription = "How close counts as on a route or line"
-                        stateDescription = Formats.distance(margin.toDouble(), units)
+                        stateDescription = shown
                     },
                 )
             }
