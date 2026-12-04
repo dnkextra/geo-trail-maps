@@ -126,6 +126,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import org.geotrailmaps.data.nearbyBox
+import org.geotrailmaps.data.exportedByDefault
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -1612,6 +1613,8 @@ private fun MapContent(
             export(name, chosen, layers, kml, "Couldn't export the features. Storage may be full.")
         },
         onDismiss = { exporting = false },
+        // Tracks nearby are listed, but only those that reach the map are ticked.
+        tickedAtFirst = { exportedByDefault(it, session.nearbyBox) },
     )
 }
 

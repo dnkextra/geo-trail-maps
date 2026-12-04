@@ -17,6 +17,16 @@ class CoverageTest {
         assertNull(LatLonBox.of(emptyList()))
     }
 
+    private fun track(vararg p: Pair<Double, Double>) =
+        line(*p).copy(track = TrackData(times = List(p.size) { 1L }, elevations = List(p.size) { null }))
+
+    @Test fun onlyTracksReachingTheMapAreTickedForExport() {
+        assertTrue(exportedByDefault(track(49.2 to -123.5, 49.3 to -123.4), map))
+        assertFalse(exportedByDefault(track(51.0 to -120.0, 51.1 to -120.1), map))
+        // Lines and points that aren't tracks keep being ticked, wherever they are.
+        assertTrue(exportedByDefault(line(51.0 to -120.0, 51.1 to -120.1), map))
+    }
+
     @Test fun trackInsideOverlaps() = assertTrue(overlaps(line(49.2 to -123.5, 49.3 to -123.4), map))
 
     @Test fun trackLeavingTheMapStillOverlaps() = assertTrue(overlaps(line(49.2 to -123.5, 50.5 to -121.0), map))
