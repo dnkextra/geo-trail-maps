@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.LayerKind
@@ -289,6 +290,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         change(isGlobal(feature.layerId), notify) { it.upsert(feature) }
 
     fun delete(id: String) {
+        LiveChecks.featuresDeleted(listOf(id))
         change(isGlobalFeature(id)) { it.removeFeature(id) }
     }
 
@@ -365,6 +367,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
             }
             changeGlobal { it.remove() }
         }
+        LiveChecks.featuresMoved(ids, if (toGlobal) null else entry.id)
         return true
     }
 
@@ -486,6 +489,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Removes a layer together with everything imported in it; a global one from every map. */
     fun deleteLayer(id: String) {
+        // A global layer's features aren't all on this map.
+        val all = if (isGlobal(id)) library.global.value.features else features
+        LiveChecks.featuresDeleted(all.filter { it.layerId == id }.map { it.id })
         change(isGlobal(id)) { it.removeLayer(id) }
     }
 

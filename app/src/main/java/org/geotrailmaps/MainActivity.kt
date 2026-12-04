@@ -45,15 +45,27 @@ import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.offMapEntry
 import org.geotrailmaps.data.Settings
+import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.render.PdfWorker
+import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.track.GpsService
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.MapListScreen
 import org.geotrailmaps.ui.SettingsScreen
 import org.geotrailmaps.ui.TracksScreen
 import org.geotrailmaps.ui.map.MapScreen
+import org.geotrailmaps.ui.map.StopNavigatingDialog
+import org.geotrailmaps.ui.map.saveAsLine
+import org.geotrailmaps.ui.map.ActivityBar
+import org.geotrailmaps.ui.map.AllAlertsScreen
+import org.geotrailmaps.ui.map.LiveRouteDetails
+import org.geotrailmaps.ui.map.rememberRecordingControls
+import org.geotrailmaps.ui.map.defaultRouteName
+import org.geotrailmaps.ui.RenameDialog
+import org.geotrailmaps.live.LiveNow
 import org.geotrailmaps.ui.map.STALE_FIX_SECONDS
 import org.geotrailmaps.ui.theme.AppTheme
 
@@ -65,6 +77,7 @@ class App : Application() {
         super.onCreate()
         if (Process.isIsolated()) return
         TrackRecorder.init(this, lazy { library })
+        LiveChecks.init(this, lazy { settings }, lazy { library })
     }
 
     val library by lazy { MapLibrary(this) }
@@ -91,12 +104,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == STOP_NAVIGATING) LiveChecks.stopAsked.value = LiveChecks.live.value != null
+        if (intent?.action == RESUME_TRACK || intent?.action == RESUME_ROUTE) LiveChecks.resumeAsked.value = intent.action
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
         if (uri != null) incoming.value = uri
+    }
+
+    companion object {
+        /** From the notification: opens the app to ask about stopping the Live Route. */
+        const val STOP_NAVIGATING = "org.geotrailmaps.STOP_NAVIGATING"
+        const val RESUME_TRACK = "org.geotrailmaps.RESUME_TRACK"
+        const val RESUME_ROUTE = "org.geotrailmaps.RESUME_ROUTE"
     }
 }
 
@@ -118,6 +140,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     var dialogBlocked by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasLocationPermission = it.values.any { granted -> granted }
+        if (it[Manifest.permission.ACCESS_FINE_LOCATION] == true) GpsService.update(app)
         dialogBlocked = it[Manifest.permission.ACCESS_FINE_LOCATION] != true &&
             activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
     }
@@ -145,6 +168,8 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     LifecycleStartEffect(hasLocationPermission) {
         hasLocationPermission = permissionGranted() // may have been granted in system settings
         if (hasLocationPermission) app.tracker.start()
+        // A Live Route left from before a restart starts getting Positions again.
+        GpsService.update(app)
         onStopOrDispose { app.tracker.stop() }
     }
 
@@ -190,7 +215,10 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
         } ?: return@LaunchedEffect
         if (geo.distanceFromMap(LatLon(fix.latitude, fix.longitude)) <= REOPEN_NEAR_METERS) openMapId = lastMapId
     }
-    LaunchedEffect(openMapId) { app.settings.lastOpenMap = openMapId }
+    LaunchedEffect(openMapId) {
+        app.settings.lastOpenMap = openMapId
+        openMapId?.let(LiveChecks::mapOpened)
+    }
 
     /** Imports [uris] one by one. A single map opens; several stay in the list, with a summary. */
     fun import(uris: List<Uri>) = scope.launch {
@@ -257,13 +285,44 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     // Left without being named: nothing was added, so there's nothing to keep.
     LaunchedEffect(openMapId) { if (offMap?.id != openMapId) offMap = null }
 
+    /** Set by the open map: saves it first if it's an off-map area not saved yet; false if it couldn't be. */
+    val saveOpenArea = remember { mutableStateOf({ true }) }
+
+    val stopAsked by LiveChecks.stopAsked.collectAsState()
+    val live by LiveChecks.live.collectAsState()
+    /** Save and stop was pressed: the route is being named. */
+    var namingToStop by remember { mutableStateOf<LiveNow?>(null) }
+    namingToStop?.let { l ->
+        RenameDialog(
+            title = "Save route",
+            initial = remember(l.id) { defaultRouteName() },
+            confirm = "Save and stop",
+            onRename = { name ->
+                namingToStop = null
+                if (!saveOpenArea.value()) return@RenameDialog
+                // Kept if it couldn't be saved (the library says why), or another has started since.
+                scope.launch { if (saveAsLine(app.library, l.route, name).second.await() && LiveChecks.live.value?.id == l.id) LiveChecks.stop() }
+            },
+            onDismiss = { namingToStop = null },
+        )
+    }
+    live?.takeIf { stopAsked }?.let { l ->
+        StopNavigatingDialog(
+            onSaveAndStop = {
+                LiveChecks.stopAsked.value = false
+                namingToStop = l
+            },
+            onStop = { LiveChecks.stop() },
+            onDismiss = { LiveChecks.stopAsked.value = false },
+        )
+    }
+
     when {
-        showSettings -> SettingsScreen(app.settings, onBack = { showSettings = false })
+        showSettings -> SettingsScreen(app.settings, requestLocationPermission, onBack = { showSettings = false })
         showTracks -> TracksScreen(
             library = app.library,
             settings = app.settings,
             maps = maps,
-            location = location,
             onRequestLocationPermission = requestLocationPermission,
             onShowTrackOn = { map, track -> showTracks = false; focus = map to track; openMapId = map },
             onBack = { showTracks = false },
@@ -271,6 +330,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
         // Keyed, so the map being left isn't shown while the next one opens.
         openEntry != null -> key(openEntry.id) { MapScreen(
             entry = openEntry,
+            saveOpenArea = saveOpenArea,
             library = app.library,
             settings = app.settings,
             tracker = app.tracker,
@@ -286,7 +346,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             focusFeatureId = focus?.takeIf { it.first == openEntry.id }?.second,
             onFocused = { focus = null },
         ) }
-        else -> MapListScreen(
+        else -> MapListWithActivity(app, maps, snackbar, requestLocationPermission, units, onTracks = { showTracks = true }) { activity, onAlerts -> MapListScreen(
             maps = maps,
             thumbnail = app.library::thumbnailFile,
             myLocation = location?.let { LatLon(it.latitude, it.longitude) },
@@ -307,7 +367,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             onTracks = { showTracks = true },
             onlyOnMap = app.library::onlyOnMap,
             onRename = app.library::rename,
-            onDelete = app.library::delete,
+            onDelete = { LiveChecks.mapDeleted(it); app.library.delete(it) },
             onSavePdf = { map ->
                 savingPdfOf = map.id
                 savePdf.launch(map.name.replace('/', '_') + ".pdf")
@@ -317,8 +377,34 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             sort = mapSort,
             onSortChange = app.settings::setMapSort,
             onSettings = { showSettings = true },
-        )
+            activity = activity,
+            onAlerts = onAlerts,
+        ) }
     }
+}
+
+/** My Maps, with recording and navigation and their controls, as on a map, and every map's alerts. */
+@Composable
+private fun MapListWithActivity(
+    app: App,
+    maps: List<MapEntry>,
+    snackbar: SnackbarHostState,
+    requestLocationPermission: () -> Unit,
+    units: Units,
+    onTracks: () -> Unit,
+    content: @Composable (activity: @Composable () -> Unit, onAlerts: () -> Unit) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val controls = rememberRecordingControls(
+        showMessage = { text, duration -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text, duration = duration) } },
+        onRequestLocationPermission = requestLocationPermission,
+    )
+    var showLive by remember { mutableStateOf(false) }
+    var showAlerts by rememberSaveable { mutableStateOf(false) }
+    if (showAlerts) AllAlertsScreen(app.library, maps, app.settings, controls, onBack = { showAlerts = false })
+    else content({ ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = onTracks) }, { showAlerts = true })
+    controls.Dialogs()
+    LiveRouteDetails(showLive, app.library, controls, units, onShow = null, onDismiss = { showLive = false })
 }
 
 /** How long to wait at startup for a location fix before staying on My Maps. */

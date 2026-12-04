@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
 import org.geotrailmaps.data.LayerKind
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -137,6 +138,7 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.ui.ConfirmDeleteDialog
 import org.geotrailmaps.ui.RenameDialog
 import org.geotrailmaps.ui.theme.MapStyle
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.TrackRecorder
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -327,7 +329,7 @@ fun FeatureEditSheet(
     format: CoordinateFormat,
     /** Name of the imported layer the feature belongs to, if any. */
     layerName: String?,
-    /** Start navigating to this feature; null hides the button (no map to navigate on). */
+    /** Finds a route to a point, or navigates along a line or track; null hides the button. */
     onNavigate: (() -> Unit)?,
     /** Record more onto this track; null hides the button. */
     onContinueTrack: (() -> Unit)?,
@@ -341,6 +343,10 @@ fun FeatureEditSheet(
     onDismiss: () -> Unit,
     /** For tracks: their stats, controls and actions; null for anything else. */
     track: TrackSheet? = null,
+    /** Opens its Alert's editor; null hides it. */
+    onAlert: (() -> Unit)? = null,
+    /** False if this feature is kept with a map whose Alerts are off. */
+    mapAlertsOn: Boolean = true,
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
     val nameCounts by settings.nameCounts.collectAsState()
@@ -504,8 +510,8 @@ fun FeatureEditSheet(
                         Text(
                             when {
                                 trailByLayer -> "Its layer is used for trail distance."
-                                on -> "Counts when you navigate along trails, even while it's hidden."
-                                else -> "Count it when you navigate along trails."
+                                on -> "Counts when you find a route, even while it's hidden."
+                                else -> "Count it when you find a route."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -513,6 +519,11 @@ fun FeatureEditSheet(
                     }
                     Switch(checked = on, onCheckedChange = null, enabled = !trailByLayer)
                 }
+            }
+            if (onAlert != null) {
+                val alerts by LiveChecks.alerts.collectAsState()
+                val alertsWhen by settings.alertsWhen.collectAsState()
+                AlertRow(alerts[feature.id], alertsWhen, mapAlertsOn) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
@@ -524,11 +535,12 @@ fun FeatureEditSheet(
                     Text("Delete")
                 }
                 Spacer(Modifier.weight(1f))
-                if (feature.type == FeatureType.POINT && onNavigate != null) {
+                if (onNavigate != null) {
+                    val point = feature.type == FeatureType.POINT
                     OutlinedButton(onClick = { close(); onNavigate() }) {
-                        Icon(Icons.Filled.Route, null, Modifier.size(18.dp))
+                        Icon(if (point) Icons.Filled.Route else Icons.Filled.Navigation, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Find route")
+                        Text(if (point) "Find route" else "Navigate")
                     }
                     Spacer(Modifier.size(8.dp))
                 }
@@ -936,7 +948,7 @@ fun FeatureListSheet(
             title = { Text("Trail distance") },
             text = {
                 Column {
-                    Text("Lines in the ticked folders count as trails when you navigate along trails.")
+                    Text("Lines in the ticked folders count as trails when you find a route.")
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         for ((folder, count) in folders) {

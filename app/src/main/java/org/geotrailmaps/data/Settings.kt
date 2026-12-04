@@ -152,6 +152,64 @@ class Settings(context: Context) {
         _trackAccuracy.value = value
     }
 
+    private val _routeMargin = MutableStateFlow(prefs.getInt("routeMargin", DEFAULT_MARGIN_M))
+    /** How far (m) from a Live Route still counts as on it. */
+    val routeMargin: StateFlow<Int> = _routeMargin
+
+    fun setRouteMargin(value: Int) {
+        prefs.edit { putInt("routeMargin", value) }
+        _routeMargin.value = value
+    }
+
+    private val _alertsWhen = MutableStateFlow(enumOrDefault(prefs.getString("alertsWhen", null), AlertsWhen.OFF))
+    /** When every Alert works: the one setting for all of them. */
+    val alertsWhen: StateFlow<AlertsWhen> = _alertsWhen
+
+    fun setAlertsWhen(value: AlertsWhen) {
+        prefs.edit { putString("alertsWhen", value.name) }
+        _alertsWhen.value = value
+    }
+
+    private val _alertsOffMaps = MutableStateFlow(prefs.getStringSet("alertsOffMaps", null).orEmpty().toSet())
+    /** Maps whose own Alerts are all off, whatever each one's switch says. */
+    val alertsOffMaps: StateFlow<Set<String>> = _alertsOffMaps
+
+    fun setMapAlertsOn(id: String, on: Boolean) {
+        val off = if (on) _alertsOffMaps.value - id else _alertsOffMaps.value + id
+        prefs.edit { putStringSet("alertsOffMaps", off) }
+        _alertsOffMaps.value = off
+    }
+
+    /** Whether how Alerts use battery has been explained: see AlertBatteryDialog. */
+    var alertBatteryShown: Boolean
+        get() = prefs.getBoolean("alertBatteryShown", false)
+        set(value) = prefs.edit { putBoolean("alertBatteryShown", value) }
+
+    private val buzzSwitches = BuzzSwitch.entries.associateWith { MutableStateFlow(prefs.getBoolean(it.key, it.default)) }
+
+    fun buzzes(switch: BuzzSwitch): StateFlow<Boolean> = buzzSwitches.getValue(switch)
+
+    fun setBuzzes(switch: BuzzSwitch, value: Boolean) {
+        prefs.edit { putBoolean(switch.key, value) }
+        buzzSwitches.getValue(switch).value = value
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
         enumValues<T>().firstOrNull { it.name == name } ?: default
+}
+
+const val DEFAULT_MARGIN_M = 25
+
+/** The buzz switches in Settings, for navigation and Alerts alike. [key] is what each is stored under. */
+enum class BuzzSwitch(val key: String, val label: String, val default: Boolean = true) {
+    VIBRATE("buzzVibrate", "Vibrate"),
+    SOUND("buzzSound", "Play a sound", default = false),
+    ON_SILENT("buzzOnSilent", "Also on silent / Do Not Disturb"),
+}
+
+/** [ANY_TIME] can use GPS in the background by itself. [WHILE_ACTIVE]: only while recording or navigating, and not paused. */
+enum class AlertsWhen(val label: String) {
+    ANY_TIME("Always on"),
+    WHILE_ACTIVE("While recording or navigating"),
+    OFF("Off"),
 }

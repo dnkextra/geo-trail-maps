@@ -18,7 +18,6 @@ import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.geo.GeoReference
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
-import org.geotrailmaps.geo.TrailRoute
 import org.geotrailmaps.geo.pointInPolygon
 import org.geotrailmaps.ui.theme.MapStyle
 import kotlin.math.atan2
@@ -37,7 +36,7 @@ class MapProjection(private val geo: GeoReference, private val viewport: MapView
  * Screen points of a shape, culled to the canvas and thinned to about one per pixel, added to
  * [into] (a new path by default); null if off screen.
  */
-private fun screenPath(shape: FeatureGeometry.Shape, viewport: MapViewport, bounds: Rect, close: Boolean, into: Path = Path()): Path? {
+internal fun screenPath(shape: FeatureGeometry.Shape, viewport: MapViewport, bounds: Rect, close: Boolean, into: Path = Path()): Path? {
     val s = viewport.scale
     val o = viewport.offset
     val margin = 50f
@@ -134,6 +133,39 @@ fun DrawScope.drawPins(features: List<Feature>, selectedId: String?, geometry: F
 }
 
 /**
+ * A small bell on each of [features] with an Alert: beside a point's pin head, or at the middle
+ * of a line or area, so it's clear what will buzz.
+ */
+fun DrawScope.drawAlertBells(features: List<Feature>, alerted: Set<String>, geometry: FeatureGeometry, viewport: MapViewport) {
+    if (alerted.isEmpty()) return
+    val bounds = viewport.visibleViewBounds()
+    val r = MapStyle.pinRadius.toPx() * 0.55f
+    for (f in features) {
+        if (f.id !in alerted || f.points.isEmpty()) continue
+        val xy = geometry.shape(f).xy
+        val i = if (f.type == FeatureType.POINT) 0 else (xy.size / 2) / 2
+        val at = Offset(xy[2 * i] * viewport.scale + viewport.offset.x, xy[2 * i + 1] * viewport.scale + viewport.offset.y)
+        if (at.x < bounds.left - 100f || at.x > bounds.right + 100f || at.y < bounds.top - 100f || at.y > bounds.bottom + 100f) continue
+        rotate(-viewport.rotation, at) {
+            // Up and to the right of a pin's head; on a line, just above it.
+            val c = if (f.type == FeatureType.POINT) at + Offset(MapStyle.pinRadius.toPx() * 1.1f, -MapStyle.pinHeight.toPx() - r * 0.2f) else at - Offset(0f, r * 1.6f)
+            drawCircle(Color.Black.copy(alpha = 0.3f), r + 1.5f * density, c)
+            drawCircle(Color.White, r + 0.5f * density, c)
+            drawEmoji("🔔", c, r * 1.5f)
+        }
+    }
+}
+
+/** While a point's Alert is edited: how close counts as there, [meters] around [at]. */
+fun DrawScope.drawAlertRadius(at: LatLon, meters: Int, proj: MapProjection) {
+    val c = proj.toScreen(at)
+    val edge = proj.toScreen(Geodesy.destination(at, 90.0, meters.toDouble()))
+    val radius = hypot(edge.x - c.x, edge.y - c.y)
+    drawCircle(MapStyle.locationAccuracy, radius, c)
+    drawCircle(MapStyle.locationDot, radius, c, style = Stroke(2f * density))
+}
+
+/**
  * A teardrop pin: a round head narrowing to a point at [tip]. The point sets it apart from
  * the round location dot even at a glance. An [icon] (emoji) takes the place of the dot, on a
  * white disc so it reads on any pin colour; the pin stays the same size.
@@ -181,28 +213,21 @@ private fun teardrop(tip: Offset, head: Offset, r: Float): Path {
     }
 }
 
-fun DrawScope.drawMeasurement(points: List<LatLon>, area: Boolean, proj: MapProjection, route: TrailRoute? = null) {
+fun DrawScope.drawMeasurement(points: List<LatLon>, area: Boolean, proj: MapProjection) {
     if (points.isEmpty()) return
     val pts = points.map(proj::toScreen)
-    fun line(path: Path, dashed: Boolean) {
-        drawPath(path, casingFor(MapStyle.measureLine), style = Stroke(MapStyle.lineWidth.toPx() * 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(
-            path, MapStyle.measureLine,
-            style = Stroke(
-                width = MapStyle.lineWidth.toPx() * 0.75f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10 * density, 6 * density)) else null,
-            ),
-        )
-    }
-    if (route != null) {
-        for (piece in route.pieces) line(pathOf(piece.points.map(proj::toScreen), close = false), dashed = !piece.onTrail)
-    } else {
-        val path = pathOf(pts, close = area && pts.size > 2)
-        if (area && pts.size > 2) drawPath(path, MapStyle.measureFill)
-        line(path, dashed = true)
-    }
+    val path = pathOf(pts, close = area && pts.size > 2)
+    if (area && pts.size > 2) drawPath(path, MapStyle.measureFill)
+    drawPath(path, casingFor(MapStyle.measureLine), style = Stroke(MapStyle.lineWidth.toPx() * 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(
+        path, MapStyle.measureLine,
+        style = Stroke(
+            width = MapStyle.lineWidth.toPx() * 0.75f,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10 * density, 6 * density)),
+        ),
+    )
     for (p in pts) {
         drawCircle(Color.White, MapStyle.measureVertexRadius.toPx() + 1.5f * density, p)
         drawCircle(MapStyle.measureLine, MapStyle.measureVertexRadius.toPx(), p)
@@ -299,7 +324,7 @@ fun DrawScope.drawCrosshair(c: Offset) {
 private fun edgeFor(color: Color) =
     if (color.luminance() > 0.6f) Color.Black else Color.White
 
-private fun casingFor(color: Color) =
+internal fun casingFor(color: Color) =
     if (color.luminance() > 0.6f) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.8f)
 
 private fun pathOf(pts: List<Offset>, close: Boolean) = Path().apply {

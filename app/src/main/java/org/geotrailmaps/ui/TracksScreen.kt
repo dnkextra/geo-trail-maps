@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.Formats
@@ -48,9 +49,10 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
-import android.location.Location
-import org.geotrailmaps.ui.map.RecordingBar
+import org.geotrailmaps.ui.map.ActivityBar
+import org.geotrailmaps.ui.map.LiveRouteDetails
 import org.geotrailmaps.ui.map.rememberRecordingControls
+import org.geotrailmaps.ui.map.AlertEditing
 import org.geotrailmaps.ui.map.FeatureEditSheet
 import org.geotrailmaps.ui.map.SwitchTrackDialog
 import org.geotrailmaps.ui.map.FeatureIcon
@@ -90,7 +92,6 @@ fun TracksScreen(
     library: MapLibrary,
     settings: Settings,
     maps: List<MapEntry>,
-    location: Location?,
     onRequestLocationPermission: () -> Unit,
     /** Opens map (first) zoomed to track (second). */
     onShowTrackOn: (String, String) -> Unit,
@@ -111,6 +112,8 @@ fun TracksScreen(
         if (recording.status == TrackRecorder.Status.IDLE) switchingTo = null
     }
     var editingId by remember { mutableStateOf<String?>(null) }
+    /** Whose Alert is being edited. */
+    var alertFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<Feature?>(null) }
     var exportingTrack by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -132,7 +135,8 @@ fun TracksScreen(
     fun setVisible(f: Feature, visible: Boolean) = library.updateGlobal { d -> d.withFeature(f.id) { it.copy(visible = visible) } }
 
     val controls = rememberRecordingControls(showMessage = { text, duration -> show(text, duration) }, onRequestLocationPermission = onRequestLocationPermission)
-    fun pauseOrResume() = controls.pauseOrResume(recording, location)
+    val liveOn = LiveChecks.live.collectAsState().value != null
+    var showLive by remember { mutableStateOf(false) }
 
     /** Records more onto [f], as from its sheet on a map. Tracks here are all on every map already. */
     fun continueTrack(f: Feature) {
@@ -153,15 +157,10 @@ fun TracksScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            if (recording.status != TrackRecorder.Status.IDLE) {
-                item(key = "recording") {
-                    RecordingBar(
-                        state = recording,
-                        units = units,
-                        onPauseResume = ::pauseOrResume,
-                        onStop = controls::requestStop,
-                        onOpen = { editingId = recording.trackId },
-                    )
+            // Navigating shows here too, beside the recording.
+            if (recording.status != TrackRecorder.Status.IDLE || liveOn) {
+                item(key = "activity") {
+                    ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = { editingId = recording.trackId })
                     HorizontalDivider()
                 }
             }
@@ -180,6 +179,7 @@ fun TracksScreen(
                 item(key = "layer-${layer.id}") {
                     LayerHeader(layer, inLayer.size) {
                         deleting = "Delete \"${layer.name}\" and its ${countText(inLayer.size)} from every map? This can't be undone. Export anything you want to keep first." to {
+                            LiveChecks.featuresDeleted(inLayer.map { it.id })
                             library.updateGlobal { it.removeLayer(layer.id) }
                         }
                     }
@@ -200,6 +200,7 @@ fun TracksScreen(
                         onExport = { exportingTrack = f.id },
                         onDelete = {
                             deleting = deleteQuestion(f, f.id == recording.trackId) to {
+                                LiveChecks.featuresDeleted(listOf(f.id))
                                 library.updateGlobal { it.removeFeature(f.id) }
                             }
                         },
@@ -210,6 +211,7 @@ fun TracksScreen(
         }
     }
 
+    AlertEditing(features.find { it.id == alertFor }, mapId = null, settings, controls) { alertFor = null }
     features.find { it.id == editingId }?.let { f ->
         val layer = global.layers.find { it.id == f.layerId }
         FeatureEditSheet(
@@ -219,6 +221,8 @@ fun TracksScreen(
             layerName = layer?.name,
             // Navigating needs a map to navigate on.
             onNavigate = null,
+            // Not for a track being recorded: it's always where you are.
+            onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
             onContinueTrack = if (canContinue(f, recording.trackId)) ({ requestContinue(f) }) else null,
             trailByLayer = Trails.byLayer(f, layer),
             onTrail = if (f.type == FeatureType.LINE) ({ on -> library.updateGlobal { d -> d.withFeature(f.id) { it.copy(trail = on) } } }) else null,
@@ -232,13 +236,14 @@ fun TracksScreen(
                 }
             },
             onDelete = {
+                LiveChecks.featuresDeleted(listOf(f.id))
                 library.updateGlobal { it.removeFeature(f.id) }
             },
             onDismiss = { editingId = null },
             track = trackSheetFor(
                 f, layer, recording,
                 maps = remember(f.points, maps) { trackMaps(f, maps, null) },
-                onPauseResume = ::pauseOrResume,
+                onPauseResume = controls::pauseOrResume,
                 onStop = controls::requestStop,
                 onVisible = { setVisible(f, it) },
                 onDownload = { exportingTrack = f.id },
@@ -259,11 +264,8 @@ fun TracksScreen(
         )
     }
 
-    controls.Dialogs(
-        recording = recording,
-        units = units,
-        trackName = global.features.find { it.id == recording.trackId }?.name.orEmpty(),
-    )
+    controls.Dialogs()
+    LiveRouteDetails(showLive, library, controls, units, onShow = null, onDismiss = { showLive = false })
 
     renaming?.let { f ->
         RenameDialog(

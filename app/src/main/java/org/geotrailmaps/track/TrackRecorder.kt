@@ -1,8 +1,8 @@
 package org.geotrailmaps.track
 
 import android.content.Context
-import android.content.Intent
 import android.location.Location
+import android.os.SystemClock
 import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +31,7 @@ import java.util.UUID
 
 /**
  * Records a GPS track. Lives for the whole process so recording carries on while you switch
- * maps or the screen is off; [RecordingService] feeds it locations. Every accepted point
+ * maps or the screen is off; [GpsService] feeds it locations. Every accepted point
  * and every pause/resume is appended to a file, so an unfinished track survives the app
  * being killed and comes back paused.
  *
@@ -81,6 +81,8 @@ object TrackRecorder {
     private var generation = 0
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var altitudeRef: Double? = null
+    /** When recording last started or resumed, on the clock Positions use ([SystemClock.elapsedRealtime]). */
+    private var recordingSince = 0L
     private var recovered = false
     /**
      * After a resume, or continuing a saved track: the next fix starts a new segment unless
@@ -177,6 +179,7 @@ object TrackRecorder {
         if (from == null) addTrack(s, id)
         flushedPoints = s.points.size
         flushedAt = now
+        recordingSince = SystemClock.elapsedRealtime()
         _state.value = s
         file?.writeText(log.toString())
         RawPositions.startSegment()
@@ -184,7 +187,7 @@ object TrackRecorder {
         val store = library.value
         cleanupScope.launch(Dispatchers.IO) { RawPositions.removeUnused(id, store::isStored) }
         PausedNotification.cancel(context)
-        startService(context)
+        GpsService.update(context)
         watch(context.applicationContext)
         return true
     }
@@ -265,7 +268,7 @@ object TrackRecorder {
         val now = System.currentTimeMillis()
         _state.value = s.copy(status = Status.PAUSED, pastMillis = s.elapsedMillis(now), pausedAt = now)
         append("PAUSE,$now")
-        stopService(context)
+        GpsService.update(context)
         PausedNotification.show(context)
         flush()
     }
@@ -276,11 +279,12 @@ object TrackRecorder {
         val now = System.currentTimeMillis()
         altitudeRef = null // don't count the climb made while paused
         gap = true
+        recordingSince = SystemClock.elapsedRealtime()
         _state.value = s.copy(status = Status.RECORDING, resumedAt = now)
         append("RESUME,$now")
         RawPositions.startSegment()
         PausedNotification.cancel(context)
-        startService(context)
+        GpsService.update(context)
     }
 
     /**
@@ -293,9 +297,9 @@ object TrackRecorder {
         val result = s.copy(status = Status.PAUSED, pastMillis = s.elapsedMillis(now))
         // Kept in the log, so if the save fails the recovered track's time stops here too.
         if (s.status == Status.RECORDING) append("PAUSE,$now")
-        stopService(context)
         PausedNotification.cancel(context)
         _state.value = State()
+        GpsService.update(context)
         return result
     }
 
@@ -405,6 +409,8 @@ object TrackRecorder {
     internal fun onLocation(location: Location, maxAccuracyM: Float?) {
         val s = _state.value
         if (s.status != Status.RECORDING) return
+        // Held in a batch since before recording (a Live Route keeps GPS on while it's paused).
+        if (location.elapsedRealtimeMillis < recordingSince) return
         val kept = addPoint(s, location, maxAccuracyM)
         s.trackId?.let { RawPositions.append(it, location, kept) }
     }
@@ -515,14 +521,6 @@ object TrackRecorder {
 
     private fun append(line: String) {
         runCatching { file?.appendText(line + "\n") }
-    }
-
-    private fun startService(context: Context) {
-        context.startForegroundService(Intent(context, RecordingService::class.java))
-    }
-
-    private fun stopService(context: Context) {
-        context.stopService(Intent(context, RecordingService::class.java))
     }
 
     private const val MIN_SPACING_M = 5.0

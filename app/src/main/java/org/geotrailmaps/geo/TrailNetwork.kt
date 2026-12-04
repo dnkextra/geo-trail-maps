@@ -271,12 +271,18 @@ class TrailNetwork(lines: List<List<LatLon>>) {
     }
 }
 
-/** A measured route: along trails where it can be, straight where there's no trail. */
-class TrailRoute(val pieces: List<Piece>) {
+/**
+ * A measured route: along trails where it can be, straight where there's no trail.
+ * [legEnds] is how many of [pieces] there are by the end of each leg.
+ */
+class TrailRoute(val pieces: List<Piece>, legEnds: List<Int>) {
     class Piece(val points: List<LatLon>, val onTrail: Boolean)
 
     val length: Double = pieces.sumOf { Geodesy.pathLength(it.points) }
     val offTrail: Double = pieces.filter { !it.onTrail }.sumOf { Geodesy.pathLength(it.points) }
+
+    /** How far along the route each point it goes through is. */
+    val stops: List<Double> = listOf(0.0) + legEnds.map { n -> pieces.take(n).sumOf { Geodesy.pathLength(it.points) } }
 
     /** The whole route as one line. */
     val points: List<LatLon>
@@ -291,6 +297,7 @@ class TrailRoute(val pieces: List<Piece>) {
 fun TrailNetwork.route(points: List<LatLon>): TrailRoute {
     val snaps = points.map { snap(it) }
     val pieces = ArrayList<TrailRoute.Piece>()
+    val legEnds = ArrayList<Int>()
     for (i in 0 until points.size - 1) {
         val a = points[i]
         val b = points[i + 1]
@@ -299,11 +306,17 @@ fun TrailNetwork.route(points: List<LatLon>): TrailRoute {
         val path = if (sa != null && sb != null && Geodesy.distance(a, b) > sa.distance + sb.distance) path(sa, sb) else null
         if (path == null) {
             pieces += TrailRoute.Piece(listOf(a, b), onTrail = false)
+            legEnds += pieces.size
             continue
         }
         if (sa!!.distance >= 1) pieces += TrailRoute.Piece(listOf(a, sa.point), onTrail = false)
         pieces += TrailRoute.Piece(path, onTrail = true)
         if (sb!!.distance >= 1) pieces += TrailRoute.Piece(listOf(sb.point, b), onTrail = false)
+        legEnds += pieces.size
     }
-    return TrailRoute(pieces)
+    return TrailRoute(pieces, legEnds)
 }
+
+/** The route through [points] in order, straight from each to the next. */
+fun straightRoute(points: List<LatLon>): TrailRoute =
+    TrailRoute(points.zipWithNext().map { (a, b) -> TrailRoute.Piece(listOf(a, b), onTrail = false) }, (1 until points.size).toList())

@@ -3,10 +3,12 @@
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Track recording keeps GPS on in a foreground service, with a notification. -->
+    <!-- Recording, Live Routes and Alerts use GPS in a foreground service, with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Live Routes and Alerts buzz. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Only for the optional background map (OpenStreetMap, satellite or user-added tiles). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -48,7 +50,7 @@
         </activity>
 
         <service
-            android:name=".track.RecordingService"
+            android:name=".track.GpsService"
             android:exported="false"
             android:foregroundServiceType="location" />
 
@@ -59,7 +61,12 @@
             android:isolatedProcess="true"
             android:process=":pdf" />
 
-        <!-- Pause and Stop on the track notifications. -->
+        <!-- Wakes the GPS service for its next check. -->
+        <receiver
+            android:name=".track.GpsAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Pause, Stop and Alerts off on the notifications. -->
         <receiver
             android:name=".track.RecordingActionReceiver"
             android:exported="false" />

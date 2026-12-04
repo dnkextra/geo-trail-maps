@@ -1,16 +1,16 @@
 # Privacy policy
 
-Geo Trail Maps — effective 9 November 2026
+Geo Trail Maps — effective 30 November 2026
 
 Geo Trail Maps has no accounts, analytics, advertising or crash reporting. The developer does not receive any data from the app.
 
 ## Location
 
-The app uses your device's location to show where you are on a map and, when you record, to build a track. Recording continues in the background until you stop it, with a notification shown if notifications are allowed for the app. Location is processed on your device and is never sent to the developer. Recorded tracks are stored like your other data (see below), so Android backup and files you export can include them. With each recorded track the app also keeps every position GPS reported while it recorded, including those left out of the track, with their accuracy, speed and bearing. They're stored the same way, so Android backup and a track's *Raw GPS* download can include them too. After you delete the track, they're removed the next time you start recording, once the track has recorded nothing for a day.
+The app uses your device's location to show where you are on a map when you record, to build a track, while navigating, to find you a new way when you leave it and tell you when you reach a stop, and while alerts are on, to tell you when you reach or leave the places you chose. Recording, navigation and alerts continue in the background until you pause or stop them (alerts can be turned off, or set to work only while recording or navigating) or no alert is left to check, with a notification shown if notifications are allowed for the app. If the phone's motion sensor is available, the app may use it while navigating, or while alerts are on, to notice when you start moving, so GPS can be used less. Location is processed on your device and is never sent to the developer. Recorded tracks are stored like your other data (see below), so Android backup and files you export can include them. With each recorded track the app also keeps every position GPS reported while it recorded, including those left out of the track, with their accuracy, speed and bearing. They're stored the same way, so Android backup and a track's *Raw GPS* download can include them too. After you delete the track, they're removed the next time you start recording, once the track has recorded nothing for a day.
 
 ## Data stored on your device
 
-Imported maps, recorded tracks, features you add, and settings are stored in the app's private storage on your phone. They stay there until you delete them in the app or uninstall it.
+Imported maps, recorded tracks, features you add, the route you're navigating and your progress along it, alerts, and whether you were last at each alert's place, lists of the last 50 events while navigating (until you stop or replace the route) and the last 50 for alerts, with their times and places, and settings are stored in the app's private storage on your phone. They stay there until you delete them in the app or uninstall it.
 
 If Android backup or device-to-device transfer is turned on in your phone's settings, Android may include this data in your Google backup or copy it to a new phone. Large maps can exceed Android's backup size limit and be left out.
 
