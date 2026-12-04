@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +54,8 @@ import org.geotrailmaps.ui.theme.MapStyle
 fun PlanStopsCard(
     plan: RoutePlan,
     fromMe: Boolean,
+    /** The last Stop is the end even when it's the only one: the route starts where you are. */
+    endsAtLast: Boolean,
     /** Found for the Stops as they are now, to say how far apart they are; null until then. */
     route: TrailRoute?,
     selected: Int?,
@@ -87,8 +90,9 @@ fun PlanStopsCard(
                 }
             }
             if (folded) return@Column
-            // Scrolls with many Stops, so the map stays in view.
-            Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+            // Scrolls with many Stops, so the map stays in view, in landscape too.
+            val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.3f).dp.coerceAtMost(240.dp)
+            Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
                 if (fromMe) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.MyLocation, null, Modifier.size(18.dp), tint = MapStyle.locationDot)
@@ -115,11 +119,11 @@ fun PlanStopsCard(
                             .clickable(role = Role.Button, onClickLabel = if (isSelected) "Keep it here" else "Move it") { onSelect(i.takeIf { !isSelected }) }
                             .semantics {
                                 this.selected = isSelected
-                                if (i == count - 1 && count > 1) stateDescription = "The end"
+                                if (i == count - 1 && (count > 1 || endsAtLast)) stateDescription = "The end"
                             },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StopBadge(i, count, isSelected)
+                        StopBadge(i, count, isSelected, endsAtLast)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -143,12 +147,12 @@ fun PlanStopsCard(
 
 /** Stop [i]'s number, in its colour on the map. */
 @Composable
-private fun StopBadge(i: Int, count: Int, selected: Boolean) {
+private fun StopBadge(i: Int, count: Int, selected: Boolean, endsAtLast: Boolean) {
     Box(
         Modifier.size(24.dp)
             .background(if (selected) MapStyle.stopSelected else Color.White, CircleShape)
             .padding(2.dp)
-            .background(stopColor(i, count), CircleShape),
+            .background(stopColor(i, count, endsAtLast = endsAtLast), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)

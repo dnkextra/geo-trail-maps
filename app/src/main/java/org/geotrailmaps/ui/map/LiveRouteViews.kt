@@ -441,7 +441,7 @@ fun LiveRouteSheet(
                 for (i in route.stops.indices) {
                     val done = i < progress.next
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).background(stopColor(i, count, progress.next), CircleShape))
+                        Box(Modifier.size(12.dp).background(stopColor(i, count, progress.next, endsAtLast = true), CircleShape))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(stopName(i, count), style = MaterialTheme.typography.bodyLarge)
@@ -577,20 +577,23 @@ fun DrawScope.drawRouteParts(parts: List<DrawnPart>, color: Color, casing: Boole
  * A route's Stops, numbered as [stopName] does. Those before [next] are grey: they've been
  * reached. The last is red, so the end stands out. [selected] has a ring: it's being moved.
  */
-fun DrawScope.drawStops(stops: List<LatLon>, next: Int, proj: MapProjection, viewport: MapViewport, selected: Int? = null) {
+fun DrawScope.drawStops(stops: List<LatLon>, next: Int, proj: MapProjection, viewport: MapViewport, selected: Int? = null, endsAtLast: Boolean = false) {
     stops.forEachIndexed { i, p ->
         val c = proj.toScreen(p)
         if (i == selected) drawCircle(MapStyle.stopSelected, 17f * density, c)
         drawCircle(Color.White, 12f * density, c)
-        drawCircle(stopColor(i, stops.size, next), 10f * density, c)
+        drawCircle(stopColor(i, stops.size, next, endsAtLast), 10f * density, c)
         rotate(-viewport.rotation, c) { drawStopNumber("${i + 1}", c) }
     }
 }
 
-/** As [drawStops] draws Stop [i] of [count]. */
-fun stopColor(i: Int, count: Int, next: Int = 0): Color = when {
+/**
+ * As [drawStops] draws Stop [i] of [count]. The last is the end when there's more than one, or
+ * [endsAtLast]: the route starts somewhere else, such as where you are.
+ */
+fun stopColor(i: Int, count: Int, next: Int = 0, endsAtLast: Boolean = false): Color = when {
     i < next -> MapStyle.stopDone
-    i == count - 1 && count > 1 -> MapStyle.stopEnd
+    i == count - 1 && (count > 1 || endsAtLast) -> MapStyle.stopEnd
     else -> MapStyle.stopAhead
 }
 

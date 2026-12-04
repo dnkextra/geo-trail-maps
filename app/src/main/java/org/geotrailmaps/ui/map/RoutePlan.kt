@@ -29,7 +29,7 @@ data class RoutePlan(val stops: List<PlanStop> = emptyList(), val finding: Boole
         val j = i + by
         if (j !in stops.indices) return this
         val moved = stops.toMutableList().apply { add(j, removeAt(i)) }
-        return RoutePlan(moved, finding && moved.last() == stops.last())
+        return RoutePlan(moved, finding && i != stops.lastIndex && j != stops.lastIndex)
     }
 
     /** The other way round: the last Stop first. */

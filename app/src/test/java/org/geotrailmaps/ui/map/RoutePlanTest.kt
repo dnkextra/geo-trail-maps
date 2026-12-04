@@ -79,6 +79,14 @@ class RoutePlanTest {
     }
 
     @Test
+    fun legsSplitTheRouteAtEachPoint() {
+        val pts = listOf(LatLon(0.0, 0.0), LatLon(0.0, 0.001), LatLon(0.0, 0.002), LatLon(0.0, 0.003))
+        val legs = org.geotrailmaps.geo.straightRoute(pts).legs
+        assertEquals(3, legs.size)
+        legs.forEachIndexed { k, pieces -> assertEquals(listOf(pts[k], pts[k + 1]), pieces.flatMap { it.points }) }
+    }
+
+    @Test
     fun names() {
         val plan = RoutePlan(listOf(stop(1), PlanStop(LatLon(0.0, 0.0))))
         assertEquals("Stop 1, S1", planStopName(plan, 0))
