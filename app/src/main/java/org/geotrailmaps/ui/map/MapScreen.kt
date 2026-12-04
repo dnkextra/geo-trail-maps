@@ -1613,8 +1613,8 @@ private fun MapContent(
             export(name, chosen, layers, kml, "Couldn't export the features. Storage may be full.")
         },
         onDismiss = { exporting = false },
-        // Tracks nearby are listed, but only those that reach the map are ticked.
-        tickedAtFirst = { exportedByDefault(it, session.nearbyBox) },
+        // Tracks shown on every map are listed when nearby, but only those that reach the map are ticked.
+        tickedAtFirst = { f -> exportedByDefault(f, session.layers.any { it.id == f.layerId && it.global }, session.nearbyBox) },
     )
 }
 
