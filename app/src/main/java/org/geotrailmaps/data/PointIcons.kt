@@ -68,6 +68,18 @@ object PointIcons {
         return null
     }
 
+    /** An icon in use on a map: how many points have it, and how many of those are shown. */
+    data class Usage(val icon: String, val count: Int, val shown: Int) {
+        val allShown get() = shown == count
+    }
+
+    /** The icons [features] use (points only), most used first, then in order of first appearance. */
+    fun usage(features: List<Feature>): List<Usage> =
+        features.filter { it.type == FeatureType.POINT && it.icon != null }
+            .groupBy { it.icon!! }
+            .map { (icon, list) -> Usage(icon, list.size, list.count { it.visible }) }
+            .sortedByDescending { it.count } // stable: ties keep their order
+
     /** [icon] moved to the front of [recent], which keeps at most [max]. */
     fun used(recent: List<String>, icon: String, max: Int = MAX_RECENT): List<String> =
         (listOf(icon) + recent.filter { it != icon }).take(max)

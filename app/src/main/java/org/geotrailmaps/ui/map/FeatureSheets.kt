@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Hiking
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
+import org.geotrailmaps.data.PointIcons
 import org.geotrailmaps.data.LayerKind
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Navigation
@@ -72,6 +74,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -581,6 +584,8 @@ class FeatureListActions(
     val onSeeThrough: (Float) -> Unit,
     val onSeeThroughDone: () -> Unit,
     val onFeatureVisible: (Feature, Boolean) -> Unit,
+    /** Shows or hides every point with an icon, in all layers. */
+    val onIconVisible: (String, Boolean) -> Unit,
 )
 
 /**
@@ -724,6 +729,34 @@ fun FeatureListSheet(
                     colors = transparent,
                     modifier = Modifier.clickable(onClickLabel = "Change", role = Role.Button) { choosingBasemap = true },
                 )
+            }
+            // Icons in use: one tap shows or hides all the points with it, whatever their layer.
+            val icons = PointIcons.usage(features)
+            if (icons.isNotEmpty()) item(key = "icons") {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (u in icons) {
+                        val state = when {
+                            u.shown == 0 -> "Hidden"
+                            u.allShown -> "All shown"
+                            else -> "${u.shown} of ${u.count} shown"
+                        }
+                        FilterChip(
+                            // Partly shown: selected but dimmed, with the shown count.
+                            selected = u.shown > 0,
+                            onClick = { actions.onIconVisible(u.icon, !u.allShown) },
+                            label = { Text(if (u.shown == 0 || u.allShown) "${u.icon} ${u.count}" else "${u.icon} ${u.shown}/${u.count}") },
+                            modifier = Modifier
+                                .alpha(if (u.shown == 0 || u.allShown) 1f else 0.7f)
+                                .semantics {
+                                    contentDescription = "Points with ${u.icon}, ${countText(u.count)}"
+                                    stateDescription = state
+                                },
+                        )
+                    }
+                }
             }
             val mineOpen = expanded["mine"] != false
             item(key = "mine") {

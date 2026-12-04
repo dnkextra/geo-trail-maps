@@ -312,6 +312,17 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     fun setFeatureVisible(id: String, visible: Boolean) = updateFeature(id, { it.visible == visible }) { it.copy(visible = visible) }
 
+    /** Shows or hides every point with [icon], in any layer, through each feature's own flag so its checkbox agrees. */
+    fun setIconVisible(icon: String, visible: Boolean) {
+        val ids = features.filter { it.type == FeatureType.POINT && it.icon == icon && it.visible != visible }.map { it.id }.toSet()
+        if (ids.isEmpty()) return
+        // Global layers' points are stored apart from this map's.
+        val (globalIds, localIds) = ids.partition { isGlobalFeature(it) }
+        fun MapFeatures.set(of: Set<String>) = copy(features = features.map { if (it.id in of) it.copy(visible = visible) else it })
+        if (localIds.isNotEmpty()) changeLocal { it.set(localIds.toSet()) }
+        if (globalIds.isNotEmpty()) changeGlobal { it.set(globalIds.toSet()) }
+    }
+
     /** Uses the layer's lines (only those in [folders], if given) for trail distance, or stops. */
     fun setLayerTrails(id: String, trails: Boolean, folders: Set<String>?) {
         change(isGlobal(id)) { d -> d.withLayer(id) { it.copy(trails = trails, trailGroups = folders.takeIf { trails }) } }

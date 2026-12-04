@@ -73,4 +73,22 @@ class PointIconsTest {
             <Point><coordinates>-120,49</coordinates></Point></Placemark></Document></kml>"""
         assertNull(FeatureImport.parse("other.kml", kml.toByteArray(), 0).features.single().icon)
     }
+
+    @Test
+    fun usageCountsShownPointsByIcon() {
+        fun point(id: String, icon: String?, visible: Boolean = true, type: FeatureType = FeatureType.POINT) =
+            Feature(id = id, name = id, type = type, points = listOf(LatLon(0.0, 0.0)), color = 0, icon = icon, visible = visible)
+        val usage = PointIcons.usage(
+            listOf(
+                point("a", "🐍"), point("b", "💧", visible = false), point("c", "🐍", visible = false),
+                point("d", "💧", visible = false), point("e", "💧", visible = false), point("f", null),
+                point("g", "🌸", type = FeatureType.LINE),
+            ),
+        )
+        // Most used first; lines and points without an icon don't count.
+        assertEquals(listOf("💧", "🐍"), usage.map { it.icon })
+        assertEquals(PointIcons.Usage("💧", 3, 0), usage[0])
+        assertEquals(PointIcons.Usage("🐍", 2, 1), usage[1])
+        assertEquals(false, usage[1].allShown)
+    }
 }
