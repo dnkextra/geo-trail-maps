@@ -103,4 +103,13 @@ class PointIconsTest {
         assertEquals(1, PointIcons.fitting(widths, gap = 4f, room = 100f, moreWidth = 30f))
         assertEquals(0, PointIcons.fitting(widths, gap = 4f, room = 50f, moreWidth = 30f))
     }
+
+    @Test
+    fun showingSomeKeepsEveryOtherFeature() {
+        fun feature(id: String) = Feature(id = id, name = id, type = FeatureType.POINT, points = listOf(LatLon(0.0, 0.0)), color = 0)
+        val all = MapFeatures(features = listOf(feature("a"), feature("b"), feature("c")))
+        val after = all.withVisible(setOf("b"), visible = false)
+        assertEquals(listOf("a", "b", "c"), after.features.map { it.id })
+        assertEquals(listOf(true, false, true), after.features.map { it.visible })
+    }
 }

@@ -312,15 +312,14 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     fun setFeatureVisible(id: String, visible: Boolean) = updateFeature(id, { it.visible == visible }) { it.copy(visible = visible) }
 
-    /** Shows or hides all of [features] at once, through each one's own flag so its checkbox agrees. */
-    fun setFeaturesVisible(features: List<Feature>, visible: Boolean) {
-        val ids = features.filter { it.visible != visible }.map { it.id }.toSet()
+    /** Shows or hides all of [toChange] at once, through each one's own flag so its checkbox agrees. */
+    fun setFeaturesVisible(toChange: List<Feature>, visible: Boolean) {
+        val ids = toChange.filter { it.visible != visible }.map { it.id }.toSet()
         if (ids.isEmpty()) return
         // Global layers' points are stored apart from this map's.
         val (globalIds, localIds) = ids.partition { isGlobalFeature(it) }
-        fun MapFeatures.set(of: Set<String>) = copy(features = features.map { if (it.id in of) it.copy(visible = visible) else it })
-        if (localIds.isNotEmpty()) changeLocal { it.set(localIds.toSet()) }
-        if (globalIds.isNotEmpty()) changeGlobal { it.set(globalIds.toSet()) }
+        if (localIds.isNotEmpty()) changeLocal { it.withVisible(localIds.toSet(), visible) }
+        if (globalIds.isNotEmpty()) changeGlobal { it.withVisible(globalIds.toSet(), visible) }
     }
 
     /** Uses the layer's lines (only those in [folders], if given) for trail distance, or stops. */

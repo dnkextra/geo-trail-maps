@@ -150,6 +150,8 @@ data class MapFeatures(
     val hiddenGlobal: Set<String> = emptySet(),
 ) {
     fun withFeature(id: String, edit: (Feature) -> Feature) = copy(features = features.map { if (it.id == id) edit(it) else it })
+    /** The features with these [ids] shown or hidden; every other one kept as it is. */
+    fun withVisible(ids: Set<String>, visible: Boolean) = copy(features = features.map { if (it.id in ids) it.copy(visible = visible) else it })
     fun withLayer(id: String, edit: (FeatureLayer) -> FeatureLayer) = copy(layers = layers.map { if (it.id == id) edit(it) else it })
 
     /** Replaces the feature with [feature]'s id, or adds it. */

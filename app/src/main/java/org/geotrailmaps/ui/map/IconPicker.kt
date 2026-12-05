@@ -57,8 +57,8 @@ private val SLOT = 48.dp
 private fun dpSp(size: Dp) = with(LocalDensity.current) { size.toSp() }
 
 /**
- * A point's icon: none, the icons used most recently (as many as fit on one line, with this
- * point's own first if it isn't among them), and a button to choose another.
+ * A feature's icon: none, the icons used most recently (as many as fit on one line, with this
+ * feature's own first if it isn't among them), and a button to choose another.
  */
 @Composable
 fun IconRow(icon: String?, recent: List<String>, onSelect: (String?) -> Unit) {

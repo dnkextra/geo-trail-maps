@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -81,7 +80,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -729,19 +727,22 @@ fun FeatureListSheet(
         // The icon toggles on each layer's line, and those that don't fit there.
         val widths = rememberToggleWidths()
         val density = LocalDensity.current
-        val nameMeasurer = rememberTextMeasurer()
+        // Enough to keep every layer's name measured while the sheet is open.
+        val nameMeasurer = rememberTextMeasurer(cacheSize = 64)
         val nameStyle = MaterialTheme.typography.titleSmall
         // Kept while the sheet is open, though it's only shown this once.
         val showHint = remember { iconHint }
         var hintClosed by remember { mutableStateOf(false) }
+        // Under the first layer with icons: its toggles (or "+N") are always on its line or just under it.
         val hintFor = if (mine.any { it.icon != null }) "mine" else layers.firstOrNull { l -> byLayer[l.id].orEmpty().any { it.icon != null } }?.id
-        if (showHint && hintFor != null) LaunchedEffect(Unit) { onIconHintShown() }
+        val hinting = showHint && !hintClosed && hintFor != null
         BoxWithConstraints {
         val sheetWidth = maxWidth.px(density)
 
         /**
-         * How a layer's icons are laid out: all on its line, as many as fit there with a "+N"
-         * (closed), or all on their own row just under it (open). [buttons]: its own on the line.
+         * How a layer's icons are laid out: how many go on its line (all, or as many as fit there
+         * beside a "+N", when closed), and whether they're all on their own row just under it
+         * (when open, and they don't all fit). [buttons]: the layer's own, on the line.
          */
         fun toggleLayout(name: String, usages: List<PointIcons.Usage>, buttons: Int, open: Boolean): Pair<Int, Boolean> {
             if (usages.isEmpty()) return 0 to false
@@ -749,7 +750,8 @@ fun FeatureListSheet(
             val fixed = (16.dp + 48.dp + 16.dp + 16.dp + 16.dp + 40.dp * buttons).px(density)
             // The name keeps its room, up to 40% of the line.
             val nameRoom = minOf(nameMeasurer.measure(name, nameStyle).size.width.toFloat(), sheetWidth * 0.4f)
-            val fits = PointIcons.fitting(usages.map(widths::of), TOGGLE_GAP.px(density), sheetWidth - fixed - nameRoom, widths.more(usages.size))
+            // Each at its widest ("5/5"), so showing or hiding some doesn't move them on or off the line.
+            val fits = PointIcons.fitting(usages.map(widths::widest), TOGGLE_GAP.px(density), sheetWidth - fixed - nameRoom, widths.more(usages.size))
             return when {
                 fits == null -> usages.size to false
                 open -> 0 to true
@@ -774,15 +776,16 @@ fun FeatureListSheet(
         }
 
         @Composable
-        fun Hint(key: String) {
-            if (!showHint || hintClosed || hintFor != key) return
+        fun Hint() {
+            // Counted as shown once it's actually on screen.
+            LaunchedEffect(Unit) { onIconHintShown() }
             Text(
                 "Tap an icon to show or hide everything with it in this layer",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.inverseOnSurface,
                 modifier = Modifier.padding(start = 80.dp, end = 16.dp, bottom = 6.dp)
                     .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(6.dp))
-                    .clickable(onClickLabel = "Close") { hintClosed = true }
+                    .clickable(onClickLabel = "Close", role = Role.Button) { hintClosed = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
@@ -845,7 +848,7 @@ fun FeatureListSheet(
                             )
                         }
                     },
-                    trailingContent = if (mineInline > 0) ({ Toggles("My features", mine, mineIcons, mineInline) { expanded["mine"] = true } }) else null,
+                    trailingContent = if (mineIcons.isNotEmpty() && !mineRow) ({ Toggles("My features", mine, mineIcons, mineInline) { expanded["mine"] = true } }) else null,
                     colors = transparent,
                     modifier = if (mine.isEmpty()) Modifier else Modifier
                         .clickable(onClickLabel = if (mineOpen) "Collapse" else "Expand") { expanded["mine"] = !mineOpen }
@@ -853,7 +856,7 @@ fun FeatureListSheet(
                 )
             }
             if (mineRow) item(key = "mine-icons") { TogglesRow("My features", mine, mineIcons) }
-            item(key = "mine-hint") { Hint("mine") }
+            if (hinting && hintFor == "mine") item(key = "mine-hint") { Hint() }
             if (mineOpen) items(mine, key = { it.id }) { FeatureRow(it) }
             for (layer in layers.filter { it.kind != LayerKind.DEFAULT }) {
                 // Tracks newest first, so the one being recorded is at the top.
@@ -897,7 +900,7 @@ fun FeatureListSheet(
                         },
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (inline > 0) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
+                                if (icons.isNotEmpty() && !iconRow) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
                                 if (lineFolders.isNotEmpty()) {
                                     SmallIconButton(
                                         Icons.Filled.Hiking, "Trail distance with ${layer.name}",
@@ -950,7 +953,7 @@ fun FeatureListSheet(
                     )
                 }
                 if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(layer.name, items, icons) }
-                item(key = "hint-${layer.id}") { Hint(layer.id) }
+                if (hinting && hintFor == layer.id) item(key = "hint-${layer.id}") { Hint() }
                 if (open) items(items, key = { it.id }) { FeatureRow(it, layerVisible = layer.visible) }
             }
         }
