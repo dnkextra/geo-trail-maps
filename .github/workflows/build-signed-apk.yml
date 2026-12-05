@@ -140,7 +140,17 @@ jobs:
           build_file.write_text(source)
           PY
           fi
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+          gradle_log="$RUNNER_TEMP/gradle-build.log"
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$gradle_log"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Plugin Repositories \(could not resolve plugin artifact|Could not resolve all (files|artifacts) for configuration' "$gradle_log"; then
+              exit 1
+            fi
+            echo "Gradle dependency resolution failed. Retrying in $((attempt * 10)) seconds."
+            sleep "$((attempt * 10))"
+          done
 
       - name: Package build outputs
         shell: bash
