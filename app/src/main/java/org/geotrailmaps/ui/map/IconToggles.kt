@@ -49,6 +49,8 @@ private fun PointIcons.Usage.label() = if (shown == 0 || allShown) "$count" else
 /** Works out how wide each toggle (and a "+N" one) will be, at the current font size. */
 class ToggleWidths(private val measure: (String) -> Float, private val fixed: Float, private val pad: Float) {
     fun of(u: PointIcons.Usage) = fixed + measure(u.label())
+    /** As wide as [u]'s toggle gets, with some of them shown. */
+    fun widest(u: PointIcons.Usage) = fixed + measure(if (u.count == 1) "1" else "${u.count}/${u.count}")
     fun more(n: Int) = pad + measure("+$n")
 }
 
@@ -141,5 +143,5 @@ fun MoreIconsToggle(n: Int, layerName: String, onClick: () -> Unit) {
     }
 }
 
-/** For [Dp] arithmetic in the sheet. */
+/** A [Dp] in pixels. */
 internal fun Dp.px(density: androidx.compose.ui.unit.Density) = with(density) { toPx() }

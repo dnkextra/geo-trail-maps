@@ -369,7 +369,8 @@ private fun TrackRow(
         headlineContent = {
             Row(Modifier.alpha(textAlpha), verticalAlignment = Alignment.CenterVertically) {
                 // Points and areas from layers shown on all maps are listed here too: say which is which.
-                if (!isTrack) {
+                // A track shows its icon, if it has one.
+                if (!isTrack || f.icon != null) {
                     FeatureIcon(f.type, f.icon, Color(f.color), 16.dp)
                     Spacer(Modifier.size(6.dp))
                 }
