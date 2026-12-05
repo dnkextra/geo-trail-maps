@@ -1,6 +1,11 @@
 package org.geotrailmaps.ui.map
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +63,7 @@ fun ActivityBar(
  * The Live Route's details, while [open], wherever they're opened from. [onShow] shows a recent
  * event on the map; null where there's no map. [beforeSave]: as for [SaveRouteDialog].
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveRouteDetails(
     open: Boolean,
@@ -70,30 +76,37 @@ fun LiveRouteDetails(
 ) {
     val live by LiveChecks.live.collectAsState()
     val recent by LiveChecks.recent.collectAsState()
-    val canUndoRemove by LiveChecks.canUndoRemove.collectAsState()
+    val canUndo by LiveChecks.canUndo.collectAsState()
     var saving by remember { mutableStateOf<LiveRoute?>(null) }
     val details = live
     if (open && details != null) {
-        LiveRouteSheet(
-            live = details,
-            status = details.status(),
-            units = units,
-            recent = recent.filter { it.route == details.id },
-            onShow = onShow,
-            // Closed first, as it would cover the message.
-            onPauseResume = { onDismiss(); controls.pauseOrResumeRoute() },
-            onRemoveStop = { i ->
-                // The last one left asks to stop navigating: closed first, so the question isn't behind it.
-                if (details.route.stops.size - details.progress.next == 1) onDismiss()
-                LiveChecks.removeStop(i)
-            },
-            onUndoRemove = if (canUndoRemove) LiveChecks::undoRemove else null,
-            onMoveStop = LiveChecks::moveStop,
-            onMute = LiveChecks::setMuted,
-            onSave = { onDismiss(); saving = details.route },
-            onStop = { onDismiss(); LiveChecks.stopAsked.value = true },
-            onDismiss = onDismiss,
-        )
+        ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            LiveRoutePane(
+                live = details,
+                status = details.status(),
+                units = units,
+                recent = recent.filter { it.route == details.id },
+                canUndo = canUndo,
+                maxHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp,
+                // Closed first, as it would cover the message.
+                onPauseResume = { onDismiss(); controls.pauseOrResumeRoute() },
+                onMute = LiveChecks::setMuted,
+                onStop = { onDismiss(); LiveChecks.stopAsked.value = true },
+                onMove = LiveChecks::moveStop,
+                onRemove = { i ->
+                    // The last one left asks to stop navigating: closed first, so the question isn't behind it.
+                    if (details.route.stops.size - details.progress.next == 1) onDismiss()
+                    LiveChecks.removeStop(i)
+                },
+                onUndo = LiveChecks::undo,
+                // There's no map here to add one on.
+                onAddStop = null,
+                onSave = { onDismiss(); saving = details.route },
+                onShow = onShow,
+                onPreview = { _, _ -> },
+                onClose = null,
+            )
+        }
     }
     saving?.let { route -> SaveRouteDialog(route, library, controls, beforeSave) { saving = null } }
 }

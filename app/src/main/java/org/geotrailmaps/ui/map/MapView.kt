@@ -271,6 +271,8 @@ fun MapView(
     /** Null turns long press off (while a tool takes taps). */
     onLongPress: ((Offset) -> Unit)? = null,
     onUserMove: () -> Unit = {},
+    /** Pins that can be long-pressed and dragged; null if none can. */
+    pinDrag: PinDrag? = null,
     /** Drawn under the PDF page (the background map). */
     underlay: DrawScope.() -> Unit = {},
     /** How much the underlay shows through the page's paper, 0..1 (see [RenderedRegion.keyed]). */
@@ -286,6 +288,7 @@ fun MapView(
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val longPress = onLongPress != null
     val currentOnUserMove by rememberUpdatedState(onUserMove)
+    val currentPinDrag by rememberUpdatedState(pinDrag)
 
     Canvas(
         modifier
@@ -349,6 +352,44 @@ fun MapView(
                         }
                     }
                 }
+            }
+            // Last, so it sees each event first: once a pin is lifted, it takes the gesture
+            // from panning and tapping.
+            .pointerInput(viewport, pinDrag != null) {
+                if (currentPinDrag == null) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val drag = currentPinDrag ?: return@awaitEachGesture
+                    val pin = drag.hit(viewport.screenToView(down.position)) ?: return@awaitEachGesture
+                    // Held still for a long press, with one finger: anything else is the map's.
+                    val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed || event.changes.size > 1 || change.isConsumed) return@withTimeoutOrNull false
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull false
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        false
+                    }
+                    if (held != null) return@awaitEachGesture
+                    drag.onStart(pin)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        event.changes.forEach { it.consume() }
+                        if (change == null) {
+                            drag.onCancel()
+                            break
+                        }
+                        val at = viewport.screenToView(change.position)
+                        if (!change.pressed) {
+                            drag.onDrop(pin, at)
+                            break
+                        }
+                        drag.onMove(pin, at)
+                    }
+                }
             },
     ) {
         drawRect(MapStyle.background)
@@ -395,3 +436,16 @@ fun MapView(
         }
     }
 }
+
+/**
+ * Pins that can be moved: long-press one and drag it. [hit] says which pin is at a place (in view
+ * coordinates, like taps), if any. Then [onStart], [onMove] as it's dragged, and [onDrop] where
+ * it's let go (or [onCancel]).
+ */
+class PinDrag(
+    val hit: (Offset) -> Int?,
+    val onStart: (Int) -> Unit,
+    val onMove: (Int, Offset) -> Unit,
+    val onDrop: (Int, Offset) -> Unit,
+    val onCancel: () -> Unit,
+)

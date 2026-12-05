@@ -21,17 +21,45 @@ private fun partsToJson(parts: List<RoutePart>) = JSONArray().apply {
 
 private fun partsFromJson(a: JSONArray) = a.map { i -> getJSONObject(i).let { RoutePart(pointsFromJson(it.getJSONArray("points")), it.getBoolean("onTrail")) } }
 
+private fun stopsToJson(stops: List<RouteStop>) = JSONArray().apply {
+    stops.forEach { put(JSONObject().put("at", JSONArray(listOf(it.at.lat, it.at.lon))).put("letter", it.letter).putOpt("name", it.name)) }
+}
+
+/** Before Stops had letters they were saved as just where they were: they get theirs in order. */
+private fun stopsFromJson(a: JSONArray) = a.map { i ->
+    optJSONObject(i)?.let { o ->
+        val at = o.getJSONArray("at")
+        RouteStop(LatLon(at.getDouble(0), at.getDouble(1)), o.getString("letter"), if (o.has("name")) o.getString("name") else null)
+    } ?: getJSONArray(i).let { RouteStop(LatLon(it.getDouble(0), it.getDouble(1)), stopLetter(i)) }
+}
+
+private fun shapesToJson(shapes: Map<LegKey, Shape>) = JSONArray().apply {
+    for ((k, s) in shapes) put(JSONObject().put("from", k.from).put("to", k.to).put("segments", JSONArray().apply { s.forEach { put(pointsToJson(it)) } }))
+}
+
+private fun shapesFromJson(a: JSONArray?): Map<LegKey, Shape> = a?.map { i ->
+    getJSONObject(i).let { o -> LegKey(o.getString("from"), o.getString("to")) to o.getJSONArray("segments").map { j -> pointsFromJson(getJSONArray(j)) } }
+}?.toMap().orEmpty()
+
 internal fun routeToJson(id: String, route: LiveRoute): String =
-    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", pointsToJson(route.stops))
+    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", stopsToJson(route.stops))
         .put("stopsAlong", JSONArray().apply { route.stopsAlong.forEach { put(it ?: JSONObject.NULL) } })
-        .put("follow", route.follow.name).toString()
+        .put("follow", route.follow.name).put("shapes", shapesToJson(route.shapes)).put("letters", route.letters).toString()
 
 internal fun routeFromJson(text: String): Pair<String, LiveRoute> = JSONObject(text).let { o ->
+    val parts = partsFromJson(o.getJSONArray("parts"))
+    val stops = stopsFromJson(o.getJSONArray("stops"))
+    val follow = o.getString("follow")
+    // Saved before each leg had its own way: a Line or Track kept its shape between its two ends.
+    val shapes = if (follow == "SHAPE" && stops.size == 2) mapOf(LegKey(stops[0].letter, stops[1].letter) to parts.map { it.points })
+    else shapesFromJson(o.optJSONArray("shapes"))
     o.getString("id") to LiveRoute(
-        partsFromJson(o.getJSONArray("parts")),
-        pointsFromJson(o.getJSONArray("stops")),
+        parts,
+        stops,
         o.getJSONArray("stopsAlong").map { if (isNull(it)) null else getDouble(it) },
-        Follow.valueOf(o.getString("follow")),
+        if (follow == "LINES") Follow.LINES else Follow.TRAILS,
+        shapes,
+        o.optInt("letters", stops.size),
     )
 }
 
