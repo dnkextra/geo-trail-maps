@@ -383,6 +383,9 @@ private fun MapContent(
     var showLive by remember { mutableStateOf(false) }
     /** Adding Stops to the Live Route: taps on the map add them. */
     var addingLiveStop by remember { mutableStateOf(false) }
+    // While adding: the Stop the next one goes before (null: at the end), and the letters added so far.
+    var addBefore by remember { mutableStateOf<String?>(null) }
+    val addedStops = remember { mutableStateListOf<String>() }
     /** While one of the Live Route's Stops is dragged in its list: where it would go. */
     var livePreview by remember { mutableStateOf<RoutePlan?>(null) }
     /** The letter of that Stop. */
@@ -1066,7 +1069,7 @@ private fun MapContent(
                     lines.hitTest(pos, viewport, with(density) { 16.dp.toPx() }) { it in usedLines }?.let { draft = draft.togglePick(it) }
                 } else if (routing || addingLiveStop) {
                     val (at, name) = stopPlace(pos)
-                    if (routing) changePlan(plan.add(at, name)) else LiveChecks.addStop(at, name)
+                    if (routing) changePlan(plan.add(at, name)) else LiveChecks.addStop(at, name, addBefore)?.let { addedStops += it }
                 } else if (tapping) {
                     val p = proj.toLatLon(pos)
                     tapPoints += p
@@ -1308,13 +1311,6 @@ private fun MapContent(
                             },
                             onClose = { planListOpen = false },
                         )
-                    } else if (l != null && addingLiveStop) {
-                        AddLiveStopBar(
-                            letter = stopLetter(l.route.letters),
-                            canUndo = liveCanUndo,
-                            onUndo = LiveChecks::undo,
-                            onDone = { addingLiveStop = false },
-                        )
                     } else if (l != null && showLive) {
                         LiveRoutePane(
                             live = l,
@@ -1331,6 +1327,8 @@ private fun MapContent(
                             onUndo = LiveChecks::undo,
                             onAddStop = if (geo != null) ({
                                 showLive = false
+                                addBefore = null
+                                addedStops.clear()
                                 addingLiveStop = true
                             }) else null,
                             onSave = { savingRoute = l.route },
@@ -1359,7 +1357,23 @@ private fun MapContent(
                         minOf(PANEL_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 2f), with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.4f),
                     )
                     Box(Modifier.fillMaxWidth().height(panelHeight)) {
-                        if (searching && geo != null) {
+                        val l = live
+                        if (l != null && addingLiveStop) {
+                            AddStopPanel(
+                                ahead = l.route.stops.drop(l.progress.next),
+                                newLetter = stopLetter(l.route.letters),
+                                before = addBefore,
+                                canUndo = addedStops.isNotEmpty(),
+                                onBefore = { addBefore = it },
+                                onUndo = { addedStops.removeLastOrNull()?.let { LiveChecks.removeStops(listOf(it)) } },
+                                onCancel = {
+                                    LiveChecks.removeStops(addedStops.toList())
+                                    addedStops.clear()
+                                    addingLiveStop = false
+                                },
+                                onDone = { addingLiveStop = false },
+                            )
+                        } else if (searching && geo != null) {
                             SearchPanel(
                                 query = searchQuery,
                                 onQueryChange = { searchQuery = it },

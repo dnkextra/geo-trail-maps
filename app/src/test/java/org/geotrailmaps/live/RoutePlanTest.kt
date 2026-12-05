@@ -31,6 +31,13 @@ class RoutePlanTest {
     }
 
     @Test
+    fun aStopCanGoBeforeAChosenOne() {
+        val plan = RoutePlan().add(at(0, 0)).add(at(100, 0)).add(at(200, 0))
+        assertEquals("ADBC", plan.add(at(50, 0), before = "B").letters())
+        assertEquals("ABCD", plan.add(at(300, 0), before = "Z").letters())
+    }
+
+    @Test
     fun newStopsGoAtTheEndOrBeforeWhereFindRouteGoes() {
         val found = RoutePlan(finding = true).add(at(500, 0)).add(at(100, 0)).add(at(200, 0))
         assertEquals("BCA", found.letters())

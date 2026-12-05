@@ -242,12 +242,23 @@ object LiveChecks {
         edit(live, ahead, ahead.move(a, b))
     }
 
-    /** A new Stop [at], after the last one: it's where the route ends now. */
-    fun addStop(at: LatLon, name: String?) {
-        val live = _live.value ?: return
-        if (live.arrived) return
+    /** A new Stop [at], before Stop [before] (by letter) or at the end. Its letter, if it was added. */
+    fun addStop(at: LatLon, name: String?, before: String? = null): String? {
+        val live = _live.value ?: return null
+        if (live.arrived) return null
         val ahead = aheadOf(live)
-        edit(live, ahead, ahead.add(at, name))
+        val added = ahead.add(at, name, before)
+        edit(live, ahead, added)
+        return stopLetter(ahead.letters)
+    }
+
+    /** Takes off the Stops with these [letters] that are still ahead, as long as one is left. */
+    fun removeStops(letters: Collection<String>) {
+        val live = _live.value ?: return
+        val ahead = aheadOf(live)
+        val left = ahead.stops.indices.reversed().filter { ahead.stops[it].letter in letters }.fold(ahead) { p, i -> p.remove(i) }
+        if (left.stops.size == ahead.stops.size || left.stops.isEmpty()) return
+        edit(live, ahead, left)
     }
 
     /** Puts the Stops back as they were before the last change. */

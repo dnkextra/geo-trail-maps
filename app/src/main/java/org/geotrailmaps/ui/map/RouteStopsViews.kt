@@ -338,8 +338,9 @@ private fun StopRows(
     }
     val order = stops.indices.toMutableList().apply { val f = dragFrom; if (f != null && target != null) add(target, removeAt(f)) }
     val last = stops.lastIndex
-    for (i in order) {
-        if (i == youAt) YouRow("You")
+    order.forEachIndexed { place, i ->
+        // By place, so it stays put while a Stop is dragged past it.
+        if (place == youAt) YouRow("You")
         key(stops[i].letter) {
             val s = stops[i]
             val done = i < firstEditable
@@ -511,14 +512,68 @@ fun LiveRoutePane(
 /** How many events are listed before "Show all". */
 private const val RECENT_SHOWN = 3
 
-/** Adding a Stop while navigating: the next tap on the map (or a pin) adds it, at the end. */
+/**
+ * Adding Stops while navigating, in the bottom panel like planning: each tap on the map (or a
+ * pin) adds one where the new one is shown in the strip, [newLetter] before Stop [before] or at the end if
+ * that's null. Tapping where you are or a Stop puts the next one after it. ✕ takes off the Stops
+ * added since this opened.
+ */
 @Composable
-fun AddLiveStopBar(letter: String, canUndo: Boolean, onUndo: () -> Unit, onDone: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        StopBadge(letter)
-        Spacer(Modifier.width(12.dp))
-        Text("Tap the map or a pin", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
-        FilledTonalIconButton(onClick = onDone) { Icon(Icons.Filled.Check, "Done adding stops") }
+fun AddStopPanel(
+    ahead: List<RouteStop>,
+    newLetter: String,
+    before: String?,
+    canUndo: Boolean,
+    onBefore: (String?) -> Unit,
+    onUndo: () -> Unit,
+    onCancel: () -> Unit,
+    onDone: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tap the map or a pin", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+            IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, "Cancel adding stops") }
+        }
+        Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val at = before?.let { b -> ahead.indexOfFirst { it.letter == b }.takeIf { it >= 0 } } ?: ahead.size
+            val scroll = rememberScrollState()
+            Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+                @Composable
+                fun Slot() {
+                    Arrow()
+                    NewStopBadge(newLetter)
+                }
+                // Each is a target: the next Stop goes after it.
+                Box(
+                    Modifier.size(36.dp, 44.dp).clickable(onClickLabel = "Add after where you are", role = Role.Button) { onBefore(ahead.firstOrNull()?.letter) },
+                    contentAlignment = Alignment.Center,
+                ) { YouDot() }
+                if (at == 0) Slot()
+                ahead.forEachIndexed { i, s ->
+                    Arrow()
+                    Box(
+                        Modifier.size(36.dp, 44.dp).clickable(onClickLabel = "Add after ${stopTitle(s)}", role = Role.Button) { onBefore(ahead.getOrNull(i + 1)?.letter) },
+                        contentAlignment = Alignment.Center,
+                    ) { StopBadge(s.letter) }
+                    if (at == i + 1) Slot()
+                }
+            }
+            Button(onClick = onDone, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Done") }
+        }
+    }
+}
+
+@Composable
+private fun Arrow() = Text("›", color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(10.dp), fontSize = 12.sp)
+
+/** Where the next Stop added goes: its letter, outlined. */
+@Composable
+private fun NewStopBadge(letter: String) {
+    Box(
+        Modifier.padding(horizontal = 6.dp).size(28.dp).border(2.dp, stopColor(letter), CircleShape).semantics { contentDescription = "New stop $letter goes here" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(letter, color = stopColor(letter), fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }

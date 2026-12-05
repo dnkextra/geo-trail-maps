@@ -46,10 +46,11 @@ data class RoutePlan(
     /** Each leg's shape, or null where it's found along trails or straight. */
     val legShapes: List<Shape?> get() = (0 until stops.size - 1).map(::shapeAfter)
 
-    /** A new Stop at the end, or before where Find route goes. */
-    fun add(at: LatLon, name: String? = null): RoutePlan {
+    /** A new Stop at the end, or before where Find route goes, or before Stop [before] (by letter) if it's there. */
+    fun add(at: LatLon, name: String? = null, before: String? = null): RoutePlan {
         val stop = RouteStop(at, stopLetter(letters), name)
-        val i = if (finding && stops.isNotEmpty()) stops.lastIndex else stops.size
+        val i = before?.let { b -> stops.indexOfFirst { it.letter == b }.takeIf { it >= 0 } }
+            ?: if (finding && stops.isNotEmpty()) stops.lastIndex else stops.size
         return copy(stops = stops.toMutableList().apply { add(i, stop) }, letters = letters + 1).attach(i)
     }
 
