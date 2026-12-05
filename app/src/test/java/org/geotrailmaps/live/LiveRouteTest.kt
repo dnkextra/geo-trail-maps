@@ -246,9 +246,9 @@ class LiveRouteTest {
     @Test
     fun buzzes() {
         val p = CheckedPosition(at(0.0, 0.0), 8.0, 0)
-        assertEquals(Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0))))
-        assertEquals("arriving at the last Stop", Buzz.ARRIVED, liveBuzz(listOf(LiveEventAt(LiveEvent.ARRIVED, p, 1))))
-        assertEquals(Buzz.ARRIVED, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0), LiveEventAt(LiveEvent.ARRIVED, p, 1))))
+        assertEquals(Buzz.STOP, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0))))
+        assertEquals("arriving at the last Stop", Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.ARRIVED, p, 1))))
+        assertEquals(Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0), LiveEventAt(LiveEvent.ARRIVED, p, 1))))
         assertNull("leaving buzzes once there's a new way", liveBuzz(listOf(LiveEventAt(LiveEvent.LEFT_ROUTE, p, 0))))
     }
 }

@@ -231,18 +231,18 @@ fun LiveRoute.withStops(ahead: RoutePlan, way: TrailRoute, progress: LiveProgres
     ) to LiveProgress(next = progress.next, off = false, last = progress.last)
 }
 
-/** The three buzzes: two short ones for good news or going on to something, three long ones for the opposite, and one longer one for arriving. */
+/** The three buzzes: one for a Stop, two short ones for arriving or good news, three long ones for leaving or bad news. */
 enum class Buzz(val label: String, val meaning: String) {
-    ON("Two short buzzes", "You reached a stop, you're at a place with a proximity alert, or GPS is back"),
+    STOP("One buzz", "You reached a stop"),
+    ON("Two short buzzes", "You reached the end of the route, you're at a place with a proximity alert, or GPS is back"),
     OFF("Three long buzzes", "You left the route and there's a new way from where you are, you left a place with a proximity alert, or GPS was lost"),
-    ARRIVED("One long buzz", "You reached the end of the route"),
 }
 
 /** The buzz for what happened in a batch of Positions, if any. Leaving the route buzzes once the new way is found. */
 fun liveBuzz(events: List<LiveEventAt>): Buzz? =
     when {
-        events.any { it.event == LiveEvent.ARRIVED } -> Buzz.ARRIVED
-        events.any { it.event == LiveEvent.REACHED_STOP } -> Buzz.ON
+        events.any { it.event == LiveEvent.ARRIVED } -> Buzz.ON
+        events.any { it.event == LiveEvent.REACHED_STOP } -> Buzz.STOP
         else -> null
     }
 

@@ -1,5 +1,6 @@
 package org.geotrailmaps.ui.map
 
+import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
 import androidx.compose.animation.core.animate
 import androidx.compose.material.icons.filled.Close
@@ -1504,6 +1505,8 @@ private fun MapContent(
                                 },
                                 // While there's a Live Route, its details (on any map).
                                 navigating = live != null,
+                                navigationRunning = live?.let { !it.paused && !it.arrived } == true,
+                                recording = recording.status,
                                 onNavigate = { if (live != null) showLive = true else openNavigationPanel() },
                                 onTrack = { if (recordingHere) recording.trackId?.let { openEditor(it) } else requestRecording() },
                                 onLayers = { showList = true },
@@ -1848,7 +1851,19 @@ private fun StatusLine(
     }
 }
 
-private class ToolbarItem(val icon: ImageVector, val label: String, val enabled: Boolean = true, val badge: Int = 0, val onClick: () -> Unit)
+/**
+ * [active]: the colour of what it runs (a Track, Navigation) while there is one, so the button shows it's on;
+ * [running]: with a small dot as well while it isn't paused.
+ */
+private class ToolbarItem(
+    val icon: ImageVector,
+    val label: String,
+    val enabled: Boolean = true,
+    val badge: Int = 0,
+    val active: Color? = null,
+    val running: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /**
  * The main toolbar's buttons, all equally wide. With large text, the labels stop growing (all
@@ -1879,8 +1894,22 @@ private fun Toolbar(items: List<ToolbarItem>) {
                     modifier = Modifier.weight(1f),
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        BadgedBox(badge = { if (item.badge > 0) Badge { Text("${item.badge}") } }) { Icon(item.icon, null, tint = tint) }
-                        Text(item.label, style = labelStyle, color = tint, textAlign = TextAlign.Center, maxLines = 2)
+                        BadgedBox(
+                            badge = {
+                                if (item.badge > 0) Badge { Text("${item.badge}") }
+                                else if (item.active != null && item.running) Badge(Modifier.size(7.dp), containerColor = item.active)
+                            },
+                        ) { Icon(item.icon, null, tint = if (item.enabled) item.active ?: tint else tint) }
+                        Text(
+                            item.label,
+                            style = labelStyle,
+                            color = tint,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            modifier = Modifier.semantics {
+                                if (item.active != null) stateDescription = if (item.running) "On" else "Paused"
+                            },
+                        )
                     }
                 }
             }
@@ -2037,6 +2066,8 @@ private fun MainToolbar(
     shownCount: Int,
     onAdd: () -> Unit,
     navigating: Boolean,
+    navigationRunning: Boolean,
+    recording: TrackRecorder.Status,
     onNavigate: () -> Unit,
     onTrack: () -> Unit,
     onLayers: () -> Unit,
@@ -2044,9 +2075,16 @@ private fun MainToolbar(
     Toolbar(
         listOf(
             ToolbarItem(Icons.Filled.Add, "Add", enabled = georeferenced, onClick = onAdd),
-            ToolbarItem(Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating, onClick = onNavigate),
+            ToolbarItem(
+                Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating,
+                active = MapStyle.navigationLine.takeIf { navigating }, running = navigationRunning, onClick = onNavigate,
+            ),
             // Works on maps without location information too: the track is kept in Tracks. Like Navigate, it opens the details while active.
-            ToolbarItem(Icons.Filled.FiberManualRecord, "Track", onClick = onTrack),
+            ToolbarItem(
+                Icons.Filled.FiberManualRecord, "Track",
+                active = MapStyle.recordingTrack.takeIf { recording != TrackRecorder.Status.IDLE },
+                running = recording == TrackRecorder.Status.RECORDING, onClick = onTrack,
+            ),
             ToolbarItem(Icons.Filled.Layers, "Layers", badge = shownCount, onClick = onLayers),
         ),
     )
