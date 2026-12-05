@@ -20,29 +20,17 @@ class PointNamesTest {
     }
 
     @Test
-    fun counting() {
-        var c = emptyMap<String, Int>()
-        for (n in listOf("Rattlesnake", " Rattlesnake ", "Bear", "Placemark 4", "  ")) c = PointNames.used(c, n)
-        // Trimmed; defaults and blanks aren't counted.
-        assertEquals(mapOf("Rattlesnake" to 2, "Bear" to 1), c)
-        // Full: the least used goes, never the one just counted.
-        val full = PointNames.used(mapOf("A" to 3, "B" to 1, "C" to 2), "D", max = 3)
-        assertEquals(mapOf("A" to 3, "C" to 2, "D" to 1), full)
-    }
-
-    @Test
     fun suggestions() {
-        val typed = mapOf("Rattlesnake" to 5, "Garter snake" to 2, "Bear" to 3, "Bear den" to 2, "Elk" to 1)
-        val existing = mapOf("Elk" to 1, "Spring" to 4, "Elk meadow" to 2)
-        // Before anything's typed: only names typed more than once, most used first, then A–Z.
-        assertEquals(listOf("Rattlesnake", "Bear", "Bear den", "Garter snake"), PointNames.suggestions(typed, existing, ""))
+        val c = mapOf("Rattlesnake" to 5, "Garter snake" to 2, "Bear" to 3, "Bear den" to 2, "Elk" to 1)
+        // Before anything's typed: names more than one feature has, most common first, then A–Z.
+        assertEquals(listOf("Rattlesnake", "Bear", "Bear den", "Garter snake"), PointNames.suggestions(c, ""))
         // Narrowed by what's typed, anywhere in the name, any case.
-        assertEquals(listOf("Rattlesnake", "Garter snake"), PointNames.suggestions(typed, existing, "SNAKE"))
+        assertEquals(listOf("Rattlesnake", "Garter snake"), PointNames.suggestions(c, "SNAKE"))
         // Not the name already typed in full.
-        assertEquals(listOf("Bear den"), PointNames.suggestions(typed, existing, "bear"))
-        // Typed names first, then features' names, most common first.
-        assertEquals(listOf("Elk", "Elk meadow"), PointNames.suggestions(typed, existing, "el"))
-        assertEquals(listOf("Spring"), PointNames.suggestions(emptyMap(), existing, "spr"))
+        assertEquals(listOf("Bear den"), PointNames.suggestions(c, "bear"))
+        assertEquals(emptyList<String>(), PointNames.suggestions(c, "elk"))
+        // Once something's typed, names only one feature has are offered too.
+        assertEquals(listOf("Elk"), PointNames.suggestions(c, "el"))
     }
 
     @Test

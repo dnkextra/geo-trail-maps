@@ -5,11 +5,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-/** Names given to points, for suggesting them again, and the defaults the app gives. */
+/** Features' names, for suggesting them again, and the defaults the app gives. */
 object PointNames {
-    /** How many names are counted; the least used go first when there are more. */
-    const val MAX_COUNTED = 300
-
     /** A name the app gave ("Point 3", "Line 2", "Area 1"; "Placemark 3" from before points were called points), not one someone typed. */
     fun isDefault(name: String) = DEFAULT.matches(name)
 
@@ -36,29 +33,16 @@ object PointNames {
         return if (c <= 1) counts - n else counts + (n to c - 1)
     }
 
-    /** [counts] with [name] counted once more; null names, blanks and made-up names aren't counted. */
-    fun used(counts: Map<String, Int>, name: String, max: Int = MAX_COUNTED): Map<String, Int> {
-        val n = name.trim()
-        if (n.isEmpty() || isGenerated(n)) return counts
-        val next = counts + (n to (counts[n] ?: 0) + 1)
-        if (next.size <= max) return next
-        // Drop the least used, keeping the one just counted.
-        val drop = next.entries.filter { it.key != n }.minBy { it.value }.key
-        return next - drop
-    }
-
     /**
-     * Names to offer for [text] as it's typed: those you've [typed] into a name more than once,
-     * before anything's typed (a short list of favourites, not every name there is); then, any
-     * name you've typed or a feature [existing] has that contains it, those you've typed most
-     * first, then the most common, then A–Z. The name already typed in full isn't offered.
+     * Names to offer for [text] as it's typed, from how many features have each ([counts]):
+     * before anything's typed, those more than one has (a short list, not every name there is);
+     * then any that contains it. The most common first, then A–Z; not the name typed in full.
      */
-    fun suggestions(typed: Map<String, Int>, existing: Map<String, Int>, text: String, max: Int = 8): List<String> {
+    fun suggestions(counts: Map<String, Int>, text: String, max: Int = 8): List<String> {
         val t = text.trim()
-        val names = if (t.isEmpty()) typed.filterValues { it >= 2 }.keys else typed.keys + existing.keys
-        return names
-            .filter { !it.equals(t, ignoreCase = true) && it.contains(t, ignoreCase = true) }
-            .sortedWith(compareByDescending<String> { typed[it] ?: 0 }.thenByDescending { existing[it] ?: 0 }.thenBy { it.lowercase() })
+        return counts.keys
+            .filter { if (t.isEmpty()) counts.getValue(it) >= 2 else !it.equals(t, ignoreCase = true) && it.contains(t, ignoreCase = true) }
+            .sortedWith(compareByDescending<String> { counts.getValue(it) }.thenBy { it.lowercase() })
             .take(max)
     }
 

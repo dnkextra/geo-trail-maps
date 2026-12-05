@@ -351,7 +351,6 @@ fun FeatureEditSheet(
     featureNames: suspend () -> Map<String, Int> = { emptyMap() },
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
-    val typedNames by settings.nameCounts.collectAsState()
     // The names of every feature, imported ones too, less this one's own.
     val existingNames by produceState(emptyMap<String, Int>()) { value = PointNames.without(featureNames(), feature.name) }
     // A default name ("Point 3") is shown as the field's placeholder, so typing starts fresh.
@@ -372,7 +371,6 @@ fun FeatureEditSheet(
             // Left unset while untouched, so it follows the default.
             opacity = if (opacity == feature.lineOpacity) feature.opacity else opacity)
         if (edited != feature) onSave(edited)
-        if (newName != feature.name) settings.nameUsed(newName)
         // Counted only when saved, so the recent row doesn't reorder under your finger.
         icon?.takeIf { it != feature.icon }?.let(settings::iconUsed)
         onDismiss()
@@ -427,7 +425,7 @@ fun FeatureEditSheet(
             if (layerName != null) {
                 Text("In layer \"$layerName\"", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            NameField(name, defaultName, typedNames, existingNames) { name = it }
+            NameField(name, defaultName, existingNames) { name = it }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             if (feature.type == FeatureType.POINT) TimeRow(time) { time = it }
             // Keyed so a different point gets its own row state, like the fields above.
