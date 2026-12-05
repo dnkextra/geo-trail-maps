@@ -357,8 +357,14 @@ private fun MapContent(
     val placing = adding == AddMode.POINT
     /** Navigate: tapping the Stops of a route, to save as a line or start as a Live Route. */
     var navigationPanelOpen by remember { mutableStateOf(false) }
-    /** Find route: where it goes, after any Stops tapped. */
-    var destination by remember { mutableStateOf<LatLon?>(null) }
+    /** The Stops of the route being planned, and where Find route goes. */
+    var plan by remember { mutableStateOf(RoutePlan()) }
+    /** Earlier [plan]s, for Undo. */
+    val planHistory = remember { mutableStateListOf<RoutePlan>() }
+    /** A Stop picked in the list or on the map: the next tap on the map moves it there. */
+    var selectedStop by remember { mutableStateOf<Int?>(null) }
+    /** The list of Stops is folded away, to see more of the map. */
+    var stopsFolded by remember { mutableStateOf(false) }
     /** That route starts where you are, rather than at its first Stop. Once Navigate is open, only the user changes it. */
     var fromMe by remember { mutableStateOf(false) }
     /** Along trails where there are any, or in straight lines. */
@@ -412,7 +418,9 @@ private fun MapContent(
         if (addingTrails) value = session.trailNetwork(draft.finished.map { t -> t.map { it.at } })
     }
     /** The Stops tapped, and where Find route goes. */
-    val panelStops = tapPoints + listOfNotNull(destination)
+    val panelStops = plan.stops.map { it.at }
+    /** The route really starts where you are: From me, and GPS has said where that is. */
+    val routeFromMe = fromMe && routeStart != null
     val routePoints = if (navigationPanelOpen) listOfNotNull(routeStart.takeIf { fromMe }) + panelStops else emptyList()
     /** The route along trails or straight, with what it was found for: the points it goes through, whether along trails, and which trails. */
     val measureRoute by produceState<Pair<Triple<List<LatLon>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints) {
@@ -567,12 +575,25 @@ private fun MapContent(
         navigationPanelOpen = false
         panelLine = null
         panelReversed = false
-        destination = null
+        plan = RoutePlan()
+        planHistory.clear()
+        selectedStop = null
+        stopsFolded = false
         fromMe = false
         routeStart = null
         tapPoints.clear()
         revealRoute = false
         pressed = null
+    }
+
+    /** Changes the Stops being planned, so Undo can put them back. */
+    fun editPlan(next: RoutePlan) {
+        if (next == plan) return
+        planHistory += plan
+        plan = next
+        selectedStop = null
+        // The route is the user's own now: so is the view.
+        revealRoute = false
     }
 
     /** Opening + or Navigate: the map stops moving by itself, and nothing else stays open. */
@@ -611,7 +632,9 @@ private fun MapContent(
         routeStart = myLatLon
         fromMe = (onMap || to != null) && myLatLon != null && !stale && hasLocationPermission && locationOn
         if (to == null) return
-        destination = to
+        // Undo can take it away again, as it could the Stops tapped.
+        planHistory += plan
+        plan = RoutePlan(listOf(PlanStop(to, session.shownFeatures.find { it.type == FeatureType.POINT && it.points.firstOrNull() == to }?.name)), finding = true)
         revealRoute = true
     }
 
@@ -940,6 +963,7 @@ private fun MapContent(
             searching -> closeSearch()
             addingTrails -> if (pendingCount > 0) confirmingClose = true else addingTrails = false
             pressed != null -> pressed = null
+            selectedStop != null -> selectedStop = null
             navigationPanelOpen || adding != null -> closeTools()
             else -> onBack()
         }
@@ -990,12 +1014,32 @@ private fun MapContent(
                 } else if (addingTrails) {
                     val lines = mapLines ?: return@MapView
                     lines.hitTest(pos, viewport, with(density) { 16.dp.toPx() }) { it in usedLines }?.let { draft = draft.togglePick(it) }
+                } else if (routing) {
+                    fun within(q: LatLon, reach: Dp) = (proj.toScreen(q) - pos).getDistance() <= with(density) { reach.toPx() }
+                    // On a Stop: picks it, so the next tap moves it. While one is picked, only a tap on it lets
+                    // it go: any other moves it, even close to a Stop.
+                    val onStop = panelStops.indices.minByOrNull { (proj.toScreen(panelStops[it]) - pos).getDistance() }?.takeIf { within(panelStops[it], 24.dp) }
+                    if (onStop != null && (selectedStop == null || onStop == selectedStop)) return@MapView run { selectedStop = onStop.takeIf { it != selectedStop } }
+                    // On a pin: right on it, with its name. Otherwise along trails, a tap close to a trail goes on it.
+                    val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
+                    val pin = hitTest(session.shownFeatures.filter { it.type == FeatureType.POINT }, pos, session.geometry!!, viewport, density.density, pinHeight)
+                    val stop = if (pin != null) PlanStop(pin.points.first(), pin.name) else {
+                        val p = proj.toLatLon(pos)
+                        val snap = if (alongTrails) trailNetwork?.snap(p) else null
+                        PlanStop(if (snap != null && within(snap.point, 24.dp)) snap.point else p)
+                    }
+                    val moving = selectedStop
+                    if (moving != null) return@MapView editPlan(plan.replace(moving, stop))
+                    // On the route between two Stops: it goes between them, rather than at the end. The
+                    // nearest leg, where the route goes the same way twice.
+                    val reach = with(density) { 16.dp.toPx() }
+                    val leg = currentRoute?.legs?.withIndex()?.mapNotNull { (k, pieces) ->
+                        pieces.flatMap { piece -> piece.points.map(proj::toScreen).zipWithNext { a, b -> distanceToSegment(pos, a, b) } }
+                            .minOrNull()?.takeIf { it <= reach }?.let { k to it }
+                    }?.minByOrNull { it.second }?.first
+                    editPlan(plan.add(stop, leg?.let { stopIndexForLeg(it, routeFromMe) }))
                 } else if (tapping) {
-                    val p = proj.toLatLon(pos)
-                    // Along trails, a tap close to a trail goes on it.
-                    val snap = if (alongTrails) trailNetwork?.snap(p) else null
-                    val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
-                    tapPoints += if (near) snap.point else p
+                    tapPoints += proj.toLatLon(pos)
                 } else if (navigationPanelOpen) {
                     // Navigate along a line: nothing to tap, and the panel stays in view.
                 } else {
@@ -1050,8 +1094,8 @@ private fun MapContent(
                 } else if (tapping && !addingTrails) {
                     drawMeasurement(tapPoints, adding == AddMode.AREA, proj)
                 }
-                live?.let { l -> drawStops(l.route.stops, l.progress.next, proj, viewport) }
-                if (navigationPanelOpen && !addingTrails) drawStops(lineRoute?.stops ?: panelStops, 0, proj, viewport)
+                live?.let { l -> drawStops(l.route.stops, l.progress.next, proj, viewport, endsAtLast = true) }
+                if (navigationPanelOpen && !addingTrails) drawStops(lineRoute?.stops ?: panelStops, 0, proj, viewport, selected = selectedStop.takeIf { routing }, endsAtLast = fromMe || lineRoute != null)
                 searchPoint?.let { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
                 if (placing) drawCrosshair(viewport.toScreen(viewport.center))
@@ -1067,6 +1111,25 @@ private fun MapContent(
                 } else {
                     with(density) { barHeights[0].toDp() }
                 }
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = overlayTop + 4.dp, start = 8.dp, end = 8.dp).windowInsetsPadding(horizontalSafeArea)) {
+                if (routing && !addingTrails && plan.size > 0 && !chromeHidden) PlanStopsCard(
+                    plan = plan,
+                    fromMe = routeFromMe,
+                    endsAtLast = fromMe,
+                    route = currentRoute,
+                    selected = selectedStop,
+                    folded = stopsFolded,
+                    units = units,
+                    onSelect = { i ->
+                        selectedStop = i
+                        if (i != null) revealPath(listOf(plan.stops[i].at))
+                    },
+                    onReorder = { i, by -> editPlan(plan.reorder(i, by)) },
+                    onRemove = { editPlan(plan.remove(it)) },
+                    onReverse = { editPlan(plan.reversed()) },
+                    onFold = { stopsFolded = it },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                )
                 MapTopOverlay(
                     basemap = basemapSource,
                     showCredit = showCredit,
@@ -1075,9 +1138,9 @@ private fun MapContent(
                         screenAngle(proj, viewport, c, Geodesy.destination(c, 0.0, 100.0))
                     } else null,
                     onNorthUp = { exitCompass() },
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = overlayTop + 4.dp, start = 8.dp, end = 8.dp)
-                        .windowInsetsPadding(horizontalSafeArea),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                }
             }
 
             AnimatedVisibility(
@@ -1274,7 +1337,9 @@ private fun MapContent(
                                 fromMe = fromMe,
                                 alongTrails = panelTrails,
                                 stops = panelStops.size,
-                                finding = destination != null,
+                                finding = plan.finding,
+                                canUndo = planHistory.isNotEmpty(),
+                                moving = selectedStop?.let { "Tap the map to move ${planStopName(plan, it)}" },
                                 route = currentRoute?.takeIf { it.pieces.isNotEmpty() },
                                 noTrails = trailNetwork?.isEmpty == true,
                                 waitingFor = when {
@@ -1294,7 +1359,8 @@ private fun MapContent(
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    if (tapPoints.isNotEmpty()) tapPoints.removeAt(tapPoints.lastIndex) else destination = null
+                                    selectedStop = null
+                                    planHistory.removeLastOrNull()?.let { plan = it }
                                 },
                                 onSave = {
                                     val follow = if (panelTrails) Follow.TRAILS else Follow.LINES
