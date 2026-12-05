@@ -196,7 +196,22 @@ object LiveChecks {
     // ---------------------------------------------------------------- Stops and new ways
 
     /** The route as it was before the last change to its Stops, and which Stop was next then. */
-    private class Edit(val before: LiveRoute, val next: Int)
+    /** The Stops ahead as they were before the last change, when Stop [next] was the next. */
+    private class Edit(val before: RoutePlan, val next: Int)
+
+    /**
+     * The Stops ahead of the last change while its way is still being found, so a change made
+     * meanwhile builds on it instead of losing it. Only while the route and next Stop are as they were.
+     */
+    private class Pending(val route: LiveRoute, val next: Int, val ahead: RoutePlan)
+    private var pending: Pending? = null
+
+    private fun aheadOf(live: LiveNow): RoutePlan =
+        pending?.takeIf { it.route === live.route && it.next == live.progress.next }?.ahead ?: live.route.ahead(live.progress.next)
+
+    /** Where the Stop at [i] in the shown route is in [ahead], by its letter. */
+    private fun indexIn(ahead: RoutePlan, live: LiveNow, i: Int): Int? =
+        live.route.stops.getOrNull(i)?.letter?.let { l -> ahead.stops.indexOfFirst { it.letter == l } }?.takeIf { it >= 0 }
     private val lastEdit = MutableStateFlow<Edit?>(null)
     /** Whether the last change to the Stops can be undone: nothing has been reached since. */
     val canUndo: StateFlow<Boolean> = combine(lastEdit, _live) { e, live -> e != null && live != null && live.progress.next == e.next }
@@ -207,11 +222,13 @@ object LiveChecks {
         val live = _live.value ?: return
         val next = live.progress.next
         if (i < next || i > live.route.stops.lastIndex) return
-        if (live.route.stops.size - next == 1) {
+        val ahead = aheadOf(live)
+        val at = indexIn(ahead, live, i) ?: return
+        if (ahead.size == 1) {
             stopAsked.value = true
             return
         }
-        edit(live, live.route.ahead(next).remove(i - next))
+        edit(live, ahead, ahead.remove(at))
     }
 
     /** Moves Stop [from] to [to] in the order, among those not reached yet. */
@@ -219,14 +236,18 @@ object LiveChecks {
         val live = _live.value ?: return
         val next = live.progress.next
         if (from < next || to < next || from > live.route.stops.lastIndex || to > live.route.stops.lastIndex || from == to) return
-        edit(live, live.route.ahead(next).move(from - next, to - next))
+        val ahead = aheadOf(live)
+        val a = indexIn(ahead, live, from) ?: return
+        val b = indexIn(ahead, live, to) ?: return
+        edit(live, ahead, ahead.move(a, b))
     }
 
     /** A new Stop [at], after the last one: it's where the route ends now. */
     fun addStop(at: LatLon, name: String?) {
         val live = _live.value ?: return
         if (live.arrived) return
-        edit(live, live.route.ahead(live.progress.next).add(at, name))
+        val ahead = aheadOf(live)
+        edit(live, ahead, ahead.add(at, name))
     }
 
     /** Puts the Stops back as they were before the last change. */
@@ -235,11 +256,11 @@ object LiveChecks {
         val e = lastEdit.value?.takeIf { it.next == live.progress.next } ?: return
         lastEdit.value = null
         // Letters given since aren't given again.
-        replan(live, e.before.ahead(live.progress.next).let { it.copy(letters = maxOf(it.letters, live.route.letters)) })
+        replan(live, e.before.copy(letters = maxOf(e.before.letters, aheadOf(live).letters)))
     }
 
-    private fun edit(live: LiveNow, ahead: RoutePlan) {
-        lastEdit.value = Edit(live.route, live.progress.next)
+    private fun edit(live: LiveNow, before: RoutePlan, ahead: RoutePlan) {
+        lastEdit.value = Edit(before, live.progress.next)
         replan(live, ahead)
     }
 
@@ -254,6 +275,8 @@ object LiveChecks {
         val head = if (keep) live.route.partsFrom(live.progress.along, live.route.stopsAlong[next] ?: live.route.line.length) else null
         val from = live.progress.last?.at ?: live.route.line.pointAt(live.progress.along)
         finding?.cancel()
+        val mine = Pending(live.route, next, ahead)
+        pending = mine
         finding = mainScope.launch {
             val way = withContext(Dispatchers.Default) {
                 if (head != null && head.isNotEmpty()) {
@@ -264,6 +287,7 @@ object LiveChecks {
                     plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, trails)
                 }
             }
+            if (pending === mine) pending = null
             val now = _live.value?.takeIf { it.id == live.id && it.route === live.route && !it.arrived } ?: return@launch
             // Stops reached meanwhile come off what's ahead, and the way is found again.
             if (now.progress.next != next) {

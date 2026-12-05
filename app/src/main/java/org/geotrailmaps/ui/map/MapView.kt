@@ -373,7 +373,9 @@ fun MapView(
                         false
                     }
                     if (held != null) return@awaitEachGesture
-                    drag.onStart(pin)
+                    val from = viewport.screenToView(down.position)
+                    drag.onStart(pin, from)
+                    var moved = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
@@ -383,8 +385,10 @@ fun MapView(
                             break
                         }
                         val at = viewport.screenToView(change.position)
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                         if (!change.pressed) {
-                            drag.onDrop(pin, at)
+                            // Let go where it was picked up: nothing moved.
+                            if (moved) drag.onDrop(pin, at) else drag.onCancel()
                             break
                         }
                         drag.onMove(pin, at)
@@ -444,7 +448,8 @@ fun MapView(
  */
 class PinDrag(
     val hit: (Offset) -> Int?,
-    val onStart: (Int) -> Unit,
+    /** The pin lifted, and where the finger is (view coordinates). */
+    val onStart: (Int, Offset) -> Unit,
     val onMove: (Int, Offset) -> Unit,
     val onDrop: (Int, Offset) -> Unit,
     val onCancel: () -> Unit,

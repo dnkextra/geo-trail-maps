@@ -40,6 +40,9 @@ class RoutePlanTest {
         assertEquals("ABCD", moved.add(at(0, 0)).letters())
         assertFalse(found.remove(2).finding)
         assertTrue(found.remove(0).finding)
+        // Dragged on the map, it no longer holds its place at the end.
+        assertFalse(found.moveStopTo(2, at(600, 0)).finding)
+        assertTrue(found.moveStopTo(0, at(150, 0)).finding)
     }
 
     @Test

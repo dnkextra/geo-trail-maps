@@ -1,5 +1,7 @@
 package org.geotrailmaps.ui.map
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -220,7 +222,8 @@ fun PlanPanel(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Scrolls rather than squashes the chips when Add trails is there too on a narrow screen.
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToggleChip("From me", fromMe, onFromMe)
                     ToggleChip("Trails", alongTrails, onAlongTrails)
                     if (alongTrails && noTrails) AssistChip(onClick = onAddTrails, label = { Text("Add trails") })
@@ -315,6 +318,8 @@ private fun StopRows(
     fun targetOf(from: Int) = (from + (dragDy / rowPx).roundToInt()).coerceIn(currentFirst, currentStops.lastIndex)
     val target = dragFrom?.let(::targetOf)
     val currentPreview by rememberUpdatedState(onPreview)
+    // A drag cut short by the list closing mustn't leave its preview on the map.
+    DisposableEffect(Unit) { onDispose { currentPreview(null, null) } }
     LaunchedEffect(dragFrom, target) { currentPreview(dragFrom, target) }
     fun start(letter: String) {
         dragFrom = currentStops.indexOfFirst { it.letter == letter }.takeIf { it >= currentFirst }
@@ -334,7 +339,7 @@ private fun StopRows(
     val order = stops.indices.toMutableList().apply { val f = dragFrom; if (f != null && target != null) add(target, removeAt(f)) }
     val last = stops.lastIndex
     for (i in order) {
-        if (i == youAt && dragFrom == null) YouRow("You")
+        if (i == youAt) YouRow("You")
         key(stops[i].letter) {
             val s = stops[i]
             val done = i < firstEditable
@@ -391,7 +396,7 @@ private fun StopRows(
             }
         }
     }
-    if (youAt != null && youAt > stops.lastIndex && dragFrom == null) YouRow("You")
+    if (youAt != null && youAt > stops.lastIndex) YouRow("You")
 }
 
 // ---------------------------------------------------------------- navigating

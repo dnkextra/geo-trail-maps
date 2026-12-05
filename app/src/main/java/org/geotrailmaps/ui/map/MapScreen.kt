@@ -370,6 +370,7 @@ private fun MapContent(
     var planListOpen by remember { mutableStateOf(false) }
     /** The letter of the Stop being dragged, in the plan, drawn bigger. */
     var draggedStop by remember { mutableStateOf<String?>(null) }
+    var pinGrab by remember { mutableStateOf(Offset.Zero) }
     /** That route starts where you are, rather than at its first Stop. Once Navigate is open, only the user changes it. */
     var fromMe by remember { mutableStateOf(false) }
     /** Along trails where there are any, or in straight lines. */
@@ -1094,15 +1095,17 @@ private fun MapContent(
             },
             pinDrag = if (routing && !addingTrails && proj != null && plan.stops.isNotEmpty()) PinDrag(
                 hit = { pos -> stopAt(plan.stops, pos, proj, density.density) },
-                onStart = { i ->
+                onStart = { i, pos ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     draggedStop = plan.stops.getOrNull(i)?.letter
+                    // The pin's head was grabbed: keep its point where it was relative to the finger.
+                    pinGrab = plan.stops.getOrNull(i)?.let { proj.toScreen(it.at) - pos } ?: Offset.Zero
                 },
-                onMove = { i, pos -> planPreview = plan.moveStopTo(i, stopPlace(pos).first) },
+                onMove = { i, pos -> planPreview = plan.moveStopTo(i, stopPlace(pos + pinGrab).first) },
                 onDrop = { i, pos ->
                     planPreview = null
                     draggedStop = null
-                    val (at, name) = stopPlace(pos)
+                    val (at, name) = stopPlace(pos + pinGrab)
                     changePlan(plan.moveStopTo(i, at, name))
                 },
                 onCancel = { planPreview = null; draggedStop = null },

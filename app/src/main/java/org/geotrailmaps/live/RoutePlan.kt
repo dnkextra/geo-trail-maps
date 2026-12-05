@@ -82,7 +82,7 @@ data class RoutePlan(
             val key = LegKey(stop.letter, after.letter)
             shapes[key]?.let { s -> shapes = shapes - key + (cut(s, at)?.let { (_, tail) -> mapOf(key to tail) } ?: emptyMap()) }
         }
-        return out.copy(stops = stops.toMutableList().apply { set(i, stop) }, shapes = shapes).attach(i)
+        return out.copy(stops = stops.toMutableList().apply { set(i, stop) }, shapes = shapes, finding = finding && i != stops.lastIndex).attach(i)
     }
 
     /** The other way round: the last Stop first, along each line backwards. */
