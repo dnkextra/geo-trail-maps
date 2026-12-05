@@ -68,17 +68,30 @@ object PointIcons {
         return null
     }
 
-    /** An icon in use on a map: how many points have it, and how many of those are shown. */
+    /** An icon in use in a layer: how many features have it, and how many of those are shown. */
     data class Usage(val icon: String, val count: Int, val shown: Int) {
         val allShown get() = shown == count
     }
 
-    /** The icons [features] use (points only), most used first, then in order of first appearance. */
+    /** The icons [features] use, most used first, then in order of first appearance. */
     fun usage(features: List<Feature>): List<Usage> =
-        features.filter { it.type == FeatureType.POINT && it.icon != null }
+        features.filter { it.icon != null }
             .groupBy { it.icon!! }
             .map { (icon, list) -> Usage(icon, list.size, list.count { it.visible }) }
             .sortedByDescending { it.count } // stable: ties keep their order
+
+    /**
+     * How many of the toggles [widths] (in order, [gap] apart) fit in [room]: all of them, or
+     * else as many as fit beside a "+N" toggle [moreWidth] wide, which stands for the rest.
+     * Null when they all fit.
+     */
+    fun fitting(widths: List<Float>, gap: Float, room: Float, moreWidth: Float): Int? {
+        fun span(n: Int) = widths.take(n).sum() + gap * (n - 1).coerceAtLeast(0)
+        if (span(widths.size) <= room) return null
+        var n = widths.size - 1
+        while (n > 0 && span(n) + gap + moreWidth > room) n--
+        return n
+    }
 
     /** [icon] moved to the front of [recent], which keeps at most [max]. */
     fun used(recent: List<String>, icon: String, max: Int = MAX_RECENT): List<String> =

@@ -35,10 +35,10 @@ object FeatureExport {
             appendLine("<Style><IconStyle><color>$color</color></IconStyle>")
             appendLine("<LineStyle><color>$color</color><width>3</width></LineStyle>")
             appendLine("<PolyStyle><color>${"55" + color.substring(2)}</color></PolyStyle></Style>")
-            // When it was added, and a point's emoji; read back on import (KML orders ExtendedData
+            // When it was added, and its emoji; read back on import (KML orders ExtendedData
             // before the geometry).
             append("<ExtendedData><Data name=\"createdAt\"><value>${isoTime(f.createdAt)}</value></Data>")
-            if (f.type == FeatureType.POINT && f.icon != null) append("<Data name=\"icon\"><value>${esc(f.icon)}</value></Data>")
+            if (f.icon != null) append("<Data name=\"icon\"><value>${esc(f.icon)}</value></Data>")
             appendLine("</ExtendedData>")
             // Include elevations when known (KML's default altitude mode keeps them on the ground).
             fun coords(indices: IntRange) = indices.joinToString(" ") { i ->
