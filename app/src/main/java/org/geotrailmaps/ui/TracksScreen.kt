@@ -215,6 +215,7 @@ fun TracksScreen(
     features.find { it.id == editingId }?.let { f ->
         val layer = global.layers.find { it.id == f.layerId }
         FeatureEditSheet(
+            featureNames = library::featureNames,
             feature = f,
             units = units,
             format = format,

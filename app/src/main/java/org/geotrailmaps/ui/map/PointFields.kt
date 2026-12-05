@@ -47,7 +47,8 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * The name, with names used more than once offered below it as you type (most used first).
+ * The name, with other features' names offered below it as you type, the most common first
+ * ([counts]: how many features have each; before anything's typed, those more than one has).
  * A default name ([placeholder], e.g. "Point 3") isn't in the field but shown greyed in
  * it, so one tap and typing gives your own; left empty, the default is kept.
  */

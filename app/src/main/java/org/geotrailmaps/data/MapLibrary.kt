@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -361,6 +363,8 @@ class MapLibrary(private val context: Context) {
     fun delete(id: String) {
         File(root, id).deleteRecursively()
         features.remove(id)
+        featuresVersion.incrementAndGet()
+        nameCounts.remove(id)
         trailCaches.remove(id)
         _maps.update { list -> list.filter { it.id != id } }
     }
@@ -384,6 +388,51 @@ class MapLibrary(private val context: Context) {
     // while a write is still queued. Writes run in order on one thread.
     private val features = ConcurrentHashMap<String, MapFeatures>()
     private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** Each map's feature names, counted (see [featureNames]); dropped when its features change. */
+    private val nameCounts = ConcurrentHashMap<String, Map<String, Int>>()
+    /** Bumped whenever a map's features change, so counts made from what it had before aren't kept. */
+    private val featuresVersion = AtomicLong()
+
+    /**
+     * How many features have each name, on every map and in the global layers, to suggest as
+     * names. Maps that aren't open are read once (only their names are kept), then kept count of.
+     */
+    suspend fun featureNames(): Map<String, Int> = withContext(Dispatchers.IO) {
+        val total = HashMap<String, Int>()
+        fun add(counts: Map<String, Int>) = counts.forEach { (k, v) -> total.merge(k, v, Int::plus) }
+        for (m in _maps.value) {
+            ensureActive()
+            nameCounts[m.id]?.let { add(it); continue }
+            val version = featuresVersion.get()
+            val names = features[m.id]?.features?.map { it.name } ?: readNames(featuresFile(m.id))
+            val counts = PointNames.count(names.orEmpty().asSequence())
+            add(counts)
+            // Not kept if the file couldn't be read (tried again next time), or the map changed meanwhile.
+            if (names != null && featuresVersion.get() == version) {
+                nameCounts.putIfAbsent(m.id, counts)
+                // A change between that check and the put: drop what may be out of date.
+                if (featuresVersion.get() != version) nameCounts.remove(m.id, counts)
+            }
+        }
+        add(PointNames.count(_global.value.features.asSequence().map { it.name }))
+        total
+    }
+
+    /**
+     * The feature names in a map's file, without reading the rest (a track's points can be
+     * large). Only reads: one that can't be parsed is left for the map to deal with when opened.
+     * Null if it couldn't be read; empty if there's no file.
+     */
+    private fun readNames(file: File): List<String>? {
+        if (!file.exists()) return emptyList()
+        return try {
+            val list = JSONObject(file.readText()).getJSONArray("features")
+            List(list.length()) { list.getJSONObject(it).optString("name") }
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     fun loadFeatures(id: String): MapFeatures = features.getOrPut(id) {
         readFeatures(featuresFile(id), "This map's points, lines and tracks couldn't be read, so it opened without them.").withDefaultLayer()
@@ -458,6 +507,8 @@ class MapLibrary(private val context: Context) {
     /** [notify]: tell the user if the write fails (off when the caller explains it itself). */
     fun saveFeatures(id: String, data: MapFeatures, notify: Boolean = true): Deferred<Boolean> {
         features[id] = data
+        featuresVersion.incrementAndGet()
+        nameCounts.remove(id)
         return writeScope.async {
             if (!File(root, id).exists()) return@async false // map was deleted
             writeFeatures(featuresFile(id), data).also {

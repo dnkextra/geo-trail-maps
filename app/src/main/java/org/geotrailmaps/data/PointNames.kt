@@ -5,36 +5,45 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-/** Names given to points, for suggesting them again, and the defaults the app gives. */
+/** Features' names, for suggesting them again, and the defaults the app gives. */
 object PointNames {
-    /** How many names are counted; the least used go first when there are more. */
-    const val MAX_COUNTED = 300
-
     /** A name the app gave ("Point 3", "Line 2", "Area 1"; "Placemark 3" from before points were called points), not one someone typed. */
-    fun isDefault(name: String) = Regex("^(Point|Placemark|Line|Area) \\d+$").matches(name)
+    fun isDefault(name: String) = DEFAULT.matches(name)
 
-    /** [counts] with [name] counted once more; null names, blanks and defaults aren't counted. */
-    fun used(counts: Map<String, Int>, name: String, max: Int = MAX_COUNTED): Map<String, Int> {
+    /**
+     * A name the app made up, not worth suggesting: a default ([isDefault]), a numbered track or
+     * route ("Track 3", as GPX files without names get) or a recorded track's or saved route's
+     * ("Track 4 Dec 10:30", in the phone's language: its month can have spaces or dots, and its
+     * digits needn't be 0–9).
+     */
+    fun isGenerated(name: String) = isDefault(name) || NUMBERED.matches(name) || DATED.matches(name)
+
+    private val DEFAULT = Regex("^(Point|Placemark|Line|Area) \\d+$")
+    private val NUMBERED = Regex("^(Track|Route) \\p{Nd}+$")
+    private val DATED = Regex("^(Track|Route) \\p{Nd}{1,2} .+? \\p{Nd}{1,2}:\\p{Nd}{2}$")
+
+    /** How many of [names] there are of each, leaving out blanks and [isGenerated] ones. */
+    fun count(names: Sequence<String>): Map<String, Int> =
+        names.map { it.trim() }.filter { it.isNotEmpty() && !isGenerated(it) }.groupingBy { it }.eachCount()
+
+    /** [counts] without one [name]: a feature's own, so it isn't suggested back to it. */
+    fun without(counts: Map<String, Int>, name: String): Map<String, Int> {
         val n = name.trim()
-        if (n.isEmpty() || isDefault(n)) return counts
-        val next = counts + (n to (counts[n] ?: 0) + 1)
-        if (next.size <= max) return next
-        // Drop the least used, keeping the one just counted.
-        val drop = next.entries.filter { it.key != n }.minBy { it.value }.key
-        return next - drop
+        val c = counts[n] ?: return counts
+        return if (c <= 1) counts - n else counts + (n to c - 1)
     }
 
     /**
-     * Names used more than once, most used first (then A–Z), containing [typed] if anything's
-     * typed; the name already typed in full isn't offered.
+     * Names to offer for [text] as it's typed, from how many features have each ([counts]):
+     * before anything's typed, those more than one has (a short list, not every name there is);
+     * then any that contains it. The most common first, then A–Z; not the name typed in full.
      */
-    fun suggestions(counts: Map<String, Int>, typed: String, max: Int = 8): List<String> {
-        val t = typed.trim()
-        return counts.entries
-            .filter { it.value >= 2 && !it.key.equals(t, ignoreCase = true) && it.key.contains(t, ignoreCase = true) }
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
+    fun suggestions(counts: Map<String, Int>, text: String, max: Int = 8): List<String> {
+        val t = text.trim()
+        return counts.keys
+            .filter { if (t.isEmpty()) counts.getValue(it) >= 2 else !it.equals(t, ignoreCase = true) && it.contains(t, ignoreCase = true) }
+            .sortedWith(compareByDescending<String> { counts.getValue(it) }.thenBy { it.lowercase() })
             .take(max)
-            .map { it.key }
     }
 
     // LocalDate.ofInstant needs API 34; atZone().toLocalDate() works on minSdk 33.

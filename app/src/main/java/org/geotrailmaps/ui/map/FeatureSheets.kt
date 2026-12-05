@@ -356,9 +356,12 @@ fun FeatureEditSheet(
     onAlert: (() -> Unit)? = null,
     /** False if this feature is kept with a map whose Alerts are off. */
     mapAlertsOn: Boolean = true,
+    /** Every feature's name, counted (see [org.geotrailmaps.data.MapLibrary.featureNames]), to suggest as names. */
+    featureNames: suspend () -> Map<String, Int> = { emptyMap() },
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
-    val nameCounts by settings.nameCounts.collectAsState()
+    // The names of every feature, imported ones too, less this one's own.
+    val existingNames by produceState(emptyMap<String, Int>()) { value = PointNames.without(featureNames(), feature.name) }
     // A default name ("Point 3") is shown as the field's placeholder, so typing starts fresh.
     val defaultName = feature.name.takeIf(PointNames::isDefault)
     var name by remember(feature.id) { mutableStateOf(if (defaultName != null) "" else feature.name) }
@@ -377,7 +380,6 @@ fun FeatureEditSheet(
             // Left unset while untouched, so it follows the default.
             opacity = if (opacity == feature.lineOpacity) feature.opacity else opacity)
         if (edited != feature) onSave(edited)
-        if (feature.type == FeatureType.POINT && newName != feature.name) settings.nameUsed(newName)
         // Counted only when saved, so the recent row doesn't reorder under your finger.
         icon?.takeIf { it != feature.icon }?.let(settings::iconUsed)
         onDismiss()
@@ -432,7 +434,7 @@ fun FeatureEditSheet(
             if (layerName != null) {
                 Text("In layer \"$layerName\"", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            NameField(name, defaultName, if (feature.type == FeatureType.POINT) nameCounts else emptyMap()) { name = it }
+            NameField(name, defaultName, existingNames) { name = it }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             if (feature.type == FeatureType.POINT) TimeRow(time) { time = it }
             // Keyed so a different feature gets its own row state, like the fields above.

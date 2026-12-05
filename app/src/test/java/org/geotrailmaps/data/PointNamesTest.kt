@@ -20,26 +20,29 @@ class PointNamesTest {
     }
 
     @Test
-    fun counting() {
-        var c = emptyMap<String, Int>()
-        for (n in listOf("Rattlesnake", " Rattlesnake ", "Bear", "Placemark 4", "  ")) c = PointNames.used(c, n)
-        // Trimmed; defaults and blanks aren't counted.
-        assertEquals(mapOf("Rattlesnake" to 2, "Bear" to 1), c)
-        // Full: the least used goes, never the one just counted.
-        val full = PointNames.used(mapOf("A" to 3, "B" to 1, "C" to 2), "D", max = 3)
-        assertEquals(mapOf("A" to 3, "C" to 2, "D" to 1), full)
-    }
-
-    @Test
     fun suggestions() {
         val c = mapOf("Rattlesnake" to 5, "Garter snake" to 2, "Bear" to 3, "Bear den" to 2, "Elk" to 1)
-        // Used more than once, most used first, then A–Z.
+        // Before anything's typed: names more than one feature has, most common first, then A–Z.
         assertEquals(listOf("Rattlesnake", "Bear", "Bear den", "Garter snake"), PointNames.suggestions(c, ""))
         // Narrowed by what's typed, anywhere in the name, any case.
         assertEquals(listOf("Rattlesnake", "Garter snake"), PointNames.suggestions(c, "SNAKE"))
         // Not the name already typed in full.
         assertEquals(listOf("Bear den"), PointNames.suggestions(c, "bear"))
         assertEquals(emptyList<String>(), PointNames.suggestions(c, "elk"))
+        // Once something's typed, names only one feature has are offered too.
+        assertEquals(listOf("Elk"), PointNames.suggestions(c, "el"))
+    }
+
+    @Test
+    fun countsFeatureNamesLeavingOutMadeUpOnes() {
+        val names = sequenceOf(
+            "Spring", "Spring ", "Lookout", "", "Point 3", "Line 2", "Track 4", "Route 3", "Track 4 Dec 10:30", "Route 12 Nov 09:05",
+            "Track 5 déc. 10:30", "Track 5 thg 12 10:30", "Track ٥ ديسمبر ١٠:٣٠", "Track to the lake",
+        )
+        assertEquals(mapOf("Spring" to 2, "Lookout" to 1, "Track to the lake" to 1), PointNames.count(names))
+        // A feature's own name isn't offered back to it.
+        assertEquals(mapOf("Spring" to 1), PointNames.without(mapOf("Spring" to 2, "Lookout" to 1), "Lookout").let { PointNames.without(it, "Spring") })
+        assertEquals(mapOf("Spring" to 2), PointNames.without(mapOf("Spring" to 2), "Elk"))
     }
 
     @Test
