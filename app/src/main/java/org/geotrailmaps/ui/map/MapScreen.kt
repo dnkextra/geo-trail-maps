@@ -1357,6 +1357,7 @@ private fun MapContent(
         // Drawn features (in the default layer) show no layer name, as before it existed.
         val layer = session.layers.find { it.id == f.layerId }?.takeUnless { it.kind == LayerKind.DEFAULT }
         FeatureEditSheet(
+            featureNames = session.library::featureNames,
             feature = f,
             units = units,
             format = format,

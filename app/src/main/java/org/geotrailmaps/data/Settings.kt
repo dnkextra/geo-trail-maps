@@ -91,7 +91,7 @@ class Settings(context: Context) {
             runCatching { JSONObject(s).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } }.getOrNull()
         }.orEmpty(),
     )
-    /** How often each name has been given to a point, on any map: see [PointNames]. */
+    /** How often each name has been given to a feature, on any map: see [PointNames]. */
     val nameCounts: StateFlow<Map<String, Int>> = _nameCounts
 
     fun nameUsed(name: String) {

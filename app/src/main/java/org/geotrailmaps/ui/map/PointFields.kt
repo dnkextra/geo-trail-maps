@@ -47,18 +47,20 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * The name, with names used more than once offered below it as you type (most used first).
+ * The name, with names you've [typed] and features' names ([existing]) offered below it as you
+ * type (those you've typed most first; before
+ * anything's typed, only those you've typed more than once).
  * A default name ([placeholder], e.g. "Point 3") isn't in the field but shown greyed in
  * it, so one tap and typing gives your own; left empty, the default is kept.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NameField(name: String, placeholder: String?, counts: Map<String, Int>, onChange: (String) -> Unit) {
+fun NameField(name: String, placeholder: String?, typed: Map<String, Int>, existing: Map<String, Int>, onChange: (String) -> Unit) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     // Closed by picking one; opens again on typing.
     var dismissed by remember { mutableStateOf(false) }
-    val suggestions = remember(counts, name) { PointNames.suggestions(counts, name) }
+    val suggestions = remember(typed, existing, name) { PointNames.suggestions(typed, existing, name) }
     val expanded = focused && !dismissed && suggestions.isNotEmpty()
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { dismissed = !it }) {
         OutlinedTextField(
