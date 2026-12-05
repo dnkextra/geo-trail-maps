@@ -312,9 +312,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     fun setFeatureVisible(id: String, visible: Boolean) = updateFeature(id, { it.visible == visible }) { it.copy(visible = visible) }
 
-    /** Shows or hides every point with [icon], in any layer, through each feature's own flag so its checkbox agrees. */
-    fun setIconVisible(icon: String, visible: Boolean) {
-        val ids = features.filter { it.type == FeatureType.POINT && it.icon == icon && it.visible != visible }.map { it.id }.toSet()
+    /** Shows or hides all of [features] at once, through each one's own flag so its checkbox agrees. */
+    fun setFeaturesVisible(features: List<Feature>, visible: Boolean) {
+        val ids = features.filter { it.visible != visible }.map { it.id }.toSet()
         if (ids.isEmpty()) return
         // Global layers' points are stored apart from this map's.
         val (globalIds, localIds) = ids.partition { isGlobalFeature(it) }

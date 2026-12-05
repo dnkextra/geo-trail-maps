@@ -102,6 +102,11 @@ class Settings(context: Context) {
     }
 
     /** Whether the "tap to show controls" hint has been shown once. */
+    /** Whether Layers has once explained the icon toggles on its layers' lines. */
+    var iconTogglesHintShown: Boolean
+        get() = prefs.getBoolean("iconTogglesHintShown", false)
+        set(value) = prefs.edit { putBoolean("iconTogglesHintShown", value) }
+
     var fullscreenHintShown: Boolean
         get() = prefs.getBoolean("fullscreenHintShown", false)
         set(value) = prefs.edit { putBoolean("fullscreenHintShown", value) }

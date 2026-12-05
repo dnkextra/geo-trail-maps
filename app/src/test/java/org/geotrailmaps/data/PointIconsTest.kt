@@ -75,20 +75,32 @@ class PointIconsTest {
     }
 
     @Test
-    fun usageCountsShownPointsByIcon() {
-        fun point(id: String, icon: String?, visible: Boolean = true, type: FeatureType = FeatureType.POINT) =
+    fun usageCountsShownFeaturesByIcon() {
+        fun feature(id: String, icon: String?, visible: Boolean = true, type: FeatureType = FeatureType.POINT) =
             Feature(id = id, name = id, type = type, points = listOf(LatLon(0.0, 0.0)), color = 0, icon = icon, visible = visible)
         val usage = PointIcons.usage(
             listOf(
-                point("a", "🐍"), point("b", "💧", visible = false), point("c", "🐍", visible = false),
-                point("d", "💧", visible = false), point("e", "💧", visible = false), point("f", null),
-                point("g", "🌸", type = FeatureType.LINE),
+                feature("a", "🐍"), feature("b", "💧", visible = false), feature("c", "🐍", visible = false),
+                feature("d", "💧", visible = false), feature("e", "💧", visible = false), feature("f", null),
+                feature("g", "🚴", type = FeatureType.LINE),
             ),
         )
-        // Most used first; lines and points without an icon don't count.
-        assertEquals(listOf("💧", "🐍"), usage.map { it.icon })
+        // Most used first; lines with an icon count too, features without one don't.
+        assertEquals(listOf("💧", "🐍", "🚴"), usage.map { it.icon })
         assertEquals(PointIcons.Usage("💧", 3, 0), usage[0])
         assertEquals(PointIcons.Usage("🐍", 2, 1), usage[1])
         assertEquals(false, usage[1].allShown)
+        assertEquals(true, usage[2].allShown)
+    }
+
+    @Test
+    fun togglesFitOrLeaveRoomForMore() {
+        val widths = listOf(40f, 40f, 40f)
+        // All fit: 3 × 40 + 2 gaps of 4.
+        assertEquals(null, PointIcons.fitting(widths, gap = 4f, room = 128f, moreWidth = 30f))
+        // Not all: as many as fit beside "+N".
+        assertEquals(2, PointIcons.fitting(widths, gap = 4f, room = 127f, moreWidth = 30f))
+        assertEquals(1, PointIcons.fitting(widths, gap = 4f, room = 100f, moreWidth = 30f))
+        assertEquals(0, PointIcons.fitting(widths, gap = 4f, room = 50f, moreWidth = 30f))
     }
 }

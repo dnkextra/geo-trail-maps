@@ -2,6 +2,13 @@ package org.geotrailmaps.ui.map
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -163,7 +170,8 @@ fun Feature.summary(units: Units, format: CoordinateFormat): String = when (type
 /** A point's emoji if it has one, else the symbol for its kind of feature in its colour. */
 @Composable
 fun FeatureIcon(type: FeatureType, icon: String?, color: Color, size: androidx.compose.ui.unit.Dp) {
-    if (type == FeatureType.POINT && icon != null) {
+    // Any feature's icon: a point's is in its pin too, a line's, area's or track's only in lists.
+    if (icon != null) {
         // No semantics, like the vector icon, so lists read the same with or without one.
         Box(Modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
             Text(icon, fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (size * 0.8f).toSp() }, maxLines = 1)
@@ -429,8 +437,13 @@ fun FeatureEditSheet(
             NameField(name, defaultName, if (feature.type == FeatureType.POINT) nameCounts else emptyMap()) { name = it }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             if (feature.type == FeatureType.POINT) TimeRow(time) { time = it }
-            // Keyed so a different point gets its own row state, like the fields above.
-            if (feature.type == FeatureType.POINT) key(feature.id) { IconRow(icon, recentIcons) { icon = it } }
+            // Keyed so a different feature gets its own row state, like the fields above.
+            key(feature.id) {
+                if (feature.type != FeatureType.POINT) {
+                    Text("Icon · shown in Layers, not on the map", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconRow(icon, recentIcons) { icon = it }
+            }
             Row(Modifier.fillMaxWidth()) {
                 for ((colorName, c) in MapStyle.featureColors) {
                     val argb = c.toArgb()
@@ -584,8 +597,8 @@ class FeatureListActions(
     val onSeeThrough: (Float) -> Unit,
     val onSeeThroughDone: () -> Unit,
     val onFeatureVisible: (Feature, Boolean) -> Unit,
-    /** Shows or hides every point with an icon, in all layers. */
-    val onIconVisible: (String, Boolean) -> Unit,
+    /** Shows or hides all of these at once: a layer's features with one icon, or all of My features. */
+    val onFeaturesVisible: (List<Feature>, Boolean) -> Unit,
 )
 
 /**
@@ -613,6 +626,9 @@ fun FeatureListSheet(
     /** The track being recorded (labelled so in its layer), and whether it's recording (else paused). */
     recordingId: String? = null,
     recordingNow: Boolean = false,
+    /** Explain the icon toggles once, the first time there are any; [onIconHintShown] when it's been shown. */
+    iconHint: Boolean = false,
+    onIconHintShown: () -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf<FeatureLayer?>(null) }
     var choosingTrails by remember { mutableStateOf<FeatureLayer?>(null) }
@@ -697,7 +713,8 @@ fun FeatureListSheet(
             },
             modifier = Modifier
                 .clickable(onClickLabel = "Edit") { actions.onEdit(f) }
-                .padding(start = 12.dp),
+                // One step in from its layer, whose checkbox lines up with every other layer's.
+                .padding(start = 24.dp),
         )
     }
 
@@ -709,6 +726,67 @@ fun FeatureListSheet(
             TextButton(onClick = actions.onAddTrails) { Text("Add trails") }
             TextButton(onClick = actions.onImport) { Text("Import") }
         }
+        // The icon toggles on each layer's line, and those that don't fit there.
+        val widths = rememberToggleWidths()
+        val density = LocalDensity.current
+        val nameMeasurer = rememberTextMeasurer()
+        val nameStyle = MaterialTheme.typography.titleSmall
+        // Kept while the sheet is open, though it's only shown this once.
+        val showHint = remember { iconHint }
+        var hintClosed by remember { mutableStateOf(false) }
+        val hintFor = if (mine.any { it.icon != null }) "mine" else layers.firstOrNull { l -> byLayer[l.id].orEmpty().any { it.icon != null } }?.id
+        if (showHint && hintFor != null) LaunchedEffect(Unit) { onIconHintShown() }
+        BoxWithConstraints {
+        val sheetWidth = maxWidth.px(density)
+
+        /**
+         * How a layer's icons are laid out: all on its line, as many as fit there with a "+N"
+         * (closed), or all on their own row just under it (open). [buttons]: its own on the line.
+         */
+        fun toggleLayout(name: String, usages: List<PointIcons.Usage>, buttons: Int, open: Boolean): Pair<Int, Boolean> {
+            if (usages.isEmpty()) return 0 to false
+            // The list item's padding, the checkbox and the gaps either side of the text.
+            val fixed = (16.dp + 48.dp + 16.dp + 16.dp + 16.dp + 40.dp * buttons).px(density)
+            // The name keeps its room, up to 40% of the line.
+            val nameRoom = minOf(nameMeasurer.measure(name, nameStyle).size.width.toFloat(), sheetWidth * 0.4f)
+            val fits = PointIcons.fitting(usages.map(widths::of), TOGGLE_GAP.px(density), sheetWidth - fixed - nameRoom, widths.more(usages.size))
+            return when {
+                fits == null -> usages.size to false
+                open -> 0 to true
+                else -> fits to false
+            }
+        }
+
+        @Composable
+        fun Toggles(name: String, items: List<Feature>, usages: List<PointIcons.Usage>, count: Int, onOpen: () -> Unit) {
+            Row(horizontalArrangement = Arrangement.spacedBy(TOGGLE_GAP), verticalAlignment = Alignment.CenterVertically) {
+                for (u in usages.take(count)) IconToggle(u, name) { actions.onFeaturesVisible(items.filter { it.icon == u.icon }, !u.allShown) }
+                if (count < usages.size) MoreIconsToggle(usages.size - count, name, onOpen)
+            }
+        }
+
+        @Composable
+        fun TogglesRow(name: String, items: List<Feature>, usages: List<PointIcons.Usage>) {
+            // Under the layer's name, all of them, wrapping.
+            FlowRow(Modifier.fillMaxWidth().padding(start = 80.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(TOGGLE_GAP)) {
+                for (u in usages) IconToggle(u, name) { actions.onFeaturesVisible(items.filter { it.icon == u.icon }, !u.allShown) }
+            }
+        }
+
+        @Composable
+        fun Hint(key: String) {
+            if (!showHint || hintClosed || hintFor != key) return
+            Text(
+                "Tap an icon to show or hide everything with it in this layer",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.inverseOnSurface,
+                modifier = Modifier.padding(start = 80.dp, end = 16.dp, bottom = 6.dp)
+                    .background(MaterialTheme.colorScheme.inverseSurface, RoundedCornerShape(6.dp))
+                    .clickable(onClickLabel = "Close") { hintClosed = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
         LazyColumn(Modifier.padding(bottom = 16.dp)) {
             // One line: the choice, credits and see-through are in a dialog, so they don't crowd the layers.
             item(key = "basemap") {
@@ -730,35 +808,9 @@ fun FeatureListSheet(
                     modifier = Modifier.clickable(onClickLabel = "Change", role = Role.Button) { choosingBasemap = true },
                 )
             }
-            // Icons in use: one tap shows or hides all the points with it, whatever their layer.
-            val icons = PointIcons.usage(features)
-            if (icons.isNotEmpty()) item(key = "icons") {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (u in icons) {
-                        val state = when {
-                            u.shown == 0 -> "Hidden"
-                            u.allShown -> "All shown"
-                            else -> "${u.shown} of ${u.count} shown"
-                        }
-                        FilterChip(
-                            // Partly shown: selected but dimmed, with the shown count.
-                            selected = u.shown > 0,
-                            onClick = { actions.onIconVisible(u.icon, !u.allShown) },
-                            label = { Text(if (u.shown == 0 || u.allShown) "${u.icon} ${u.count}" else "${u.icon} ${u.shown}/${u.count}") },
-                            modifier = Modifier
-                                .alpha(if (u.shown == 0 || u.allShown) 1f else 0.7f)
-                                .semantics {
-                                    contentDescription = "Points with ${u.icon}, ${countText(u.count)}"
-                                    stateDescription = state
-                                },
-                        )
-                    }
-                }
-            }
             val mineOpen = expanded["mine"] != false
+            val mineIcons = PointIcons.usage(mine)
+            val (mineInline, mineRow) = toggleLayout("My features", mineIcons, buttons = 0, open = mineOpen)
             item(key = "mine") {
                 ListItem(
                     headlineContent = { Text("My features", style = MaterialTheme.typography.titleSmall) },
@@ -773,13 +825,35 @@ fun FeatureListSheet(
                             }
                         }
                     },
-                    leadingContent = { Icon(Icons.Filled.Layers, null, tint = MaterialTheme.colorScheme.primary) },
+                    // A checkbox like every layer's, so all their names line up. It shows or hides all of
+                    // My features (there's no layer to hide); in between when only some are shown.
+                    leadingContent = {
+                        if (mine.isEmpty()) {
+                            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Layers, null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            val shown = mine.count { it.visible }
+                            TriStateCheckbox(
+                                state = when (shown) {
+                                    mine.size -> ToggleableState.On
+                                    0 -> ToggleableState.Off
+                                    else -> ToggleableState.Indeterminate
+                                },
+                                onClick = { actions.onFeaturesVisible(mine, shown < mine.size) },
+                                modifier = Modifier.semantics { contentDescription = "Show My features" },
+                            )
+                        }
+                    },
+                    trailingContent = if (mineInline > 0) ({ Toggles("My features", mine, mineIcons, mineInline) { expanded["mine"] = true } }) else null,
                     colors = transparent,
                     modifier = if (mine.isEmpty()) Modifier else Modifier
                         .clickable(onClickLabel = if (mineOpen) "Collapse" else "Expand") { expanded["mine"] = !mineOpen }
                         .semantics { stateDescription = if (mineOpen) "Expanded" else "Collapsed" },
                 )
             }
+            if (mineRow) item(key = "mine-icons") { TogglesRow("My features", mine, mineIcons) }
+            item(key = "mine-hint") { Hint("mine") }
             if (mineOpen) items(mine, key = { it.id }) { FeatureRow(it) }
             for (layer in layers.filter { it.kind != LayerKind.DEFAULT }) {
                 // Tracks newest first, so the one being recorded is at the top.
@@ -787,6 +861,8 @@ fun FeatureListSheet(
                 // Open by default while it holds the track being recorded, so that's easy to find.
                 val open = expanded[layer.id] ?: items.any { it.id == recordingId }
                 val lineFolders = Trails.groups(layer, items)
+                val icons = PointIcons.usage(items)
+                val (inline, iconRow) = toggleLayout(layer.name, icons, buttons = if (lineFolders.isNotEmpty()) 3 else 2, open = open)
                 item(key = "layer-${layer.id}") {
                     ListItem(
                         // Only the text dims for a hidden layer; its controls stay at full strength.
@@ -821,6 +897,7 @@ fun FeatureListSheet(
                         },
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (inline > 0) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
                                 if (lineFolders.isNotEmpty()) {
                                     SmallIconButton(
                                         Icons.Filled.Hiking, "Trail distance with ${layer.name}",
@@ -872,8 +949,11 @@ fun FeatureListSheet(
                             .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
                     )
                 }
+                if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(layer.name, items, icons) }
+                item(key = "hint-${layer.id}") { Hint(layer.id) }
                 if (open) items(items, key = { it.id }) { FeatureRow(it, layerVisible = layer.visible) }
             }
+        }
         }
     }
 

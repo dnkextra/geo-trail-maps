@@ -1478,9 +1478,9 @@ private fun MapContent(
                 onBasemap = { session.setBasemap(it) },
                 onSeeThrough = { session.seeThrough = it },
                 onSeeThroughDone = session::saveSeeThrough,
-                onIconVisible = { icon, visible ->
-                    if (!visible && session.features.any { it.id == selectedId && it.icon == icon }) selectedId = null
-                    session.setIconVisible(icon, visible)
+                onFeaturesVisible = { list, visible ->
+                    if (!visible && list.any { it.id == selectedId }) selectedId = null
+                    session.setFeaturesVisible(list, visible)
                 },
                 onFeatureVisible = { f, visible ->
                     if (!visible && f.id == selectedId) selectedId = null
@@ -1490,6 +1490,8 @@ private fun MapContent(
             onDismiss = { showList = false },
             recordingId = recording.trackId,
             recordingNow = recording.status == TrackRecorder.Status.RECORDING,
+            iconHint = !settings.iconTogglesHintShown,
+            onIconHintShown = { settings.iconTogglesHintShown = true },
         )
     }
 

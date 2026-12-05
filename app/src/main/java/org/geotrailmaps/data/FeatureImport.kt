@@ -94,7 +94,7 @@ object FeatureImport {
         for ((pm, folder) in placemarks(root)) {
             val name = pm.childText("name") ?: "Placemark"
             val desc = pm.childText("description")?.let(::stripHtml).orEmpty()
-            // A point's icon, as this app exports it: one character, so other apps' "icon" data
+            // A feature's icon, as this app exports it: one character, so other apps' "icon" data
             // (such as an image URL) is ignored rather than turned into its first letter.
             val data = pm.children("ExtendedData").flatMap { it.children("Data") }
             fun data(key: String) = data.firstOrNull { it.getAttribute("name") == key }?.childText("value")
@@ -123,7 +123,7 @@ object FeatureImport {
                     layerId = layerId,
                     track = g.track,
                     group = folder,
-                    icon = if (g.type == FeatureType.POINT) icon else null,
+                    icon = icon,
                     createdAt = createdAt,
                     time = if (g.type == FeatureType.POINT) time ?: createdAt else null,
                 )
