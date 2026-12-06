@@ -143,4 +143,27 @@ class MapViewportTest {
         v.reveal(450f, 450f, 550f, 550f)
         assertEquals(offset, v.offset)
     }
+
+    @Test
+    fun headingUpFramingStaysInViewAtAnyAngle() {
+        val v = viewport()
+        v.headingUp = true
+        v.showRect(100f, 450f, 900f, 550f)
+        for (angle in listOf(0f, 30f, 45f, 90f, 135f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(100f, 450f) && v.shows(900f, 550f) && v.shows(100f, 550f) && v.shows(900f, 450f))
+        }
+    }
+
+    @Test
+    fun headingUpRevealLeavesRoomToTurn() {
+        val v = viewport()
+        v.centerOn(PagePoint(200.0, 200.0), 4f)
+        v.headingUp = true
+        v.reveal(350f, 150f, 450f, 250f)
+        for (angle in listOf(0f, 45f, 90f, 180f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(350f, 150f) && v.shows(450f, 250f) && v.shows(350f, 250f) && v.shows(450f, 150f))
+        }
+    }
 }

@@ -47,6 +47,7 @@ import org.geotrailmaps.geo.normalizeDegrees
 import org.geotrailmaps.ui.theme.MapStyle
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
@@ -119,6 +120,13 @@ class MapViewport(
 
     val center: PagePoint get() = toPage(pivot)
 
+    /**
+     * True while the map can turn by itself at any moment (compass mode). Framing ([fit],
+     * [showRect], [reveal]) then leaves room for any angle, fitting the box's diagonal, so
+     * what was framed stays in view as you turn.
+     */
+    var headingUp = false
+
     /** Turns the map [degrees] clockwise, keeping what's under screen point [focus] where it is. */
     fun turn(degrees: Float, focus: Offset = pivot) {
         val before = screenToView(focus)
@@ -139,7 +147,8 @@ class MapViewport(
 
     /** The largest scale at which a [w] x [h] page-space box fits the visible area, as turned now. */
     private fun scaleToFit(w: Float, h: Float): Float {
-        val t = turnedSize(w.coerceAtLeast(0.01f), h.coerceAtLeast(0.01f))
+        val t = if (headingUp) hypot(w, h).coerceAtLeast(0.01f).let { Size(it, it) }
+        else turnedSize(w.coerceAtLeast(0.01f), h.coerceAtLeast(0.01f))
         return min(size.width / t.width, visibleHeight / t.height)
     }
 
@@ -237,7 +246,7 @@ class MapViewport(
      * the width and height, changing the view no more than that takes: zooms out if it's too
      * big (never in), then moves just far enough. Nothing happens if it's already there, or
      * if it's too big to show at all. On a turned map, what's kept clear is the rectangle's
-     * upright bounding box on screen.
+     * upright bounding box on screen; with [headingUp], the circle round it, for any angle.
      */
     fun reveal(minX: Float, minY: Float, maxX: Float, maxY: Float) {
         if (size == IntSize.Zero) return
@@ -248,8 +257,14 @@ class MapViewport(
         // The 0.8 above leaves at least this much room on each side.
         val padX = size.width * 0.1f
         val padY = visibleHeight * 0.1f
-        val corners = listOf(minX to minY, maxX to minY, minX to maxY, maxX to maxY)
-            .map { (x, y) -> viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble()))) }
+        val corners = if (headingUp) {
+            val c = viewToScreen(toScreen(PagePoint((minX + maxX) / 2.0, (minY + maxY) / 2.0)))
+            val r = hypot(maxX - minX, maxY - minY) / 2 * scale
+            listOf(c - Offset(r, r), c + Offset(r, r))
+        } else {
+            listOf(minX to minY, maxX to minY, minX to maxY, maxX to maxY)
+                .map { (x, y) -> viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble()))) }
+        }
         val dx = shiftInto(corners.minOf { it.x }, corners.maxOf { it.x }, padX, size.width - padX)
         val dy = shiftInto(corners.minOf { it.y }, corners.maxOf { it.y }, insetTop + padY, size.height - insetBottom - padY)
         if (dx != 0f || dy != 0f) {

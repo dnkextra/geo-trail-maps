@@ -305,10 +305,11 @@ private fun MapContent(
 
     var following by remember { mutableStateOf(false) }
     /**
-     * Heading-up: the map turns so the direction you face is at the top. Independent of
-     * [following]: panning away stops following but the map keeps turning (about the middle
-     * of the screen). It holds still, without leaving compass mode, while something is being
-     * placed or tapped out on the map (see the heading effect).
+     * Heading-up: the map turns so the direction you face is at the top. Panning or turning
+     * by hand ends it, leaving the map as turned. Searching, zooming to things and the tools
+     * only stop [following]: the map keeps turning, about the middle of the screen. It holds
+     * still, without leaving compass mode, while something is being placed or tapped out on
+     * the map (see the heading effect).
      */
     var compass by remember { mutableStateOf(false) }
     /** The turn back to north up, cancelled if anything else turns the map meanwhile. */
@@ -873,6 +874,7 @@ private fun MapContent(
     }
     // The heading is read here rather than as a key: it changes many times a second, and as a
     // key every change would recompose the whole screen.
+    SideEffect { viewport.headingUp = compass }
     LaunchedEffect(compass, myLatLon) {
         if (!compass || proj == null || myLatLon == null) return@LaunchedEffect
         snapshotFlow { heading }.collect { h ->
@@ -986,8 +988,16 @@ private fun MapContent(
                     if (canPress) onLongClick(label = "Mark the centre of the map") { press(geo!!.toLatLon(viewport.center)); true }
                 },
             doubleTapZoom = !tapping && !addingTrails,
-            onUserMove = { following = false },
-            // Like turning the map by hand anywhere: compass mode ends, the map stays as turned.
+            // Panning or turning by hand ends compass mode; the map stays as turned (the
+            // compass button turns it back to north up).
+            onUserMove = {
+                following = false
+                if (compass) {
+                    northUp[0]?.cancel()
+                    compass = false
+                    showMessage("Compass mode off")
+                }
+            },
             rotateGestures = proj != null,
             rotateAboutCentre = following,
             onUserRotate = {
