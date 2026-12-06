@@ -674,6 +674,13 @@ private fun MapContent(
         revealPath(line.points)
     }
 
+    /** Leaves adding Stops while navigating, taking off those added. */
+    fun cancelAddingStops() {
+        LiveChecks.removeStops(addedStops.toList())
+        addedStops.clear()
+        addingLiveStop = false
+    }
+
     /** Changes the plan, so it can be undone; the view is the user's own from now on. */
     fun changePlan(to: RoutePlan) {
         if (to == plan) return
@@ -690,7 +697,7 @@ private fun MapContent(
         closeTools()
         LiveChecks.start(route, myLatLon.takeIf { usableFix })
         if (!locationOn) showMessage("Navigating. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
-        else showMessage("Navigating. Three buzzes: a new way from where you are. Two: you've reached a stop. One long: you've arrived.", SnackbarDuration.Long)
+        else showMessage("Navigating. Three buzzes: a new way from where you are. One: you've reached a stop. Two: you've arrived.", SnackbarDuration.Long)
     }
 
     /** Starts navigating [route]; asks first if there's a Live Route already. */
@@ -970,6 +977,10 @@ private fun MapContent(
         livePreview = null
         liveDragged = null
     }
+    // Once arrived, there's nowhere left to add Stops.
+    LaunchedEffect(live?.arrived) { if (live?.arrived == true) addingLiveStop = false }
+    // With no Stops left (undone), the list isn't opened again by the next one.
+    LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty()) planListOpen = false }
     // While navigating, new ways are found along this map's trails, even with the screen off.
     LaunchedEffect(live != null, trailNetwork) {
         val network = trailNetwork
@@ -1010,7 +1021,7 @@ private fun MapContent(
             searching -> closeSearch()
             addingTrails -> if (pendingCount > 0) confirmingClose = true else addingTrails = false
             pressed != null -> pressed = null
-            addingLiveStop -> addingLiveStop = false
+            addingLiveStop -> cancelAddingStops()
             showLive -> showLive = false
             navigationPanelOpen && planListOpen -> planListOpen = false
             navigationPanelOpen || adding != null -> closeTools()
@@ -1326,7 +1337,8 @@ private fun MapContent(
                             onMove = LiveChecks::moveStop,
                             onRemove = LiveChecks::removeStop,
                             onUndo = LiveChecks::undo,
-                            onAddStop = if (geo != null) ({
+                            // Not while planning another route: taps on the map add to that one.
+                            onAddStop = if (geo != null && !routing) ({
                                 showLive = false
                                 addBefore = null
                                 addedStops.clear()
@@ -1367,11 +1379,7 @@ private fun MapContent(
                                 canUndo = addedStops.isNotEmpty(),
                                 onBefore = { addBefore = it },
                                 onUndo = { addedStops.removeLastOrNull()?.let { LiveChecks.removeStops(listOf(it)) } },
-                                onCancel = {
-                                    LiveChecks.removeStops(addedStops.toList())
-                                    addedStops.clear()
-                                    addingLiveStop = false
-                                },
+                                onCancel = ::cancelAddingStops,
                                 onDone = { addingLiveStop = false },
                             )
                         } else if (searching && geo != null) {
@@ -1460,7 +1468,8 @@ private fun MapContent(
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    planHistory.removeLastOrNull()?.let { plan = it }
+                                    // Letters given since aren't given again.
+                                    planHistory.removeLastOrNull()?.let { plan = it.copy(letters = maxOf(it.letters, plan.letters)) }
                                 },
                                 onToggleList = { planListOpen = !planListOpen },
                                 onSave = {

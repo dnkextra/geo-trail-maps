@@ -93,10 +93,13 @@ import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------- a Stop's look
 
-/** Each Stop's colour, by its letter, on the map and in lists alike; they go round again after the last. */
+/**
+ * Each Stop's colour, by its letter, on the map and in lists alike; they go round again after the last.
+ * None is the blue of where you are and the route, or the pink of a track being recorded.
+ */
 private val stopColors = listOf(
-    Color(0xFF1E88E5), Color(0xFF8E24AA), Color(0xFFF4511E), Color(0xFF00897B),
-    Color(0xFF6D4C41), Color(0xFFD81B60), Color(0xFF3949AB), Color(0xFF2E7D32),
+    Color(0xFF8E24AA), Color(0xFFF4511E), Color(0xFF00897B), Color(0xFF6D4C41),
+    Color(0xFF3949AB), Color(0xFF2E7D32), Color(0xFF827717),
 )
 
 /** Which letter [letter] is, from 0 for A (see [org.geotrailmaps.live.stopLetter]). */
@@ -142,7 +145,7 @@ fun StopStrip(stops: List<RouteStop>, fromMe: Boolean, modifier: Modifier = Modi
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clearAndSetSemantics {
-                contentDescription = (if (fromMe) listOf("You") else emptyList<String>()).plus(stops.map(::stopTitle)).joinToString(", then ")
+                contentDescription = (if (fromMe) listOf("You") else emptyList<String>()).plus(stops.map { listOfNotNull(it.letter, it.name?.takeIf(String::isNotBlank)).joinToString(" ") }).joinToString(", then ")
             },
         ) {
             if (fromMe) YouDot()
@@ -309,12 +312,16 @@ private fun StopRows(
     youAt: Int? = null,
 ) {
     val rowPx = with(LocalDensity.current) { ROW_HEIGHT.toPx() }
-    var dragFrom by remember { mutableStateOf<Int?>(null) }
+    // By letter, so it's still the same Stop if the route changes meanwhile (one reached, or a change found).
+    var dragLetter by remember { mutableStateOf<String?>(null) }
     var dragDy by remember { mutableFloatStateOf(0f) }
     // Read when the gesture ends, which outlives the composition it started in.
     val currentStops by rememberUpdatedState(stops)
     val currentFirst by rememberUpdatedState(firstEditable)
     val currentMove by rememberUpdatedState(onMove)
+    /** Where the Stop with [letter] is, while it can still be moved. */
+    fun fromOf(letter: String?) = letter?.let { l -> currentStops.indexOfFirst { it.letter == l }.takeIf { it >= currentFirst } }
+    val dragFrom = fromOf(dragLetter)
     fun targetOf(from: Int) = (from + (dragDy / rowPx).roundToInt()).coerceIn(currentFirst, currentStops.lastIndex)
     val target = dragFrom?.let(::targetOf)
     val currentPreview by rememberUpdatedState(onPreview)
@@ -322,18 +329,18 @@ private fun StopRows(
     DisposableEffect(Unit) { onDispose { currentPreview(null, null) } }
     LaunchedEffect(dragFrom, target) { currentPreview(dragFrom, target) }
     fun start(letter: String) {
-        dragFrom = currentStops.indexOfFirst { it.letter == letter }.takeIf { it >= currentFirst }
+        dragLetter = letter.takeIf { fromOf(it) != null }
         dragDy = 0f
     }
     fun drop() {
-        val f = dragFrom
+        val f = fromOf(dragLetter)
         val t = f?.let(::targetOf)
-        dragFrom = null
+        dragLetter = null
         dragDy = 0f
         if (f != null && t != null && f != t) currentMove(f, t)
     }
     fun cancel() {
-        dragFrom = null
+        dragLetter = null
         dragDy = 0f
     }
     val order = stops.indices.toMutableList().apply { val f = dragFrom; if (f != null && target != null) add(target, removeAt(f)) }
@@ -454,7 +461,7 @@ fun LiveRoutePane(
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (canUndo) IconButton(onClick = onUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+            IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
             if (!live.arrived) FilledTonalIconButton(onClick = onPauseResume) {
                 Icon(if (live.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (live.paused) "Resume route" else "Pause route")
             }
