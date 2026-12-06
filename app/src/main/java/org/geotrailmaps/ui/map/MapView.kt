@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.geotrailmaps.geo.PagePoint
+import org.geotrailmaps.geo.normalizeDegrees
 import org.geotrailmaps.ui.theme.MapStyle
 import kotlin.math.abs
 import kotlin.math.cos
@@ -52,7 +54,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pan/zoom state: view = page * scale + offset, in PDF points. The map can also be rotated
- * ([rotation], clockwise degrees about [pivot]) for compass mode: drawing happens in the
+ * ([rotation], clockwise degrees about [pivot]) for compass mode or by a two-finger twist: drawing happens in the
  * unrotated "view" space inside a rotated canvas, and touches are converted back with
  * [screenToView].
  */
@@ -117,6 +119,30 @@ class MapViewport(
 
     val center: PagePoint get() = toPage(pivot)
 
+    /** Turns the map [degrees] clockwise, keeping what's under screen point [focus] where it is. */
+    fun turn(degrees: Float, focus: Offset = pivot) {
+        val before = screenToView(focus)
+        rotation = normalizeDegrees(rotation + degrees)
+        // The page point drawn at [before] is now wanted where [focus] maps to.
+        offset += screenToView(focus) - before
+        fitted = false
+    }
+
+    /** Width and height on screen of a [w] x [h] box (page or view units) at the current rotation. */
+    private fun turnedSize(w: Float, h: Float): Size {
+        if (rotation == 0f) return Size(w, h)
+        val r = Math.toRadians(rotation.toDouble())
+        val c = abs(cos(r)).toFloat()
+        val s = abs(sin(r)).toFloat()
+        return Size(w * c + h * s, w * s + h * c)
+    }
+
+    /** The largest scale at which a [w] x [h] page-space box fits the visible area, as turned now. */
+    private fun scaleToFit(w: Float, h: Float): Float {
+        val t = turnedSize(w.coerceAtLeast(0.01f), h.coerceAtLeast(0.01f))
+        return min(size.width / t.width, visibleHeight / t.height)
+    }
+
     fun onSizeChanged(newSize: IntSize) {
         if (newSize.width == 0 || newSize.height == 0) return
         val keep = if (fitted || size == IntSize.Zero) null else center
@@ -143,9 +169,9 @@ class MapViewport(
         if (insetTop > 0 && insetBottom > 0) insetsSettled = true
     }
 
+    /** Shows the whole page, as large as fits (turned or not), centred in the visible area. */
     fun fit() {
-        scale = fitScale
-        offset = Offset((size.width - pageWidth * scale) / 2, insetTop + (visibleHeight - pageHeight * scale) / 2)
+        centerOn(PagePoint(pageWidth / 2.0, pageHeight / 2.0), scaleToFit(pageWidth, pageHeight), userMove = false)
         fitted = true
     }
 
@@ -203,28 +229,32 @@ class MapViewport(
         val w = maxX - minX
         val h = maxY - minY
         if (w < 0.01f && h < 0.01f) return showPoint(c)
-        centerOn(c, min(size.width / w.coerceAtLeast(0.01f), visibleHeight / h.coerceAtLeast(0.01f)) * 0.8f)
+        centerOn(c, scaleToFit(w, h) * 0.8f)
     }
 
     /**
      * Brings a page-space rectangle into the visible area, clear of its edges by a tenth of
      * the width and height, changing the view no more than that takes: zooms out if it's too
      * big (never in), then moves just far enough. Nothing happens if it's already there, or
-     * if it's too big to show at all.
+     * if it's too big to show at all. On a turned map, what's kept clear is the rectangle's
+     * upright bounding box on screen.
      */
     fun reveal(minX: Float, minY: Float, maxX: Float, maxY: Float) {
         if (size == IntSize.Zero) return
-        val fits = min(size.width / (maxX - minX).coerceAtLeast(0.01f), visibleHeight / (maxY - minY).coerceAtLeast(0.01f)) * 0.8f
+        val fits = scaleToFit(maxX - minX, maxY - minY) * 0.8f
         // Too far apart to show even zoomed right out (somewhere far off the map): better left alone than centred on neither end.
         if (fits < minScale) return
         if (fits < scale) centerOn(center, fits)
         // The 0.8 above leaves at least this much room on each side.
         val padX = size.width * 0.1f
         val padY = visibleHeight * 0.1f
-        val dx = shiftInto(minX * scale + offset.x, maxX * scale + offset.x, padX, size.width - padX)
-        val dy = shiftInto(minY * scale + offset.y, maxY * scale + offset.y, insetTop + padY, size.height - insetBottom - padY)
+        val corners = listOf(minX to minY, maxX to minY, minX to maxY, maxX to maxY)
+            .map { (x, y) -> viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble()))) }
+        val dx = shiftInto(corners.minOf { it.x }, corners.maxOf { it.x }, padX, size.width - padX)
+        val dy = shiftInto(corners.minOf { it.y }, corners.maxOf { it.y }, insetTop + padY, size.height - insetBottom - padY)
         if (dx != 0f || dy != 0f) {
-            offset += Offset(dx, dy)
+            // A shift on screen, as a shift of the unturned view.
+            offset += rotateBy(Offset(dx, dy), -rotation)
             fitted = false
         }
     }
@@ -255,8 +285,15 @@ class RenderedRegion(val bitmap: Bitmap, val left: Float, val top: Float, val sc
 }
 
 /**
+ * How far (in touch slops, along the arc the fingers move) two fingers twist before the map
+ * turns. More than the one slop of pinching that rules turning out, so a pinch with a little
+ * twist in it never turns the map; at a usual finger spread it's under ten degrees.
+ */
+private const val ROTATE_START_SLOPS = 1.5f
+
+/**
  * Draws the PDF page (a low-res base image plus a sharp image of the visible area)
- * and handles pan, pinch zoom, fling, tap and double tap.
+ * and handles pan, pinch zoom, two-finger turning, fling, tap and double tap.
  */
 @Composable
 fun MapView(
@@ -271,6 +308,12 @@ fun MapView(
     /** Null turns long press off (while a tool takes taps). */
     onLongPress: ((Offset) -> Unit)? = null,
     onUserMove: () -> Unit = {},
+    /** Two fingers twisting turn the map (see [ROTATE_START_SLOPS] for how that's told from a pinch). */
+    rotateGestures: Boolean = false,
+    /** Turned about the middle of the screen, not between the fingers (while following, so you stay there). */
+    rotateAboutCentre: Boolean = false,
+    /** A twist started turning the map. */
+    onUserRotate: () -> Unit = {},
     /** Drawn under the PDF page (the background map). */
     underlay: DrawScope.() -> Unit = {},
     /** How much the underlay shows through the page's paper, 0..1 (see [RenderedRegion.keyed]). */
@@ -286,6 +329,9 @@ fun MapView(
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val longPress = onLongPress != null
     val currentOnUserMove by rememberUpdatedState(onUserMove)
+    val currentRotateGestures by rememberUpdatedState(rotateGestures)
+    val currentRotateAboutCentre by rememberUpdatedState(rotateAboutCentre)
+    val currentOnUserRotate by rememberUpdatedState(onUserRotate)
 
     Canvas(
         modifier
@@ -310,13 +356,34 @@ fun MapView(
                     var multiTouch = false
                     var totalPan = Offset.Zero
                     var totalZoom = 1f
+                    // Turning: decided once per gesture. A twist past the slop before the pinch
+                    // passes its own starts it (and zooming carries on alongside); a pinch first
+                    // rules it out until every finger is up, so zooming never turns the map.
+                    var rotating = false
+                    var noRotating = !currentRotateGestures
+                    var twistZoom = 1f
+                    var twist = 0f
                     do {
                         val event = awaitPointerEvent()
                         if (event.changes.any { it.isConsumed }) break
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
+                        val rotationChange = if (noRotating) 0f else event.calculateRotation()
                         if (event.changes.size > 1) multiTouch = true
                         totalPan += pan
+                        if (!rotating && !noRotating && event.changes.count { it.pressed } > 1) {
+                            twistZoom *= zoom
+                            twist += rotationChange
+                            val radius = event.calculateCentroidSize(useCurrent = false)
+                            when {
+                                Math.toRadians(abs(twist).toDouble()) * radius > viewConfiguration.touchSlop * ROTATE_START_SLOPS -> {
+                                    rotating = true
+                                    moving = true
+                                    currentOnUserRotate()
+                                }
+                                abs(1 - twistZoom) * radius > viewConfiguration.touchSlop -> noRotating = true
+                            }
+                        }
                         if (!moving) {
                             totalZoom *= zoom
                             val zoomMotion = abs(1 - totalZoom) * event.calculateCentroidSize(useCurrent = false)
@@ -324,12 +391,16 @@ fun MapView(
                                 moving = true
                             }
                         }
-                        // Only a real pan counts as moving away (zooming keeps follow/compass on).
+                        // Only a real pan counts as moving away (zooming or turning keeps following on).
                         if (moving && !reportedMove && totalPan.getDistance() > viewConfiguration.touchSlop * 3) {
                             reportedMove = true
                             currentOnUserMove()
                         }
                         if (moving) {
+                            // The twist so far is slop, as with panning: turning starts from here.
+                            if (rotating && rotationChange != 0f) {
+                                viewport.turn(rotationChange, if (currentRotateAboutCentre) viewport.pivot else event.calculateCentroid(useCurrent = false))
+                            }
                             if (zoom != 1f) viewport.zoomBy(zoom, viewport.screenToView(event.calculateCentroid(useCurrent = false)))
                             viewport.panBy(rotateBy(pan, -viewport.rotation))
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
