@@ -275,7 +275,7 @@ class TrailNetwork(lines: List<List<LatLon>>) {
  * A measured route: along trails where it can be, straight where there's no trail.
  * [legEnds] is how many of [pieces] there are by the end of each leg.
  */
-class TrailRoute(val pieces: List<Piece>, legEnds: List<Int>) {
+class TrailRoute(val pieces: List<Piece>, val legEnds: List<Int>) {
     class Piece(val points: List<LatLon>, val onTrail: Boolean)
 
     val length: Double = pieces.sumOf { Geodesy.pathLength(it.points) }

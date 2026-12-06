@@ -1,5 +1,6 @@
 package org.geotrailmaps.ui.map
 
+import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
 import androidx.compose.animation.core.animate
 import androidx.compose.material.icons.filled.Close
@@ -15,10 +16,13 @@ import org.geotrailmaps.live.Follow
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.live.MAX_ACCURACY_M
 import org.geotrailmaps.live.RecentEvent
+import org.geotrailmaps.live.RoutePlan
+import org.geotrailmaps.live.Shape
+import org.geotrailmaps.live.plannedWay
+import org.geotrailmaps.live.stopLetter
 import org.geotrailmaps.live.parts
 import org.geotrailmaps.live.status
 import org.geotrailmaps.live.toLiveRoute
-import org.geotrailmaps.geo.straightRoute
 import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
 import kotlin.math.abs
@@ -130,6 +134,7 @@ import org.geotrailmaps.data.exportedByDefault
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -191,7 +196,6 @@ import org.geotrailmaps.geo.PagePoint
 import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.geo.TrailRoute
 import org.geotrailmaps.geo.normalizeDegrees
-import org.geotrailmaps.geo.route
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.render.BasemapTiles
@@ -357,29 +361,42 @@ private fun MapContent(
     val placing = adding == AddMode.POINT
     /** Navigate: tapping the Stops of a route, to save as a line or start as a Live Route. */
     var navigationPanelOpen by remember { mutableStateOf(false) }
-    /** Find route: where it goes, after any Stops tapped. */
-    var destination by remember { mutableStateOf<LatLon?>(null) }
+    /** The Stops tapped (or Find route's, or a line's ends), and which legs keep a line's shape. */
+    var plan by remember { mutableStateOf(RoutePlan()) }
+    /** The plans before each change, to undo them. */
+    val planHistory = remember { mutableStateListOf<RoutePlan>() }
+    /** While a Stop is dragged (in the list or on the map): the plan as it would be. */
+    var planPreview by remember { mutableStateOf<RoutePlan?>(null) }
+    /** The list of Stops is open above the panel. */
+    var planListOpen by remember { mutableStateOf(false) }
+    /** The letter of the Stop being dragged, in the plan, drawn bigger. */
+    var draggedStop by remember { mutableStateOf<String?>(null) }
+    var pinGrab by remember { mutableStateOf(Offset.Zero) }
     /** That route starts where you are, rather than at its first Stop. Once Navigate is open, only the user changes it. */
     var fromMe by remember { mutableStateOf(false) }
     /** Along trails where there are any, or in straight lines. */
     var panelTrails by remember { mutableStateOf(true) }
-    /** Navigate on a Line or Track: the panel goes along it, rather than through tapped Stops. */
-    var panelLine by remember { mutableStateOf<Feature?>(null) }
-    /** Along [panelLine] from its end. */
-    var panelReversed by remember { mutableStateOf(false) }
-    val lineRoute = remember(panelLine, panelReversed) { panelLine?.toLiveRoute(panelReversed) }
     val live by LiveChecks.live.collectAsState()
     /** Features with an Alert get a bell. */
     val alertIds = LiveChecks.alerts.collectAsState().value.keys
     val radius by editingRadius.collectAsState()
-    /** The Live Route's details are open. */
+    /** The Live Route's Stops and controls are open above the panel. */
     var showLive by remember { mutableStateOf(false) }
+    /** Adding Stops to the Live Route: taps on the map add them. */
+    var addingLiveStop by remember { mutableStateOf(false) }
+    // While adding: the Stop the next one goes before (null: at the end), and the letters added so far.
+    var addBefore by remember { mutableStateOf<String?>(null) }
+    val addedStops = remember { mutableStateListOf<String>() }
+    /** While one of the Live Route's Stops is dragged in its list: where it would go. */
+    var livePreview by remember { mutableStateOf<RoutePlan?>(null) }
+    /** The letter of that Stop. */
+    var liveDragged by remember { mutableStateOf<String?>(null) }
     /** Waiting for a yes to replace the Live Route with this one. */
     var replacingWith by remember { mutableStateOf<LiveRoute?>(null) }
     /** Finding a route, to save or to navigate. */
-    val routing = navigationPanelOpen && panelLine == null
-    /** Taps on the map add points: finding a route, or drawing a line or area. */
-    val tapping = routing || adding == AddMode.LINE || adding == AddMode.AREA
+    val routing = navigationPanelOpen
+    /** Taps on the map add points: finding a route, adding a Stop to the Live Route, or drawing a line or area. */
+    val tapping = routing || addingLiveStop || adding == AddMode.LINE || adding == AddMode.AREA
     val tapPoints = remember { mutableStateListOf<LatLon>() }
     val alongTrails = routing && panelTrails
     /** A spot long-pressed on the map, marked with a crosshair; its actions replace the toolbar. */
@@ -399,8 +416,8 @@ private fun MapContent(
     /** Lines of [mapLines] already picked, which can't be picked again. */
     val usedLines = remember(mapLines, session.pickedLineEnds) { mapLines?.indicesOf(session.pickedLineEnds).orEmpty() }
     /** Built the first time it's needed, again when the trail layers change; null until then. */
-    val builtTrails by produceState<Pair<List<List<LatLon>>, TrailNetwork>?>(null, session, alongTrails || live != null, session.trailLines) {
-        if (alongTrails || live != null) {
+    val builtTrails by produceState<Pair<List<List<LatLon>>, TrailNetwork>?>(null, session, routing || live != null, session.trailLines) {
+        if (routing || live != null) {
             // What it's built from, as the last one is kept while the next is built.
             val lines = session.trailLines
             value = lines to session.trailNetwork()
@@ -411,23 +428,35 @@ private fun MapContent(
     val drawNetwork by produceState<TrailNetwork?>(null, session, addingTrails, session.trailLines, draft.finished) {
         if (addingTrails) value = session.trailNetwork(draft.finished.map { t -> t.map { it.at } })
     }
-    /** The Stops tapped, and where Find route goes. */
-    val panelStops = tapPoints + listOfNotNull(destination)
-    val routePoints = if (navigationPanelOpen) listOfNotNull(routeStart.takeIf { fromMe }) + panelStops else emptyList()
-    /** The route along trails or straight, with what it was found for: the points it goes through, whether along trails, and which trails. */
-    val measureRoute by produceState<Pair<Triple<List<LatLon>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints) {
+    /** What's shown: the plan, or while a Stop is dragged, how it would be. */
+    val shownPlan = planPreview ?: plan
+    val routePoints = if (navigationPanelOpen) listOfNotNull(routeStart.takeIf { fromMe }) + shownPlan.stops.map { it.at } else emptyList()
+    // From where you are to the first Stop is found like any other leg.
+    val routeShapes = if (navigationPanelOpen) (if (fromMe && routeStart != null) listOf<Shape?>(null) else emptyList()) + shownPlan.legShapes else emptyList()
+    /** The route along trails or straight (and lines kept), with what it was found for: the points it goes through and their legs' shapes, whether along trails, and which trails. */
+    val measureRoute by produceState<Pair<Triple<Pair<List<LatLon>, List<Shape?>>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints, routeShapes) {
         val net = trailNetwork
-        val key = Triple(routePoints, panelTrails, net)
+        val key = Triple(routePoints to routeShapes, panelTrails, net)
         value = when {
             !navigationPanelOpen || routePoints.size < 2 -> null
-            !panelTrails -> key to straightRoute(routePoints)
-            net != null -> key to withContext(Dispatchers.Default) { net.route(routePoints) }
+            !panelTrails -> key to plannedWay(routePoints, routeShapes, null)
+            net != null -> key to withContext(Dispatchers.Default) { plannedWay(routePoints, routeShapes, net) }
             else -> null
         }
     }
     /** Only once it's found for the Stops and trails as they are now: until then, Save and Start wait. */
-    val currentRoute = measureRoute?.takeIf { it.first.let { (points, trails, net) -> points == routePoints && trails == panelTrails && net === trailNetwork } }
+    val currentRoute = measureRoute?.takeIf { it.first.let { (points, trails, net) -> points == (routePoints to routeShapes) && trails == panelTrails && net === trailNetwork } }
         ?.takeIf { !panelTrails || builtTrails?.first == session.trailLines }?.second
+    /** The Live Route as it would be with a Stop dragged in its list: from where you are, through the Stops ahead. */
+    val livePreviewRoute by produceState<TrailRoute?>(null, livePreview, trailNetwork) {
+        val ahead = livePreview
+        val l = live
+        value = if (ahead == null || l == null) null else {
+            val from = l.progress.last?.at ?: l.route.line.pointAt(l.progress.along)
+            val net = trailNetwork.takeIf { l.route.follow == Follow.TRAILS }
+            withContext(Dispatchers.Default) { plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, net) }
+        }
+    }
     /** Highlighted on the map. */
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
@@ -463,7 +492,7 @@ private fun MapContent(
     val basemapOffline = basemapSource != null && basemap.offline
     var toldOffline by remember { mutableStateOf(false) }
     // Only with no tool open: the tools use taps for themselves.
-    val canPress = proj != null && adding == null && !navigationPanelOpen && !addingTrails && !searching
+    val canPress = proj != null && adding == null && !navigationPanelOpen && !addingTrails && !searching && !addingLiveStop
 
     /** Shows [text], replacing the current message rather than queueing behind it; true if [action] was tapped. */
     suspend fun replaceMessage(text: String, action: String? = null, duration: SnackbarDuration = SnackbarDuration.Short): Boolean {
@@ -562,12 +591,29 @@ private fun MapContent(
         openEditor(f.id)
     }
 
+    /**
+     * Where a Stop tapped at [pos] goes, and its name: on a Point's pin, that Point; close to a
+     * trail (when the route goes along trails), on it; otherwise right there.
+     */
+    fun stopPlace(pos: Offset): Pair<LatLon, String?> {
+        val p = proj!!.toLatLon(pos)
+        val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
+        val hit = hitTest(session.shownFeatures, pos, session.geometry!!, viewport, density.density, pinHeight)
+        if (hit != null && hit.type == FeatureType.POINT) return hit.points.first() to hit.name
+        val trails = if (addingLiveStop) live?.route?.follow == Follow.TRAILS else alongTrails
+        val snap = if (trails) trailNetwork?.snap(p) else null
+        val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
+        return (if (near) snap.point else p) to null
+    }
+
     fun closeTools() {
         adding = null
         navigationPanelOpen = false
-        panelLine = null
-        panelReversed = false
-        destination = null
+        plan = RoutePlan()
+        planHistory.clear()
+        planPreview = null
+        planListOpen = false
+        addingLiveStop = false
         fromMe = false
         routeStart = null
         tapPoints.clear()
@@ -603,27 +649,44 @@ private fun MapContent(
 
     /**
      * Opens Navigate, from where you are if GPS says you're on this map. With [to] (Find route),
-     * that's where to go, from where you are even off the map.
+     * that's where to go (called [name], if it's a Point), from where you are even off the map.
      */
-    fun openNavigationPanel(to: LatLon? = null) {
+    fun openNavigationPanel(to: LatLon? = null, name: String? = null) {
         startTool()
         navigationPanelOpen = true
         routeStart = myLatLon
         fromMe = (onMap || to != null) && myLatLon != null && !stale && hasLocationPermission && locationOn
         if (to == null) return
-        destination = to
+        plan = RoutePlan(finding = true).add(to, name)
         revealRoute = true
     }
 
-    /** Opens Navigate along [line], from whichever end is nearer. */
+    /**
+     * Opens Navigate along [line], from whichever end is nearer: as if its ends had been tapped,
+     * with the way between them keeping its shape. Stops can be added and moved like any others.
+     */
     fun openNavigationPanel(line: Feature) {
-        startTool()
-        navigationPanelOpen = true
-        panelLine = line
+        openNavigationPanel()
         val me = myLatLon
-        panelReversed = me != null && line.points.size >= 2 &&
+        val reversed = me != null && line.points.size >= 2 &&
             Geodesy.distance(me, line.points.last()) < Geodesy.distance(me, line.points.first())
+        plan = line.toRoutePlan(reversed)
         revealPath(line.points)
+    }
+
+    /** Leaves adding Stops while navigating, taking off those added. */
+    fun cancelAddingStops() {
+        LiveChecks.removeStops(addedStops.toList())
+        addedStops.clear()
+        addingLiveStop = false
+    }
+
+    /** Changes the plan, so it can be undone; the view is the user's own from now on. */
+    fun changePlan(to: RoutePlan) {
+        if (to == plan) return
+        planHistory += plan
+        plan = to
+        revealRoute = false
     }
 
     /** Starts navigating [route]. Any Live Route there is should already have been asked about. */
@@ -634,7 +697,7 @@ private fun MapContent(
         closeTools()
         LiveChecks.start(route, myLatLon.takeIf { usableFix })
         if (!locationOn) showMessage("Navigating. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
-        else showMessage("Navigating. Three buzzes: a new way from where you are. Two: you've reached a stop. One long: you've arrived.", SnackbarDuration.Long)
+        else showMessage("Navigating. Three buzzes: a new way from where you are. One: you've reached a stop. Two: you've arrived.", SnackbarDuration.Long)
     }
 
     /** Starts navigating [route]; asks first if there's a Live Route already. */
@@ -642,6 +705,8 @@ private fun MapContent(
         if (LiveChecks.live.value != null) replacingWith = route else startLiveRoute(route)
     }
 
+    val recent by LiveChecks.recent.collectAsState()
+    val liveCanUndo by LiveChecks.canUndo.collectAsState()
     /** A route from the navigation panel being named, to save in Saved routes. */
     var savingRoute by remember { mutableStateOf<LiveRoute?>(null) }
 
@@ -706,6 +771,10 @@ private fun MapContent(
         searchPoint = p
         viewport.showPoint(geo!!.toPage(p))
         if (!entry.offMap && !geo.contains(p)) showMessage("That point is outside this map.")
+    }
+
+    fun showEvent(e: RecentEvent) {
+        if (geo != null && e.at != null) goTo(e.at) else showMessage("This PDF has no location information.")
     }
 
     fun locate() {
@@ -900,6 +969,18 @@ private fun MapContent(
         // In portrait the editor covers about the lower half: the point goes in the upper part.
         if (viewport.size.height > viewport.size.width) viewport.panBy(rotateBy(Offset(0f, -viewport.size.height * 0.2f), -viewport.rotation))
     }
+    // Once navigating stops, there's nothing to add Stops to or show.
+    LaunchedEffect(live == null) {
+        if (live != null) return@LaunchedEffect
+        addingLiveStop = false
+        showLive = false
+        livePreview = null
+        liveDragged = null
+    }
+    // Once arrived, there's nowhere left to add Stops.
+    LaunchedEffect(live?.arrived) { if (live?.arrived == true) addingLiveStop = false }
+    // With no Stops left (undone), the list isn't opened again by the next one.
+    LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty()) planListOpen = false }
     // While navigating, new ways are found along this map's trails, even with the screen off.
     LaunchedEffect(live != null, trailNetwork) {
         val network = trailNetwork
@@ -940,6 +1021,9 @@ private fun MapContent(
             searching -> closeSearch()
             addingTrails -> if (pendingCount > 0) confirmingClose = true else addingTrails = false
             pressed != null -> pressed = null
+            addingLiveStop -> cancelAddingStops()
+            showLive -> showLive = false
+            navigationPanelOpen && planListOpen -> planListOpen = false
             navigationPanelOpen || adding != null -> closeTools()
             else -> onBack()
         }
@@ -949,7 +1033,12 @@ private fun MapContent(
     // Again as progress is made, but not for every Position: only every few metres.
     val liveAlong = live?.progress?.along?.let { (it / 5).toInt() }
     val liveDrawn = remember(live?.route, liveAlong, live?.arrived, geo) { live?.let { l -> geo?.let { drawnRoute(l, it) } } }
-    val routeDrawn = remember(measureRoute, lineRoute, geo) { (lineRoute?.parts ?: measureRoute?.second?.parts())?.let { parts -> geo?.let { drawnParts(parts, it) } } }
+    val routeDrawn = remember(measureRoute, geo) { measureRoute?.second?.parts()?.let { parts -> geo?.let { drawnParts(parts, it) } } }
+    // While a Stop is dragged, the route as it was stays, faded, under the one it would be.
+    val planDrawnHolder = remember { arrayOfNulls<List<DrawnPart>>(1) }
+    if (planPreview == null && routeDrawn != null) planDrawnHolder[0] = routeDrawn
+    val planDrawn = planDrawnHolder[0]
+    val livePreviewDrawn = remember(livePreviewRoute, geo) { livePreviewRoute?.parts()?.let { parts -> geo?.let { drawnParts(parts, it) } } }
 
     Box(Modifier.fillMaxSize()) {
         MapView(
@@ -990,14 +1079,15 @@ private fun MapContent(
                 } else if (addingTrails) {
                     val lines = mapLines ?: return@MapView
                     lines.hitTest(pos, viewport, with(density) { 16.dp.toPx() }) { it in usedLines }?.let { draft = draft.togglePick(it) }
+                } else if (routing || addingLiveStop) {
+                    val (at, name) = stopPlace(pos)
+                    if (routing) changePlan(plan.add(at, name)) else LiveChecks.addStop(at, name, addBefore)?.let { addedStops += it }
                 } else if (tapping) {
                     val p = proj.toLatLon(pos)
-                    // Along trails, a tap close to a trail goes on it.
-                    val snap = if (alongTrails) trailNetwork?.snap(p) else null
-                    val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
-                    tapPoints += if (near) snap.point else p
-                } else if (navigationPanelOpen) {
-                    // Navigate along a line: nothing to tap, and the panel stays in view.
+                    tapPoints += p
+                } else if (showLive) {
+                    // A tap on the map puts the Live Route's Stops away.
+                    showLive = false
                 } else {
                     val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
                     val hit = hitTest(session.shownFeatures, pos, session.geometry!!, viewport, density.density, pinHeight)
@@ -1018,6 +1108,23 @@ private fun MapContent(
                     }
                 }
             },
+            pinDrag = if (routing && !addingTrails && proj != null && plan.stops.isNotEmpty()) PinDrag(
+                hit = { pos -> stopAt(plan.stops, pos, proj, density.density) },
+                onStart = { i, pos ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    draggedStop = plan.stops.getOrNull(i)?.letter
+                    // The pin's head was grabbed: keep its point where it was relative to the finger.
+                    pinGrab = plan.stops.getOrNull(i)?.let { proj.toScreen(it.at) - pos } ?: Offset.Zero
+                },
+                onMove = { i, pos -> planPreview = plan.moveStopTo(i, stopPlace(pos + pinGrab).first) },
+                onDrop = { i, pos ->
+                    planPreview = null
+                    draggedStop = null
+                    val (at, name) = stopPlace(pos + pinGrab)
+                    changePlan(plan.moveStopTo(i, at, name))
+                },
+                onCancel = { planPreview = null; draggedStop = null },
+            ) else null,
             onLongPress = if (canPress) { pos ->
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 press(proj.toLatLon(pos))
@@ -1033,7 +1140,12 @@ private fun MapContent(
                 val mid = viewport.toScreen(viewport.center)
                 val metersPerDp = Geodesy.distance(proj.toLatLon(mid), proj.toLatLon(mid + Offset(100f, 0f))) / 100 * this.density
                 drawShapes(shown, selectedId, session.geometry!!, viewport, quietLineWidthDp(metersPerDp))
-                liveDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
+                if (livePreviewDrawn != null) {
+                    liveDrawn?.let { drawRouteParts(it, MapStyle.navigationLine.copy(alpha = 0.3f), casing = false, viewport) }
+                    drawRouteParts(livePreviewDrawn, MapStyle.navigationLine, casing = true, viewport, dashed = true)
+                } else {
+                    liveDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
+                }
                 if (addingTrails) {
                     if (trailMode == TrailMode.PICK) mapLines?.let { drawPickableLines(it, usedLines, draft.picked.toSet(), viewport) }
                     drawTrails(session.trailFeatures, session.geometry, viewport)
@@ -1046,12 +1158,21 @@ private fun MapContent(
                 radius?.let { (at, meters) -> drawAlertRadius(at, meters, proj) }
                 // The last route until the new one is found (a few ms), rather than flashing straight lines.
                 if (navigationPanelOpen && !addingTrails) {
-                    routeDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
-                } else if (tapping && !addingTrails) {
+                    if (planPreview != null) {
+                        planDrawn?.let { drawRouteParts(it, MapStyle.navigationLine.copy(alpha = 0.3f), casing = false, viewport) }
+                        routeDrawn?.takeIf { it !== planDrawn }?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport, dashed = true) }
+                    } else {
+                        routeDrawn?.let { drawRouteParts(it, MapStyle.navigationLine, casing = true, viewport) }
+                    }
+                } else if (tapping && !addingTrails && adding != null) {
                     drawMeasurement(tapPoints, adding == AddMode.AREA, proj)
                 }
-                live?.let { l -> drawStops(l.route.stops, l.progress.next, proj, viewport) }
-                if (navigationPanelOpen && !addingTrails) drawStops(lineRoute?.stops ?: panelStops, 0, proj, viewport)
+                live?.let { l ->
+                    val preview = livePreview
+                    val stops = if (preview != null) l.route.stops.take(l.progress.next) + preview.stops else l.route.stops
+                    drawStops(stops, l.progress.next, proj, viewport, highlight = liveDragged)
+                }
+                if (navigationPanelOpen && !addingTrails) drawStops(shownPlan.stops, 0, proj, viewport, highlight = draggedStop)
                 searchPoint?.let { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
                 if (placing) drawCrosshair(viewport.toScreen(viewport.center))
@@ -1185,6 +1306,54 @@ private fun MapContent(
                 },
             ) {
                 Column(Modifier.windowInsetsPadding(barsAndCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                    // Above the panel, which stays where it is: the map makes room for them.
+                    val paneHeight = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
+                    val l = live
+                    if (navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails) {
+                        PlanStopsPane(
+                            stops = plan.stops,
+                            fromMe = fromMe && routeStart != null,
+                            maxHeight = paneHeight,
+                            onMove = { from, to -> changePlan(plan.move(from, to)) },
+                            onRemove = { changePlan(plan.remove(it)) },
+                            onReverse = { changePlan(plan.reversed()) },
+                            onPreview = { from, to ->
+                                planPreview = if (from != null && to != null && from != to) plan.move(from, to) else null
+                                draggedStop = from?.let { plan.stops.getOrNull(it)?.letter }
+                            },
+                            onClose = { planListOpen = false },
+                        )
+                    } else if (l != null && showLive) {
+                        LiveRoutePane(
+                            live = l,
+                            status = l.status(),
+                            units = units,
+                            recent = recent.filter { it.route == l.id },
+                            canUndo = liveCanUndo,
+                            maxHeight = paneHeight,
+                            onPauseResume = recordingControls::pauseOrResumeRoute,
+                            onMute = LiveChecks::setMuted,
+                            onStop = { LiveChecks.stopAsked.value = true },
+                            onMove = LiveChecks::moveStop,
+                            onRemove = LiveChecks::removeStop,
+                            onUndo = LiveChecks::undo,
+                            // Not while planning another route: taps on the map add to that one.
+                            onAddStop = if (geo != null && !routing) ({
+                                showLive = false
+                                addBefore = null
+                                addedStops.clear()
+                                addingLiveStop = true
+                            }) else null,
+                            onSave = { savingRoute = l.route },
+                            onShow = { showEvent(it) },
+                            onPreview = { from, to ->
+                                val next = l.progress.next
+                                livePreview = if (from != null && to != null && from != to) l.route.ahead(next).move(from - next, to - next) else null
+                                liveDragged = from?.let { l.route.stops.getOrNull(it)?.letter }
+                            },
+                            onClose = { showLive = false },
+                        )
+                    }
                     // In every mode, so switching modes never changes the panel's height.
                     ActivityBar(
                         controls = recordingControls,
@@ -1201,7 +1370,19 @@ private fun MapContent(
                         minOf(PANEL_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 2f), with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.4f),
                     )
                     Box(Modifier.fillMaxWidth().height(panelHeight)) {
-                        if (searching && geo != null) {
+                        val l = live
+                        if (l != null && addingLiveStop) {
+                            AddStopPanel(
+                                ahead = l.route.stops.drop(l.progress.next),
+                                newLetter = stopLetter(l.route.letters),
+                                before = addBefore,
+                                canUndo = addedStops.isNotEmpty(),
+                                onBefore = { addBefore = it },
+                                onUndo = { addedStops.removeLastOrNull()?.let { LiveChecks.removeStops(listOf(it)) } },
+                                onCancel = ::cancelAddingStops,
+                                onDone = { addingLiveStop = false },
+                            )
+                        } else if (searching && geo != null) {
                             SearchPanel(
                                 query = searchQuery,
                                 onQueryChange = { searchQuery = it },
@@ -1259,32 +1440,25 @@ private fun MapContent(
                                 onConfirm = { confirmTrails() },
                                 onClose = { if (pendingCount > 0) confirmingClose = true else addingTrails = false },
                             )
-                        } else if (navigationPanelOpen && lineRoute != null) {
-                            LineNavigationPanel(
-                                name = panelLine?.name.orEmpty(),
-                                length = lineRoute.line.length,
-                                reversed = panelReversed,
-                                units = units,
-                                onReverse = { panelReversed = !panelReversed },
-                                onStart = { requestLiveRoute(lineRoute) },
-                                onClose = { closeTools() },
-                            )
                         } else if (navigationPanelOpen) {
-                            NavigationPanel(
+                            val stops = plan.stops
+                            PlanPanel(
                                 fromMe = fromMe,
                                 alongTrails = panelTrails,
-                                stops = panelStops.size,
-                                finding = destination != null,
-                                route = currentRoute?.takeIf { it.pieces.isNotEmpty() },
-                                noTrails = trailNetwork?.isEmpty == true,
-                                waitingFor = when {
+                                stops = stops,
+                                distance = currentRoute?.takeIf { it.pieces.isNotEmpty() }?.let { Formats.distance(it.length, units) },
+                                hint = when {
+                                    stops.isEmpty() -> if (fromMe) "Tap where to go" else "Tap where to start"
+                                    !fromMe && stops.size == 1 -> if (plan.finding) "Tap where to start" else "Tap where to go"
                                     !fromMe || routeStart != null -> null
                                     !hasLocationPermission -> "Location isn't allowed"
                                     !locationOn -> "Device location is off"
                                     else -> "Waiting for GPS…"
                                 },
-                                units = units,
-                                // Choosing these or undoing a Stop makes the route the user's own: the view is theirs too.
+                                noTrails = trailNetwork?.isEmpty == true,
+                                canUndo = planHistory.isNotEmpty(),
+                                listOpen = planListOpen,
+                                // Choosing these or undoing makes the route the user's own: the view is theirs too.
                                 onFromMe = {
                                     if (it && !hasLocationPermission) onRequestLocationPermission()
                                     fromMe = it
@@ -1294,15 +1468,17 @@ private fun MapContent(
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    if (tapPoints.isNotEmpty()) tapPoints.removeAt(tapPoints.lastIndex) else destination = null
+                                    // Letters given since aren't given again.
+                                    planHistory.removeLastOrNull()?.let { plan = it.copy(letters = maxOf(it.letters, plan.letters)) }
                                 },
+                                onToggleList = { planListOpen = !planListOpen },
                                 onSave = {
                                     val follow = if (panelTrails) Follow.TRAILS else Follow.LINES
-                                    savingRoute = currentRoute?.toLiveRoute(panelStops, fromMe, follow)
+                                    savingRoute = currentRoute?.toLiveRoute(plan, fromMe && routeStart != null, follow)
                                 },
                                 onStart = {
                                     val follow = if (panelTrails) Follow.TRAILS else Follow.LINES
-                                    currentRoute?.let { requestLiveRoute(it.toLiveRoute(panelStops, fromMe, follow)) }
+                                    currentRoute?.let { requestLiveRoute(it.toLiveRoute(plan, fromMe && routeStart != null, follow)) }
                                 },
                                 onClose = { closeTools() },
                             )
@@ -1338,6 +1514,8 @@ private fun MapContent(
                                 },
                                 // While there's a Live Route, its details (on any map).
                                 navigating = live != null,
+                                navigationRunning = live?.let { !it.paused && !it.arrived } == true,
+                                recording = recording.status,
                                 onNavigate = { if (live != null) showLive = true else openNavigationPanel() },
                                 onTrack = { if (recordingHere) recording.trackId?.let { openEditor(it) } else requestRecording() },
                                 onLayers = { showList = true },
@@ -1369,7 +1547,7 @@ private fun MapContent(
             settings = settings,
             onNavigate = when {
                 geo == null -> null
-                f.type == FeatureType.POINT -> ({ openNavigationPanel(f.points.first()) })
+                f.type == FeatureType.POINT -> ({ openNavigationPanel(f.points.first(), f.name) })
                 // Not a track being recorded, as it's still growing.
                 f.type == FeatureType.LINE && f.segments.any { it.size >= 2 } && f.id != recording.trackId -> ({ openNavigationPanel(f) })
                 else -> null
@@ -1512,10 +1690,6 @@ private fun MapContent(
         RouteNoticeDialog(onOk = { settings.routeNoticeShown = true; routeNoticeShown = true })
     }
 
-    val recent by LiveChecks.recent.collectAsState()
-    fun showEvent(e: RecentEvent) {
-        if (geo != null && e.at != null) goTo(e.at) else showMessage("This PDF has no location information.")
-    }
     if (showAlerts) {
         val alerts by LiveChecks.alerts.collectAsState()
         val alertsWhen by settings.alertsWhen.collectAsState()
@@ -1544,15 +1718,6 @@ private fun MapContent(
     val alertFeature = session.features.find { it.id == alertFor } ?: global.features.find { it.id == alertFor }
     AlertEditing(alertFeature, mapId = entry.id.takeIf { global.features.none { it.id == alertFor } }, settings, recordingControls) { alertFor = null }
 
-    LiveRouteDetails(
-        open = showLive,
-        library = session.library,
-        controls = recordingControls,
-        units = units,
-        beforeSave = ::saveArea,
-        onShow = { showLive = false; showEvent(it) },
-        onDismiss = { showLive = false },
-    )
     replacingWith?.let { route ->
         ReplaceLiveRouteDialog(
             onReplace = { replacingWith = null; startLiveRoute(route) },
@@ -1695,7 +1860,19 @@ private fun StatusLine(
     }
 }
 
-private class ToolbarItem(val icon: ImageVector, val label: String, val enabled: Boolean = true, val badge: Int = 0, val onClick: () -> Unit)
+/**
+ * [active]: the colour of what it runs (a Track, Navigation) while there is one, so the button shows it's on;
+ * [running]: with a small dot as well while it isn't paused.
+ */
+private class ToolbarItem(
+    val icon: ImageVector,
+    val label: String,
+    val enabled: Boolean = true,
+    val badge: Int = 0,
+    val active: Color? = null,
+    val running: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /**
  * The main toolbar's buttons, all equally wide. With large text, the labels stop growing (all
@@ -1726,8 +1903,22 @@ private fun Toolbar(items: List<ToolbarItem>) {
                     modifier = Modifier.weight(1f),
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        BadgedBox(badge = { if (item.badge > 0) Badge { Text("${item.badge}") } }) { Icon(item.icon, null, tint = tint) }
-                        Text(item.label, style = labelStyle, color = tint, textAlign = TextAlign.Center, maxLines = 2)
+                        BadgedBox(
+                            badge = {
+                                if (item.badge > 0) Badge { Text("${item.badge}") }
+                                else if (item.active != null && item.running) Badge(Modifier.size(7.dp), containerColor = item.active)
+                            },
+                        ) { Icon(item.icon, null, tint = if (item.enabled) item.active ?: tint else tint) }
+                        Text(
+                            item.label,
+                            style = labelStyle,
+                            color = tint,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            modifier = Modifier.semantics {
+                                if (item.active != null) stateDescription = if (item.running) "On" else "Paused"
+                            },
+                        )
                     }
                 }
             }
@@ -1884,6 +2075,8 @@ private fun MainToolbar(
     shownCount: Int,
     onAdd: () -> Unit,
     navigating: Boolean,
+    navigationRunning: Boolean,
+    recording: TrackRecorder.Status,
     onNavigate: () -> Unit,
     onTrack: () -> Unit,
     onLayers: () -> Unit,
@@ -1891,9 +2084,16 @@ private fun MainToolbar(
     Toolbar(
         listOf(
             ToolbarItem(Icons.Filled.Add, "Add", enabled = georeferenced, onClick = onAdd),
-            ToolbarItem(Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating, onClick = onNavigate),
+            ToolbarItem(
+                Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating,
+                active = MapStyle.navigationLine.takeIf { navigating }, running = navigationRunning, onClick = onNavigate,
+            ),
             // Works on maps without location information too: the track is kept in Tracks. Like Navigate, it opens the details while active.
-            ToolbarItem(Icons.Filled.FiberManualRecord, "Track", onClick = onTrack),
+            ToolbarItem(
+                Icons.Filled.FiberManualRecord, "Track",
+                active = MapStyle.recordingTrack.takeIf { recording != TrackRecorder.Status.IDLE },
+                running = recording == TrackRecorder.Status.RECORDING, onClick = onTrack,
+            ),
             ToolbarItem(Icons.Filled.Layers, "Layers", badge = shownCount, onClick = onLayers),
         ),
     )
