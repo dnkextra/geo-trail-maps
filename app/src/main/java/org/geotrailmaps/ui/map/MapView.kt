@@ -325,8 +325,13 @@ fun MapView(
     onUserMove: () -> Unit = {},
     /** Two fingers twisting turn the map (see [ROTATE_START_SLOPS] for how that's told from a pinch). */
     rotateGestures: Boolean = false,
-    /** Turned about the middle of the screen, not between the fingers (while following, so you stay there). */
-    rotateAboutCentre: Boolean = false,
+    /**
+     * The map is following you (centred on you). A twist that starts with no deliberate pan
+     * then pins the middle of the screen until the fingers lift: turning and zooming about
+     * it, no panning, so you stay centred. With a deliberate pan first, following stops (by
+     * [onUserMove]) and the twist pans, turns and zooms freely.
+     */
+    following: Boolean = false,
     /** A twist started turning the map. */
     onUserRotate: () -> Unit = {},
     /** Drawn under the PDF page (the background map). */
@@ -345,7 +350,7 @@ fun MapView(
     val longPress = onLongPress != null
     val currentOnUserMove by rememberUpdatedState(onUserMove)
     val currentRotateGestures by rememberUpdatedState(rotateGestures)
-    val currentRotateAboutCentre by rememberUpdatedState(rotateAboutCentre)
+    val currentFollowing by rememberUpdatedState(following)
     val currentOnUserRotate by rememberUpdatedState(onUserRotate)
 
     Canvas(
@@ -378,11 +383,13 @@ fun MapView(
                     var noRotating = !currentRotateGestures
                     var twistZoom = 1f
                     var twist = 0f
+                    // Set when a twist starts while following without a deliberate pan (see [following]).
+                    var pinned = false
                     do {
                         val event = awaitPointerEvent()
                         if (event.changes.any { it.isConsumed }) break
                         val zoom = event.calculateZoom()
-                        val pan = event.calculatePan()
+                        var pan = if (pinned) Offset.Zero else event.calculatePan()
                         val rotationChange = if (noRotating) 0f else event.calculateRotation()
                         if (event.changes.size > 1) multiTouch = true
                         totalPan += pan
@@ -394,6 +401,11 @@ fun MapView(
                                 Math.toRadians(abs(twist).toDouble()) * radius > viewConfiguration.touchSlop * ROTATE_START_SLOPS -> {
                                     rotating = true
                                     moving = true
+                                    // Under the pan that stops following (below): not deliberate.
+                                    if (currentFollowing && totalPan.getDistance() <= viewConfiguration.touchSlop * 3) {
+                                        pinned = true
+                                        pan = Offset.Zero
+                                    }
                                     currentOnUserRotate()
                                 }
                                 abs(1 - twistZoom) * radius > viewConfiguration.touchSlop -> noRotating = true
@@ -413,10 +425,9 @@ fun MapView(
                         }
                         if (moving) {
                             // The twist so far is slop, as with panning: turning starts from here.
-                            if (rotating && rotationChange != 0f) {
-                                viewport.turn(rotationChange, if (currentRotateAboutCentre) viewport.pivot else event.calculateCentroid(useCurrent = false))
-                            }
-                            if (zoom != 1f) viewport.zoomBy(zoom, viewport.screenToView(event.calculateCentroid(useCurrent = false)))
+                            val focus = if (pinned) viewport.pivot else event.calculateCentroid(useCurrent = false)
+                            if (rotating && rotationChange != 0f) viewport.turn(rotationChange, focus)
+                            if (zoom != 1f) viewport.zoomBy(zoom, viewport.screenToView(focus))
                             viewport.panBy(rotateBy(pan, -viewport.rotation))
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }

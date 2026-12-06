@@ -877,11 +877,15 @@ private fun MapContent(
     SideEffect { viewport.headingUp = compass }
     LaunchedEffect(compass, myLatLon) {
         if (!compass || proj == null || myLatLon == null) return@LaunchedEffect
-        snapshotFlow { heading }.collect { h ->
-            // Holds still while something is aimed at, tapped out or placed clear of a panel
-            // on the map, so it doesn't turn away under the finger, crosshair or panel. Read
-            // here rather than as keys, for the same reason as the heading.
-            if (h == null || !compass || adding != null || routing || addingTrails || pressed != null || radius != null) return@collect
+        // Holds still while something is aimed at, tapped out or placed clear of a panel on the
+        // map, so it doesn't turn away under the finger, crosshair or panel. Read in the flow
+        // rather than as keys, for the same reason as the heading; and in the flow, not just
+        // in collect, so the map turns to the heading as soon as a pause ends, without waiting
+        // for the heading to change.
+        snapshotFlow {
+            heading.takeUnless { !compass || adding != null || routing || addingTrails || pressed != null || radius != null }
+        }.collect { h ->
+            if (h == null) return@collect
             // Turn the map so the heading points up, whatever the map's own north.
             val a = proj.toScreen(myLatLon)
             val b = proj.toScreen(Geodesy.destination(myLatLon, h.toDouble(), 50.0))
@@ -999,7 +1003,7 @@ private fun MapContent(
                 }
             },
             rotateGestures = proj != null,
-            rotateAboutCentre = following,
+            following = following,
             onUserRotate = {
                 northUp[0]?.cancel()
                 compass = false
