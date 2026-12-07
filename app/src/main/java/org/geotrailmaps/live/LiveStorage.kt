@@ -32,18 +32,10 @@ private fun stopsFromJson(a: JSONArray) = a.map { i ->
     }
 }
 
-private fun shapesToJson(shapes: Map<LegKey, Shape>) = JSONArray().apply {
-    for ((k, s) in shapes) put(JSONObject().put("from", k.from).put("to", k.to).put("segments", JSONArray().apply { s.forEach { put(pointsToJson(it)) } }))
-}
-
-private fun shapesFromJson(a: JSONArray): Map<LegKey, Shape> = a.map { i ->
-    getJSONObject(i).let { o -> LegKey(o.getInt("from"), o.getInt("to")) to o.getJSONArray("segments").map { j -> pointsFromJson(getJSONArray(j)) } }
-}.toMap()
-
 internal fun routeToJson(id: String, route: LiveRoute): String =
     JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", stopsToJson(route.stops))
         .put("stopsAlong", JSONArray().apply { route.stopsAlong.forEach { put(it ?: JSONObject.NULL) } })
-        .put("follow", route.follow.name).put("shapes", shapesToJson(route.shapes)).put("ids", route.ids).toString()
+        .put("follow", route.follow.name).putOpt("shape", route.shape?.let { s -> JSONArray().apply { s.forEach { put(pointsToJson(it)) } } }).put("ids", route.ids).toString()
 
 internal fun routeFromJson(text: String): Pair<String, LiveRoute> = JSONObject(text).let { o ->
     o.getString("id") to LiveRoute(
@@ -51,7 +43,7 @@ internal fun routeFromJson(text: String): Pair<String, LiveRoute> = JSONObject(t
         stopsFromJson(o.getJSONArray("stops")),
         o.getJSONArray("stopsAlong").map { if (isNull(it)) null else getDouble(it) },
         Follow.valueOf(o.getString("follow")),
-        shapesFromJson(o.getJSONArray("shapes")),
+        o.optJSONArray("shape")?.map { pointsFromJson(getJSONArray(it)) },
         o.getInt("ids"),
     )
 }

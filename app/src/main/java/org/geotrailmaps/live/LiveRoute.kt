@@ -17,7 +17,7 @@ data class CheckedPosition(val at: LatLon, val accuracy: Double?, val time: Long
 /** Part of a route: along a trail, or straight where there's none. Parts that don't meet have a gap between them. */
 data class RoutePart(val points: List<LatLon>, val onTrail: Boolean)
 
-/** How a Live Route finds a new way where a leg has no shape of its own (see [LiveRoute.shapes]): along trails, or in straight lines. */
+/** How a Live Route finds a new way where it doesn't go along its line (see [LiveRoute.shape]): along trails, or in straight lines. */
 enum class Follow { TRAILS, LINES }
 
 /**
@@ -32,8 +32,8 @@ data class LiveRoute(
     val stops: List<RouteStop>,
     val stopsAlong: List<Double?>,
     val follow: Follow,
-    /** The legs that keep a Line's or Track's shape, as in [RoutePlan.shapes]. */
-    val shapes: Map<LegKey, Shape> = emptyMap(),
+    /** The Line's or Track's shape it was opened along, as in [RoutePlan.shape]. */
+    val shape: Shape? = null,
     /** How many ids have been given to Stops, as in [RoutePlan.ids]. */
     val ids: Int = stops.size,
 ) {
@@ -76,21 +76,21 @@ data class LiveRoute(
             }
         }
 
-    /** The Stops not reached yet, from [next], with the shapes of their legs. */
-    fun ahead(next: Int) = RoutePlan(stops.drop(next), shapes, ids)
+    /** The Stops not reached yet, from [next], and the line it was opened along. */
+    fun ahead(next: Int) = RoutePlan(stops.drop(next), ids, shape = shape)
 }
 
 fun TrailRoute.parts(): List<RoutePart> = pieces.filter { it.points.size >= 2 }.map { RoutePart(it.points, it.onTrail) }
 
 /** A Live Route along this route through [plan]'s Stops, which it starts at, or (if [fromMe]) goes to from where someone is. */
 fun TrailRoute.toLiveRoute(plan: RoutePlan, fromMe: Boolean, follow: Follow) =
-    LiveRoute(parts(), plan.stops, if (fromMe) stops.drop(1) else stops, follow, plan.shapes, plan.ids)
+    LiveRoute(parts(), plan.stops, if (fromMe) stops.drop(1) else stops, follow, plan.shape, plan.ids)
 
 /** The way through [points], along [trails] if there are any, or straight. */
 fun wayThrough(points: List<LatLon>, trails: TrailNetwork?): TrailRoute = trails?.route(points) ?: straightRoute(points)
 
 /** [parts] as one line, in a new segment after each gap, and where each part is along it. */
-private fun wholeLine(parts: List<RoutePart>): Pair<RouteLine, List<ClosedFloatingPointRange<Double>>> {
+internal fun wholeLine(parts: List<RoutePart>): Pair<RouteLine, List<ClosedFloatingPointRange<Double>>> {
     val points = ArrayList<LatLon>()
     val starts = HashSet<Int>()
     val indices = ArrayList<IntRange>()
@@ -226,7 +226,6 @@ fun LiveRoute.withStops(ahead: RoutePlan, way: TrailRoute, progress: LiveProgres
         parts = way.parts(),
         stops = done + ahead.stops,
         stopsAlong = done.map { null } + way.stops.drop(1),
-        shapes = ahead.shapes,
         ids = ahead.ids,
     ) to LiveProgress(next = progress.next, off = false, last = progress.last)
 }

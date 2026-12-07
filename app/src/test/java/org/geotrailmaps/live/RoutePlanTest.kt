@@ -37,7 +37,7 @@ class RoutePlanTest {
         val trails = TrailNetwork(listOf(listOf(at(0, 0), at(0, 1000), at(100, 1000), at(100, 0))))
         val you = at(0, 0)
         val plan = RoutePlan().add(at(0, 500))
-        fun length(p: RoutePlan, along: TrailNetwork?) = plannedWay(listOf(you) + p.stops.map { it.at }, listOf(null) + p.legShapes, along).length
+        fun length(p: RoutePlan, along: TrailNetwork?) = plannedWay(listOf(you) + p.stops.map { it.at }, List(p.size + 1) { null }, null, along).length
         val place = at(100, 0)
         // In straight lines it's just beside you, so first; along the trail it's at the far end of the U, so last.
         assertEquals(0, shortestPlace(plan.stops) { before -> length(plan.add(place, before = before), null) })
@@ -80,83 +80,126 @@ class RoutePlanTest {
         assertTrue(found.moveStopTo(0, at(150, 0)).finding)
     }
 
+    /** An L: east to (1000, 0), then north to (1000, 1000). */
+    private val bend: Shape = listOf((0..10).map { at(it * 100, 0) } + (1..10).map { at(1000, it * 100) })
+
+    /** The way through [p]'s Stops, along its line where it goes on along it, else along [trails] or straight. */
+    private fun way(p: RoutePlan, trails: TrailNetwork? = null): org.geotrailmaps.geo.TrailRoute {
+        val line = p.shape?.let(::shapeLine)
+        val points = p.stops.map { it.at }
+        return plannedWay(points, line?.let { lineAlongs(it, points) } ?: points.map { null }, line, trails)
+    }
+
     @Test
     fun aLineKeepsItsShapeBetweenItsEnds() {
-        val p = RoutePlan.along(line)
+        val p = RoutePlan.along(bend)
         assertEquals("AB", p.letters())
-        assertEquals(line, p.shapeAfter(0))
+        assertEquals(2000.0, way(p).length, 2.0)
         val r = p.reversed()
         assertEquals("BA", r.letters())
-        assertEquals(at(1000, 0), r.stops[0].at)
-        assertEquals(line.single().reversed(), r.shapeAfter(0)!!.single())
-        assertEquals(at(1000, 0), RoutePlan.along(line, reversed = true).stops[0].at)
+        assertEquals(at(1000, 1000), r.stops[0].at)
+        assertEquals(2000.0, way(r).length, 2.0)
+        assertEquals(at(1000, 1000), RoutePlan.along(bend, reversed = true).stops[0].at)
     }
 
     @Test
     fun aTrackEndingInOneFixEndsWhereItsWayDoes() {
         val p = RoutePlan.along(line + listOf(listOf(at(1500, 300))))
         assertEquals(at(1000, 0), p.stops[1].at)
-        assertEquals(line, p.shapeAfter(0))
+        assertEquals(line, p.shape)
     }
 
     @Test
-    fun aStopOnTheLineSplitsIt() {
-        // Added at the end, then put between the line's ends: on it, so it splits it.
-        val p = RoutePlan.along(line).add(at(400, 10)).move(2, 1)
+    fun aStopBesideTheLineIsOnTheWayAlongIt() {
+        // Put between the ends, 10 m beside the bend: along it either side, with a step to it and back.
+        val p = RoutePlan.along(bend).add(at(400, 10)).move(2, 1)
         assertEquals("ACB", p.letters())
-        val head = p.shapeAfter(0)!!
-        val tail = p.shapeAfter(1)!!
-        assertEquals(400.0, Geodesy.pathLength(head.single()), 1.0)
-        assertEquals(600.0, Geodesy.pathLength(tail.single()), 1.0)
-        // Moved away again, the line is whole between its ends.
-        val back = p.move(1, 2)
-        assertEquals("ABC", back.letters())
-        assertEquals(1000.0, Geodesy.pathLength(back.shapeAfter(0)!!.single()), 1.0)
-        assertNull(back.shapeAfter(1))
-        // Removed, too.
-        assertEquals(1000.0, Geodesy.pathLength(p.remove(1).shapeAfter(0)!!.single()), 1.0)
+        val w = way(p)
+        assertEquals(2020.0, w.length, 2.0)
+        assertEquals(2000.0, w.length - w.offTrail, 2.0)
     }
 
     @Test
-    fun aStopOffTheLineDoesNotSplitIt() {
-        val p = RoutePlan.along(line).add(at(400, 200)).move(2, 1)
-        assertNull(p.shapeAfter(0))
-        assertNull(p.shapeAfter(1))
-        // Its ends together again: the line is kept again.
-        assertEquals(line, p.move(1, 2).shapeAfter(0))
+    fun aStopOffTheLineTakesTheWayOffIt() {
+        // 300 m off the bend: straight there and on to the end (no trails).
+        val p = RoutePlan.along(bend).add(at(400, 300)).move(2, 1)
+        val w = way(p)
+        assertEquals(Geodesy.distance(at(0, 0), at(400, 300)) + Geodesy.distance(at(400, 300), at(1000, 1000)), w.length, 2.0)
+        // Its ends together again: the line again.
+        assertEquals(2000.0 + Geodesy.distance(at(1000, 1000), at(400, 300)), way(p.move(1, 2)).length, 2.0)
+        assertEquals(2000.0, way(p.remove(1)).length, 2.0)
     }
 
     @Test
-    fun reorderingTheEndsLosesTheLine() {
-        val p = RoutePlan.along(line).move(1, 0)
+    fun backwardsAlongTheLineItIsWalkedLikeATrail() {
+        // The ends swapped: no longer on along it, so straight without trails, or along it as one.
+        val p = RoutePlan.along(bend).move(1, 0)
         assertEquals("BA", p.letters())
-        assertNull(p.shapeAfter(0))
+        assertEquals(Geodesy.distance(at(1000, 1000), at(0, 0)), way(p).length, 2.0)
+        assertEquals(2000.0, way(p, TrailNetwork(bend)).length, 2.0)
+    }
+
+    @Test
+    fun aLoopEndsWhereItStartsAfterGoingRound() {
+        val loop: Shape = listOf(listOf(at(0, 0), at(1000, 0), at(1000, 1000), at(0, 1000), at(0, 0)))
+        val p = RoutePlan.along(loop)
+        assertEquals(4000.0, way(p).length, 2.0)
+        // A Stop part way round splits it, still once round.
+        assertEquals(4000.0, way(p.add(at(1000, 500)).move(2, 1)).length, 2.0)
+    }
+
+    @Test
+    fun aFigureEightStartingWhereItCrossesIsGoneRoundWhole() {
+        // Round the east loop, then the west one, both through (0, 0).
+        val eight: Shape = listOf(listOf(at(0, 0), at(500, 500), at(500, -500), at(0, 0), at(-500, 500), at(-500, -500), at(0, 0)))
+        val length = Geodesy.pathLength(eight.single())
+        assertEquals(length, way(RoutePlan.along(eight)).length, 2.0)
+        // Or one that goes a little past its end and comes back to it.
+        val back: Shape = listOf(listOf(at(0, 0), at(1000, 0), at(1008, 0), at(1000, 0)))
+        assertEquals(1016.0, way(RoutePlan.along(back)).length, 2.0)
+        // But a last Stop moved onto the way there, near the end, ends there.
+        val there: Shape = listOf(listOf(at(0, 0), at(1000, 0), at(1000, 15), at(0, 15)))
+        assertEquals(10.0, way(RoutePlan.along(there).moveStopTo(1, at(10, 0))).length, 2.0)
+    }
+
+    @Test
+    fun aStopAtAGapInATrackKeepsToItsSideOfIt() {
+        // Paused at (500, 0), went on from (500, 300).
+        val gapped: Shape = listOf(listOf(at(0, 0), at(500, 0)), listOf(at(500, 300), at(1000, 300)))
+        val p = RoutePlan.along(gapped).add(at(500, 0)).move(2, 1)
+        val w = way(p)
+        assertEquals(1000.0, w.length - w.offTrail, 2.0)
+        // Not drawn across the gap, as off-trail either.
+        assertEquals(0.0, w.offTrail, 2.0)
+        // The stop after the gap: the gap isn't drawn as trail.
+        val after = RoutePlan.along(gapped).add(at(500, 300)).move(2, 1)
+        val a = way(after)
+        assertEquals(1000.0, a.length - a.offTrail, 2.0)
+    }
+
+    @Test
+    fun outAndBackAStopOnTheTrailIsPassedOnce() {
+        // Out east and back 10 m to the north: a Stop on the trail between is on the first pass.
+        val there = listOf(listOf(at(0, 0), at(1000, 0), at(1000, 10), at(0, 10)))
+        val p = RoutePlan.along(there).add(at(500, 5)).move(2, 1)
+        assertEquals(2010.0, way(p).length, 12.0)
     }
 
     @Test
     fun movingAStopOnTheMap() {
-        val split = RoutePlan.along(line).add(at(400, 0)).move(2, 1)
-        // Along the line: splits it there instead.
-        val along = split.moveStopTo(1, at(700, 5))
-        assertEquals(700.0, Geodesy.pathLength(along.shapeAfter(0)!!.single()), 1.0)
-        assertEquals(300.0, Geodesy.pathLength(along.shapeAfter(1)!!.single()), 1.0)
-        // Off it: both legs are found like any other.
-        val off = split.moveStopTo(1, at(400, 300))
-        assertNull(off.shapeAfter(0))
-        assertNull(off.shapeAfter(1))
         // An end moved along the line: it ends there.
-        val end = RoutePlan.along(line).moveStopTo(1, at(800, 0))
-        assertEquals(800.0, Geodesy.pathLength(end.shapeAfter(0)!!.single()), 1.0)
-        assertNull(RoutePlan.along(line).moveStopTo(1, at(800, 400)).shapeAfter(0))
+        assertEquals(1500.0, way(RoutePlan.along(bend).moveStopTo(1, at(1000, 500))).length, 2.0)
+        // Off it: straight there.
+        assertEquals(Geodesy.distance(at(0, 0), at(600, 600)), way(RoutePlan.along(bend).moveStopTo(1, at(600, 600))).length, 2.0)
     }
 
     @Test
-    fun theWayFollowsTheLineWhereItsKept() {
+    fun theWayFollowsTheLineWhereItGoesOnAlongIt() {
         // A detour north: straight from the line's end to C, which is off any trail.
         val p = RoutePlan.along(line).add(at(1000, 300))
-        val way = plannedWay(p.stops.map { it.at }, p.legShapes, trails = null)
-        assertEquals(1300.0, way.length, 2.0)
-        assertEquals(listOf(0.0, 1000.0, 1300.0).toString(), way.stops.map { Math.round(it).toDouble() }.toString())
-        assertEquals(1000.0, way.length - way.offTrail, 2.0)
+        val w = way(p)
+        assertEquals(1300.0, w.length, 2.0)
+        assertEquals(listOf(0.0, 1000.0, 1300.0).toString(), w.stops.map { Math.round(it).toDouble() }.toString())
+        assertEquals(1000.0, w.length - w.offTrail, 2.0)
     }
 }

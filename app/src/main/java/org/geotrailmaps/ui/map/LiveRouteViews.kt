@@ -78,7 +78,7 @@ import java.util.Locale
 
 // ---------------------------------------------------------------- making routes
 
-/** Navigate on a line or track: a Stop at each end, and the way between in its own shape. */
+/** Navigate on a line or track: a Stop at each end, and the line to follow (see [RoutePlan.shape]). */
 fun Feature.toRoutePlan(reversed: Boolean = false): RoutePlan = RoutePlan.along(segments, reversed)
 
 /** What a route is called until it's given a name. */

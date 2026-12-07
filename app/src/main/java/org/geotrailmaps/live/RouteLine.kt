@@ -89,6 +89,22 @@ class RouteLine(val points: List<LatLon>, val segmentStarts: Set<Int> = emptySet
     fun part(from: Double, to: Double): List<LatLon> =
         listOf(pointAt(from)) + points.indices.filter { alongs[it] > from && alongs[it] < to }.map { points[it] } + pointAt(to)
 
+    /**
+     * [part] from [from] to [to], in a piece for each segment it crosses (the gaps between aren't
+     * drawn). Ending or starting right at a gap, it ends or starts on that side of it.
+     */
+    fun segments(from: Double, to: Double): List<List<LatLon>> {
+        val starts = (listOf(0) + segmentStarts.sorted()).distinct()
+        return starts.mapIndexedNotNull { k, a ->
+            val b = (starts.getOrNull(k + 1) ?: points.size) - 1
+            val lo = maxOf(from, alongs[a])
+            val hi = minOf(to, alongs[b])
+            if (lo > hi || (lo == hi && lo != from && hi != to)) return@mapIndexedNotNull null
+            fun at(along: Double) = if (along <= alongs[a]) points[a] else if (along >= alongs[b]) points[b] else pointAt(along)
+            listOf(at(lo)) + (a..b).filter { alongs[it] > lo && alongs[it] < hi }.map { points[it] } + at(hi)
+        }.ifEmpty { listOf(listOf(pointAt(from), pointAt(to))) }
+    }
+
     private companion object {
         const val APART_M = 10.0
         const val GAP_LENGTH_M = 0.01

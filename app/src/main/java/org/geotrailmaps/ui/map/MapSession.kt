@@ -458,16 +458,22 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /**
      * The trails, joined: lines in the PDF's own trail, path or road layers, plus
-     * [trailLines] and any [extra] (trails drawn but not saved yet). Built in the background,
-     * and again only when [trailLines] change (always, with extras).
+     * [trailLines] and any [extra] (trails drawn but not saved yet, or the line a route was opened along). Built in the background,
+     * and again only when they change (the last with extras is kept too, as a route's line is
+     * asked for again and again).
      */
     suspend fun trailNetwork(extra: List<List<LatLon>> = emptyList()): TrailNetwork {
         val imported = trailLines
         if (extra.isNotEmpty()) {
+            val key = imported to extra
+            trailCache.lock.withLock { trailCache.withExtra?.takeIf { it.first == key }?.second }?.let { return it }
             val pdf = trailCache.lock.withLock { pdfTrails() }
             return withContext(Dispatchers.Default) { TrailNetwork(pdf + imported + extra) }
+                .also { n -> trailCache.lock.withLock { trailCache.withExtra = key to n } }
         }
         return trailCache.lock.withLock {
+            // No route's line in play any more: let that big one go.
+            trailCache.withExtra = null
             trailCache.network?.takeIf { it.first == imported }?.second
                 ?: withContext(Dispatchers.Default) { TrailNetwork(pdfTrails() + imported) }.also { trailCache.network = imported to it }
         }

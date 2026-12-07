@@ -377,6 +377,8 @@ class MapLibrary(private val context: Context) {
         var pdfTrails: List<List<LatLon>>? = null
         /** The network, and the trails besides [pdfTrails] it was built from. */
         var network: Pair<List<List<LatLon>>, TrailNetwork>? = null
+        /** The last one built with extra lines, and what it was built from (those trails, then the extras). */
+        var withExtra: Pair<Pair<List<List<LatLon>>, List<List<LatLon>>>, TrailNetwork>? = null
     }
 
     private val trailCaches = ConcurrentHashMap<String, TrailCache>()

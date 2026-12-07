@@ -18,6 +18,8 @@ import org.geotrailmaps.live.RecentEvent
 import org.geotrailmaps.live.RoutePlan
 import org.geotrailmaps.live.Shape
 import org.geotrailmaps.live.plannedWay
+import org.geotrailmaps.live.shapeLine
+import org.geotrailmaps.live.lineAlongs
 import org.geotrailmaps.live.parts
 import org.geotrailmaps.live.status
 import org.geotrailmaps.live.toLiveRoute
@@ -362,7 +364,7 @@ private fun MapContent(
     val placing = adding == AddMode.POINT
     /** Navigate: tapping the Stops of a route, to save as a line or start as a Live Route. */
     var navigationPanelOpen by remember { mutableStateOf(false) }
-    /** The Stops tapped (or Find route's, or a line's ends), and which legs keep a line's shape. */
+    /** The Stops tapped (or Find route's, or a line's ends, with the line to follow). */
     var plan by remember { mutableStateOf(RoutePlan()) }
     /** The plans before each change, to undo them. */
     val planHistory = remember { mutableStateListOf<RoutePlan>() }
@@ -415,15 +417,30 @@ private fun MapContent(
     val mapLines by produceState<MapLines?>(null, session, addingTrails) { if (addingTrails) value = session.mapLines() }
     /** Lines of [mapLines] already picked, which can't be picked again. */
     val usedLines = remember(mapLines, session.pickedLineEnds) { mapLines?.indicesOf(session.pickedLineEnds).orEmpty() }
-    /** Built the first time it's needed, again when the trail layers change; null until then. */
-    val builtTrails by produceState<Pair<List<List<LatLon>>, TrailNetwork>?>(null, session, routing || live != null, session.trailLines) {
+    /** Lines routes were opened along, walked like trails while planning or navigating them. */
+    val planShape = plan.shape?.takeIf { navigationPanelOpen }
+    val liveShape = live?.route?.shape
+    val routeLines = remember(planShape, liveShape) {
+        // The same however they're walked (Reverse) or if both are one line, so the network isn't built again for that.
+        listOfNotNull(planShape, liveShape).flatten().filter { it.size >= 2 }
+            .map { s -> if (compareValuesBy(s.first(), s.last(), { it.lat }, { it.lon }) <= 0) s else s.reversed() }
+            .distinct().sortedWith(compareBy({ it.first().lat }, { it.first().lon }, { it.last().lat }, { it.last().lon }))
+    }
+    /** Built the first time it's needed, again when the trail layers or [routeLines] change; null until then. */
+    val builtTrails by produceState<Pair<Pair<List<List<LatLon>>, List<List<LatLon>>>, TrailNetwork>?>(null, session, routing || live != null, session.trailLines, routeLines) {
         if (routing || live != null) {
             // What it's built from, as the last one is kept while the next is built.
             val lines = session.trailLines
-            value = lines to session.trailNetwork()
+            value = (lines to routeLines) to session.trailNetwork(routeLines)
         }
     }
-    val trailNetwork = builtTrails?.second
+    // Not one with lines no longer being planned or navigated, while the next is built.
+    val trailNetwork = builtTrails?.takeIf { it.first.second == routeLines }?.second
+    /** With Trails off, the line a route was opened along, walked alone where a leg leaves it. */
+    val lineNetwork by produceState<TrailNetwork?>(null, planShape) {
+        value = null // not another line's while this one is built
+        value = planShape?.let { withContext(Dispatchers.Default) { TrailNetwork(it) } }
+    }
     /** While drawing: the trails plus those drawn but not yet confirmed, to snap onto. */
     val drawNetwork by produceState<TrailNetwork?>(null, session, addingTrails, session.trailLines, draft.finished) {
         if (addingTrails) value = session.trailNetwork(draft.finished.map { t -> t.map { it.at } })
@@ -431,17 +448,21 @@ private fun MapContent(
     /** What's shown: the plan, or while a Stop is dragged, how it would be. */
     val shownPlan = planPreview ?: plan
     val routePoints = if (navigationPanelOpen) listOfNotNull(routeStart.takeIf { fromMe }) + shownPlan.stops.map { it.at } else emptyList()
-    // From where you are to the first Stop is found like any other leg.
-    val routeShapes = if (navigationPanelOpen) (if (fromMe && routeStart != null) listOf<Shape?>(null) else emptyList()) + shownPlan.legShapes else emptyList()
-    /** The route along trails or straight (and lines kept), with what it was found for: the points it goes through and their legs' shapes, whether along trails, and which trails. */
-    val measureRoute by produceState<Pair<Triple<Pair<List<LatLon>, List<Shape?>>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, routePoints, routeShapes) {
-        val net = trailNetwork
-        val key = Triple(routePoints to routeShapes, panelTrails, net)
+    /** The route along trails or straight (and the line it was opened along), with what it was found for: the points it goes through, the line, whether along trails, and which network. */
+    val measureRoute by produceState<Pair<Triple<Pair<List<LatLon>, Shape?>, Boolean, TrailNetwork?>, TrailRoute>?>(null, navigationPanelOpen, panelTrails, trailNetwork, lineNetwork, routePoints, shownPlan.shape) {
+        val shape = shownPlan.shape
+        val net = if (panelTrails) trailNetwork else lineNetwork
+        val key = Triple(routePoints to shape, panelTrails, net)
         value = when {
             !navigationPanelOpen || routePoints.size < 2 -> null
-            !panelTrails -> key to plannedWay(routePoints, routeShapes, null)
-            net != null -> key to withContext(Dispatchers.Default) { plannedWay(routePoints, routeShapes, net) }
-            else -> null
+            // Waiting for the network: the trails, or with them off, the line.
+            net == null && (panelTrails || shape != null) -> null
+            else -> key to withContext(Dispatchers.Default) {
+                val line = shape?.let(::shapeLine)
+                // From where you are to the first Stop is found like any other leg.
+                val alongs = line?.let { lineAlongs(it, shownPlan.stops.map { s -> s.at }) } ?: shownPlan.stops.map { null }
+                plannedWay(routePoints, (if (routePoints.size > alongs.size) listOf(null) else emptyList<Double?>()) + alongs, line, net)
+            }
         }
     }
     /**
@@ -451,18 +472,17 @@ private fun MapContent(
      */
     val currentRoute = measureRoute?.takeIf { (key, _) ->
         val (way, trails, net) = key
-        val (points, shapes) = way
+        val (points, shape) = way
         val onlyYouMoved = fromMe && routeStart != null && points.size == routePoints.size && points.drop(1) == routePoints.drop(1)
-        (points == routePoints || onlyYouMoved) && shapes == routeShapes && trails == panelTrails && net === trailNetwork
-    }?.takeIf { !panelTrails || builtTrails?.first == session.trailLines }?.second
+        (points == routePoints || onlyYouMoved) && shape == shownPlan.shape && trails == panelTrails && net === (if (panelTrails) trailNetwork else lineNetwork)
+    }?.takeIf { !panelTrails || builtTrails?.first == (session.trailLines to routeLines) }?.second
     /** The Live Route as it would be with a Stop dragged in its list: from where you are, through the Stops ahead. */
     val livePreviewRoute by produceState<TrailRoute?>(null, livePreview, trailNetwork) {
         val ahead = livePreview
         val l = live
         value = if (ahead == null || l == null) null else {
-            val from = l.progress.last?.at ?: l.route.line.pointAt(l.progress.along)
-            val net = trailNetwork.takeIf { l.route.follow == Follow.TRAILS }
-            withContext(Dispatchers.Default) { plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, net) }
+            // As it will be found once let go.
+            withContext(Dispatchers.Default) { LiveChecks.wayFor(l, ahead, LiveChecks.networkFor(l.route)) }
         }
     }
     /** Highlighted on the map. */
@@ -615,9 +635,10 @@ private fun MapContent(
         val pinHeight = with(density) { MapStyle.pinHeight.toPx() }
         val hit = hitTest(session.shownFeatures, pos, session.geometry!!, viewport, density.density, pinHeight)
         if (hit != null && hit.type == FeatureType.POINT) return hit.points.first() to hit.name
-        // Adding to the Live Route, or moving one of its Stops: along trails if it goes along them.
-        val trails = if (addingLiveStop || (showLive && !routing)) live?.route?.follow == Follow.TRAILS else alongTrails
-        val snap = if (trails) trailNetwork?.snap(p) else null
+        // Onto what the way would go along: the Live Route's when adding to it or moving one of
+        // its Stops, else the trails (with the line), or with Trails off the line alone.
+        val net = if (addingLiveStop || (showLive && !routing)) live?.route?.let(LiveChecks::networkFor) else if (alongTrails) trailNetwork ?: lineNetwork else lineNetwork
+        val snap = net?.snap(p)
         val near = snap != null && (proj.toScreen(snap.point) - pos).getDistance() <= with(density) { 24.dp.toPx() }
         return (if (near) snap.point else p) to null
     }
@@ -682,7 +703,7 @@ private fun MapContent(
 
     /**
      * Opens Navigate along [line], from whichever end is nearer: as if its ends had been tapped,
-     * with the way between them keeping its shape. Stops can be added and moved like any others.
+     * and the way along it (see [RoutePlan.shape]). Stops can be added and moved like any others.
      */
     fun openNavigationPanel(line: Feature) {
         openNavigationPanel()
@@ -1023,9 +1044,10 @@ private fun MapContent(
     // With no Stops left (undone), the list isn't opened again by the next one.
     LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty()) planListOpen = false }
     // While navigating, new ways are found along this map's trails, even with the screen off.
-    LaunchedEffect(live != null, trailNetwork) {
+    // Not while another line is being planned, so that one is never a way to reroute along.
+    LaunchedEffect(live != null, trailNetwork, planShape == null) {
         val network = trailNetwork
-        if (live != null && network != null) LiveChecks.useTrails(network)
+        if (live != null && network != null && planShape == null) LiveChecks.useTrails(network)
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {
