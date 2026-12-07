@@ -217,7 +217,15 @@ object LiveChecks {
      */
     private fun anchored(live: LiveNow, ahead: RoutePlan, change: RoutePlan.(Int) -> RoutePlan): RoutePlan {
         val reached = live.route.stops.getOrNull(live.progress.next - 1) ?: return ahead.change(0)
-        val changed = ahead.copy(stops = listOf(reached) + ahead.stops).change(1)
+        // On the line kept to the next Stop, only what's still ahead of you: a Stop put where it passes
+        // twice splits it at the pass ahead, as the way to it goes (see [headTo]), not one already behind.
+        val route = live.route
+        val next = route.stops.getOrNull(live.progress.next)
+        val key = next?.let { LegKey(reached.letter, it.letter) }
+        val left = if (key == null || live.progress.off || ahead.stops.firstOrNull() != next || ahead.shapes[key] == null || ahead.shapes[key] != route.shapes[key]) null
+        else route.partsFrom(live.progress.along, route.stopsAlong[live.progress.next] ?: route.line.length).filter { it.onTrail }.map { it.points }.filter { it.size >= 2 }
+        val shapes = if (key != null && !left.isNullOrEmpty()) ahead.shapes + (key to left) else ahead.shapes
+        val changed = ahead.copy(stops = listOf(reached) + ahead.stops, shapes = shapes).change(1)
         return changed.copy(stops = changed.stops.drop(1))
     }
 
@@ -371,19 +379,23 @@ object LiveChecks {
         if (live.progress.off || first == null) return null
         val route = live.route
         val next = live.progress.next
-        // A Stop moved (dragged on the map) is somewhere else now: the way to where it was won't do.
-        if (route.stops.any { it.letter == first.letter && it.at != first.at }) return null
-        if (first.letter == route.stops.getOrNull(next)?.letter) return route.stopsAlong[next] ?: route.line.length
+        // A Stop moved (dragged on the map) is somewhere else now: the way to where it was won't do,
+        // unless it was moved along the line kept to it (found below, as for one put on it).
+        val moved = route.stops.any { it.letter == first.letter && it.at != first.at }
+        if (!moved && first.letter == route.stops.getOrNull(next)?.letter) return route.stopsAlong[next] ?: route.line.length
         val reached = route.stops.getOrNull(next - 1) ?: return null
         if (LegKey(reached.letter, first.letter) !in ahead.shapes) return null
         // On the line kept from the last Stop reached: along it, as the way goes now.
         val i = route.stops.indexOfFirst { it.letter == first.letter }
-        if (i >= next) {
+        if (!moved && i >= next) {
             // Only if the way there now is that line too, through the Stops taken off it.
             val legs = (listOf(reached) + route.stops.subList(next, i + 1)).zipWithNext()
             return route.stopsAlong[i]?.takeIf { legs.all { (a, b) -> LegKey(a.letter, b.letter) in route.shapes } }
         }
-        val limit = route.stopsAlong.getOrNull(next) ?: route.line.length
+        // A Stop moved along it can be anywhere on the line kept from there on, past where it was.
+        var end = maxOf(i, next)
+        if (moved) while (end + 1 < route.stops.size && LegKey(route.stops[end].letter, route.stops[end + 1].letter) in route.shapes) end++
+        val limit = route.stopsAlong.getOrNull(end) ?: route.line.length
         return route.line.passes(first.at, ON_LINE_M).filter { it.along >= live.progress.along && it.along <= limit }.minByOrNull { it.distance }?.along
     }
 

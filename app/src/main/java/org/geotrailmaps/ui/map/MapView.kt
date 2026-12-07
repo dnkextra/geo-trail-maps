@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.geotrailmaps.geo.PagePoint
@@ -376,22 +377,28 @@ fun MapView(
                     val from = viewport.screenToView(down.position)
                     drag.onStart(pin, from)
                     var moved = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        event.changes.forEach { it.consume() }
-                        if (change == null) {
-                            drag.onCancel()
-                            break
+                    // Ended without a drop (the tool closed under the finger, say): nothing moves.
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            event.changes.forEach { it.consume() }
+                            if (change == null) {
+                                drag.onCancel()
+                                break
+                            }
+                            val at = viewport.screenToView(change.position)
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (!change.pressed) {
+                                // Let go where it was picked up: nothing moved.
+                                if (moved) drag.onDrop(pin, at) else drag.onCancel()
+                                break
+                            }
+                            drag.onMove(pin, at)
                         }
-                        val at = viewport.screenToView(change.position)
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                        if (!change.pressed) {
-                            // Let go where it was picked up: nothing moved.
-                            if (moved) drag.onDrop(pin, at) else drag.onCancel()
-                            break
-                        }
-                        drag.onMove(pin, at)
+                    } catch (e: CancellationException) {
+                        drag.onCancel()
+                        throw e
                     }
                 }
             },

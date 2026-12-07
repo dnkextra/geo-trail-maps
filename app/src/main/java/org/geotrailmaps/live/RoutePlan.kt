@@ -125,7 +125,8 @@ data class RoutePlan(
     companion object {
         /** A route along a Line or Track: a Stop at each end, and the leg between keeps its shape. */
         fun along(shape: Shape, reversed: Boolean = false): RoutePlan {
-            val s = shape.filter { it.isNotEmpty() }.let { if (reversed) reverse(it) else it }
+            // A one-fix segment (a Track resumed then stopped) has no way along it to end at.
+            val s = shape.filter { it.size >= 2 }.let { if (reversed) reverse(it) else it }
             if (s.isEmpty()) return RoutePlan()
             val a = RouteStop(s.first().first(), stopLetter(0))
             val b = RouteStop(s.last().last(), stopLetter(1))

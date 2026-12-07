@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -125,7 +126,9 @@ fun StopBadge(letter: String, number: Int, done: Boolean = false, size: Dp = 24.
             .background(if (done) MapStyle.stopDone else stopColor(letter), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$number", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * (if (number < 10) 0.46f else 0.38f)).sp, maxLines = 1)
+        // Sized to the circle, not the font scale, so large text doesn't clip it (as on the map's pins).
+        val fontSize = with(LocalDensity.current) { (size * (if (number < 10) 0.46f else 0.38f)).toSp() }
+        Text("$number", color = Color.White, fontWeight = FontWeight.Bold, fontSize = fontSize, maxLines = 1)
     }
 }
 
@@ -424,7 +427,7 @@ private fun StopRows(
                     Text(
                         name,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (done) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
+                        color = if (done) MaterialTheme.colorScheme.outline else if (isNew) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -489,7 +492,8 @@ fun LiveRoutePane(
     fresh: String? = null,
 ) {
     val next = live.route.stops.getOrNull(live.progress.next)
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
+    // Announced when it opens in place of the status row.
+    Column(Modifier.fillMaxWidth().semantics { paneTitle = "Navigation" }.padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (next != null) StopBadge(next.letter, live.progress.next + 1) else Icon(Icons.Filled.Flag, null)
             Spacer(Modifier.width(10.dp))

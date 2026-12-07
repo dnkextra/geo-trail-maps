@@ -93,6 +93,13 @@ class RoutePlanTest {
     }
 
     @Test
+    fun aTrackEndingInOneFixEndsWhereItsWayDoes() {
+        val p = RoutePlan.along(line + listOf(listOf(at(1500, 300))))
+        assertEquals(at(1000, 0), p.stops[1].at)
+        assertEquals(line, p.shapeAfter(0))
+    }
+
+    @Test
     fun aStopOnTheLineSplitsIt() {
         // Added at the end, then put between the line's ends: on it, so it splits it.
         val p = RoutePlan.along(line).add(at(400, 10)).move(2, 1)

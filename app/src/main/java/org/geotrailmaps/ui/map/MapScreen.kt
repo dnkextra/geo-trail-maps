@@ -628,8 +628,11 @@ private fun MapContent(
         plan = RoutePlan()
         planHistory.clear()
         planPreview = null
+        draggedStop = null
         planListOpen = false
         addingLiveStop = false
+        // A tool opened puts the Live Route's sheet away (opening the sheet closes tools first).
+        showLive = false
         fromMe = false
         routeStart = null
         tapPoints.clear()
@@ -684,8 +687,9 @@ private fun MapContent(
     fun openNavigationPanel(line: Feature) {
         openNavigationPanel()
         val me = myLatLon
-        val reversed = me != null && line.points.size >= 2 &&
-            Geodesy.distance(me, line.points.last()) < Geodesy.distance(me, line.points.first())
+        // By the ends it's navigated between (a Track's one-fix segment isn't one).
+        val ends = line.toRoutePlan(false).stops
+        val reversed = me != null && ends.size == 2 && Geodesy.distance(me, ends[1].at) < Geodesy.distance(me, ends[0].at)
         plan = line.toRoutePlan(reversed)
         revealPath(line.points)
     }
@@ -745,6 +749,7 @@ private fun MapContent(
 
     fun startAddingTrails() {
         selectedId = null
+        showLive = false
         adding = null
         pressed = null
         searching = false
@@ -778,6 +783,21 @@ private fun MapContent(
         if (imeVisible) holdForKeyboard = true
         keyboard?.hide()
         searching = false
+    }
+
+    /**
+     * Opening the Live Route's sheet or the track recording from the status row: the tool open
+     * (adding, planning, searching) closes, as it couldn't be used from there. Trails drawn and not
+     * added are asked about first, and false is returned.
+     */
+    fun leaveTools(): Boolean {
+        if (addingTrails) {
+            if (pendingCount > 0) return false.also { confirmingClose = true }
+            addingTrails = false
+        }
+        if (searching) closeSearch()
+        closeTools()
+        return true
     }
 
     fun goTo(p: LatLon) {
@@ -824,6 +844,8 @@ private fun MapContent(
     fun press(p: LatLon) {
         pressed = p
         selectedId = null
+        // Its panel is a tool like any other: the Live Route's sheet goes away.
+        showLive = false
         // Following or compass mode would pull the spot away on the next fix or turn.
         stopAutoMove()
         // The controls come back for its actions; keep the spot from ending up under them.
@@ -1361,8 +1383,19 @@ private fun MapContent(
                 Column(Modifier.windowInsetsPadding(barsAndCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                     // Above the panel, which stays where it is: the map makes room for them.
                     val paneHeight = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
+                    // Every mode fits the same fixed height, so the panel never resizes.
+                    // Scales with the font size so larger text isn't clipped (still equal across modes),
+                    // but never more than 40% of the screen height, so landscape keeps some map.
+                    val panelHeight = maxOf(
+                        PANEL_HEIGHT,
+                        minOf(PANEL_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 2f), with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.4f),
+                    )
                     val l = live
-                    if (navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails) {
+                    val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
+                    // The Live Route's sheet takes the place of the status row and panel below it, and their room;
+                    // with a tool open, it sits above it instead, so the tool is never hidden while taps go to it.
+                    val liveSheet = !planList && l != null && showLive && !searching && !routing && adding == null && !addingTrails && !addingLiveStop && pressed == null
+                    if (planList) {
                         PlanStopsPane(
                             stops = plan.stops,
                             fromMe = fromMe && routeStart != null,
@@ -1385,7 +1418,8 @@ private fun MapContent(
                             format = format,
                             recent = recent.filter { it.route == l.id },
                             canUndo = liveCanUndo,
-                            maxHeight = paneHeight,
+                            // Into the panel's room only when nothing goes under it, so a track's row isn't squeezed out.
+                            maxHeight = if (liveSheet && !recordingHere) paneHeight + panelHeight else paneHeight,
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
@@ -1393,7 +1427,10 @@ private fun MapContent(
                             onRemove = LiveChecks::removeStop,
                             onUndo = LiveChecks::undo,
                             // Not while planning another route: taps on the map add to that one.
-                            onAddStop = if (geo != null && !routing) ({
+                            // Nor while drawing trails or a line, which keep what's drawn. Anything else open closes, so taps add the Stop.
+                            onAddStop = if (geo != null && !routing && !addingTrails && tapPoints.isEmpty()) ({
+                                startTool()
+                                if (searching) closeSearch()
                                 showLive = false
                                 addingLiveStop = true
                             }) else null,
@@ -1409,21 +1446,22 @@ private fun MapContent(
                         )
                     }
                     // In every mode, so switching modes never changes the panel's height.
-                    ActivityBar(
+                    // A track recording here stays in sight, with its controls, under the sheet.
+                    if (liveSheet && recordingHere) RecordingBar(
+                        state = recording,
+                        units = units,
+                        onPauseResume = recordingControls::pauseOrResume,
+                        onStop = recordingControls::requestStop,
+                        onOpen = { recording.trackId?.let { openEditor(it) } },
+                    )
+                    if (!liveSheet) ActivityBar(
                         controls = recordingControls,
                         units = units,
-                        onOpenRoute = { showLive = true },
-                        onOpenTrack = { recording.trackId?.let { openEditor(it) } },
+                        onOpenRoute = { if (leaveTools()) showLive = true },
+                        onOpenTrack = { if (leaveTools()) recording.trackId?.let { openEditor(it) } },
                         showTrack = recordingHere,
                     )
-                    // Every mode fits the same fixed height, so the panel never resizes.
-                    // Scales with the font size so larger text isn't clipped (still equal across modes),
-                    // but never more than 40% of the screen height, so landscape keeps some map.
-                    val panelHeight = maxOf(
-                        PANEL_HEIGHT,
-                        minOf(PANEL_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 2f), with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.4f),
-                    )
-                    Box(Modifier.fillMaxWidth().height(panelHeight)) {
+                    if (!liveSheet) Box(Modifier.fillMaxWidth().height(panelHeight)) {
                         val l = live
                         if (l != null && addingLiveStop) {
                             AddStopPanel(onCancel = ::cancelAddingStops)
@@ -1560,9 +1598,10 @@ private fun MapContent(
                                 // While there's a Live Route, its details (on any map).
                                 navigating = live != null,
                                 navigation = live?.let { if (it.arrived) Running.ARRIVED else if (it.paused) Running.PAUSED else Running.ON },
-                                recording = when (recording.status) {
-                                    TrackRecorder.Status.IDLE -> null
-                                    TrackRecorder.Status.RECORDING -> Running.ON
+                                // As Track's tap does: a track paused elsewhere isn't this map's.
+                                recording = when {
+                                    !recordingHere -> null
+                                    recording.status == TrackRecorder.Status.RECORDING -> Running.ON
                                     else -> Running.PAUSED
                                 },
                                 onNavigate = { if (live != null) showLive = true else openNavigationPanel() },
