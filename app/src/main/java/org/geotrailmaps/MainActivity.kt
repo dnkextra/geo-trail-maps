@@ -404,7 +404,8 @@ private fun MapListWithActivity(
     if (showAlerts) AllAlertsScreen(app.library, maps, app.settings, controls, onBack = { showAlerts = false })
     else content({ ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = onTracks) }, { showAlerts = true })
     controls.Dialogs()
-    LiveRouteDetails(showLive, app.library, controls, units, onShow = null, onDismiss = { showLive = false })
+    val format by app.settings.coordinateFormat.collectAsState()
+    LiveRouteDetails(showLive, app.library, controls, units, format, onShow = null, onDismiss = { showLive = false })
 }
 
 /** How long to wait at startup for a location fix before staying on My Maps. */

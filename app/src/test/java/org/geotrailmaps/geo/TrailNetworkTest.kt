@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 class TrailNetworkTest {
     private val origin = LatLon(10.32, -84.02)
@@ -33,6 +36,35 @@ class TrailNetworkTest {
         assertEquals(Geodesy.distance(at(-100.0, 0.0), at(0.0, 100.0)), r.length, 0.5)
         assertEquals(r.length, r.offTrail, 0.01)
         assertFalse(r.pieces.single().onTrail)
+    }
+
+    @Test
+    fun shortestWaysOnAGridOfTrailsWithBends() {
+        // Streets 100 m apart, each drawn with points every 25 m (bends that aren't junctions).
+        val lines = (0..4).flatMap { k ->
+            listOf((0..16).map { at(it * 25.0, k * 100.0) }, (0..16).map { at(k * 100.0, it * 25.0) })
+        }
+        val net = TrailNetwork(lines)
+        val places = listOf(10.0 to 0.0, 0.0 to 330.0, 220.0 to 400.0, 400.0 to 170.0, 130.0 to 200.0, 300.0 to 360.0)
+        for ((ax, ay) in places) for ((bx, by) in places) {
+            val r = net.route(listOf(at(ax, ay), at(bx, by)))
+            // On a grid, the shortest way is as far as east plus north (on the same street, straight along it).
+            val sameStreet = (ay % 100.0 == 0.0 && ay == by) || (ax % 100.0 == 0.0 && ax == bx)
+            val expected = if (sameStreet) abs(ax - bx) + abs(ay - by) else gridDistance(ax, ay, bx, by)
+            assertEquals("($ax, $ay) to ($bx, $by)", expected, r.length, 1.0)
+            // And it's drawn as a continuous line, with no jump between its points.
+            r.pieces.flatMap { it.points }.zipWithNext().forEach { (p, q) -> assertTrue(Geodesy.distance(p, q) <= 25.5) }
+        }
+    }
+
+    /** The shortest way along a 100 m grid between two places on its streets. */
+    private fun gridDistance(ax: Double, ay: Double, bx: Double, by: Double): Double {
+        // Each place reaches the grid's corners along its own street; try every pair of corners.
+        fun corners(x: Double, y: Double) = if (y % 100.0 == 0.0)
+            listOf(floor(x / 100) * 100 to y, ceil(x / 100) * 100 to y) else listOf(x to floor(y / 100) * 100, x to ceil(y / 100) * 100)
+        return corners(ax, ay).flatMap { (cx, cy) -> corners(bx, by).map { (dx, dy) ->
+            abs(ax - cx) + abs(ay - cy) + abs(cx - dx) + abs(cy - dy) + abs(dx - bx) + abs(dy - by)
+        } }.min()
     }
 
     @Test

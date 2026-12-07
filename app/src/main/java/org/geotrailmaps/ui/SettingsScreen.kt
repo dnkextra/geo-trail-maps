@@ -235,7 +235,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                     },
                 )
             }
-            BuzzSetting(settings, BuzzSwitch.VIBRATE, "To mute one route, use the switch in its details")
+            BuzzSetting(settings, BuzzSwitch.VIBRATE, "To mute one route, use the speaker button in its navigation sheet")
             BuzzSetting(settings, BuzzSwitch.SOUND, "Uses your notification volume. No sound on silent, vibrate or Do Not Disturb.")
             val vibrate by settings.buzzes(BuzzSwitch.VIBRATE).collectAsState()
             if (vibrate) BuzzSetting(settings, BuzzSwitch.ON_SILENT, "Vibrates even then. Your phone's own settings can still block it.")

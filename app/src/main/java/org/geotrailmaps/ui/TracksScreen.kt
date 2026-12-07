@@ -266,7 +266,7 @@ fun TracksScreen(
     }
 
     controls.Dialogs()
-    LiveRouteDetails(showLive, library, controls, units, onShow = null, onDismiss = { showLive = false })
+    LiveRouteDetails(showLive, library, controls, units, format, onShow = null, onDismiss = { showLive = false })
 
     renaming?.let { f ->
         RenameDialog(
