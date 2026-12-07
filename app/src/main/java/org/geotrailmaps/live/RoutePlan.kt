@@ -6,60 +6,57 @@ import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.geo.TrailRoute
 
 /**
- * A Stop: where it is, its [letter], and the name of the Point it was put on, if any. The letter
- * is given when it's added and stays with it however the Stops are reordered, so it's the same
- * Stop on the map and in the list. Letters aren't used again within a route.
+ * A Stop: where it is, its [id], and the name of the Point it was put on, if any. The id is
+ * given when it's added (0, 1, 2, …) and stays with it however the Stops are reordered, so it's
+ * the same Stop on the map and in the list, with the same colour. Ids aren't used again within a route.
  */
-data class RouteStop(val at: LatLon, val letter: String, val name: String? = null)
+data class RouteStop(val at: LatLon, val id: Int, val name: String? = null)
 
 /** A Line's or Track's own shape, segment by segment (a Track can have gaps). */
 typealias Shape = List<List<LatLon>>
 
-/** The leg from Stop [from] to Stop [to], by their letters. */
-data class LegKey(val from: String, val to: String)
+/** The leg from Stop [from] to Stop [to], by their ids. */
+data class LegKey(val from: Int, val to: Int)
 
 /** How the Stop at [i] in its route is called in messages: its Point's name, or "stop" and its number. */
 fun stopLabel(s: RouteStop, i: Int): String = s.name?.takeIf { it.isNotBlank() } ?: "stop ${i + 1}"
 
 /**
- * Where a new Stop goes among [stops] so the way through them is shortest: the letter of the
+ * Where a new Stop goes among [stops] so the way through them is shortest: the id of the
  * Stop it goes before, or null for after the last (chosen when that's as short). [length] is how
  * long the way is with it before that Stop.
  */
-fun shortestPlace(stops: List<RouteStop>, length: (before: String?) -> Double): String? =
-    (listOf<String?>(null) + stops.map { it.letter }).minBy(length)
-
-/** The letter of the [n]th Stop added: A to Z, then AA, AB and so on. */
-fun stopLetter(n: Int): String = if (n < 26) ('A' + n).toString() else stopLetter(n / 26 - 1) + ('A' + n % 26)
+fun shortestPlace(stops: List<RouteStop>, length: (before: Int?) -> Double): Int? =
+    (listOf<Int?>(null) + stops.map { it.id }).minBy(length)
 
 /**
  * The Stops of a route, in order, and the legs that keep a Line's or Track's exact shape
  * ([shapes]). Every other leg is found along trails, or straight. Immutable, so each change can
  * be undone. A shape stays with its two Stops: it's used while they're next to each other in
  * that order, so reordering them away and back brings it back.
- * [letters]: how many have been given. [finding]: opened with Find route, so Stops added go
+ * [ids]: how many have been given. [finding]: opened with Find route, so Stops added go
  * before the last one, where it goes, until that one is moved or removed.
  */
 data class RoutePlan(
     val stops: List<RouteStop> = emptyList(),
     val shapes: Map<LegKey, Shape> = emptyMap(),
-    val letters: Int = 0,
+    val ids: Int = 0,
     val finding: Boolean = false,
 ) {
     val size: Int get() = stops.size
 
     /** The shape of the leg from Stop [i] to the next, if it keeps one. */
-    fun shapeAfter(i: Int): Shape? = stops.getOrNull(i + 1)?.let { shapes[LegKey(stops[i].letter, it.letter)] }
+    fun shapeAfter(i: Int): Shape? = stops.getOrNull(i + 1)?.let { shapes[LegKey(stops[i].id, it.id)] }
 
     /** Each leg's shape, or null where it's found along trails or straight. */
     val legShapes: List<Shape?> get() = (0 until stops.size - 1).map(::shapeAfter)
 
-    /** A new Stop at the end, or before where Find route goes, or before Stop [before] (by letter) if it's there. */
-    fun add(at: LatLon, name: String? = null, before: String? = null): RoutePlan {
-        val stop = RouteStop(at, stopLetter(letters), name)
-        val i = before?.let { b -> stops.indexOfFirst { it.letter == b }.takeIf { it >= 0 } }
+    /** A new Stop at the end, or before where Find route goes, or before Stop [before] (by id) if it's there. */
+    fun add(at: LatLon, name: String? = null, before: Int? = null): RoutePlan {
+        val stop = RouteStop(at, ids, name)
+        val i = before?.let { b -> stops.indexOfFirst { it.id == b }.takeIf { it >= 0 } }
             ?: if (finding && stops.isNotEmpty()) stops.lastIndex else stops.size
-        return copy(stops = stops.toMutableList().apply { add(i, stop) }, letters = letters + 1).attach(i)
+        return copy(stops = stops.toMutableList().apply { add(i, stop) }, ids = ids + 1).attach(i)
     }
 
     fun remove(i: Int): RoutePlan =
@@ -84,11 +81,11 @@ data class RoutePlan(
         var shapes = out.shapes
         // A line that ends at it: cut where it now is, or no longer kept.
         stops.getOrNull(i - 1)?.let { before ->
-            val key = LegKey(before.letter, stop.letter)
+            val key = LegKey(before.id, stop.id)
             shapes[key]?.let { s -> shapes = shapes - key + (cut(s, at)?.let { (head, _) -> mapOf(key to head) } ?: emptyMap()) }
         }
         stops.getOrNull(i + 1)?.let { after ->
-            val key = LegKey(stop.letter, after.letter)
+            val key = LegKey(stop.id, after.id)
             shapes[key]?.let { s -> shapes = shapes - key + (cut(s, at)?.let { (_, tail) -> mapOf(key to tail) } ?: emptyMap()) }
         }
         return out.copy(stops = stops.toMutableList().apply { set(i, stop) }, shapes = shapes, finding = finding && i != stops.lastIndex).attach(i)
@@ -108,18 +105,18 @@ data class RoutePlan(
     private fun detach(i: Int): RoutePlan {
         val before = stops.getOrNull(i - 1) ?: return this
         val after = stops.getOrNull(i + 1) ?: return this
-        val a = shapes[LegKey(before.letter, stops[i].letter)] ?: return this
-        val b = shapes[LegKey(stops[i].letter, after.letter)] ?: return this
-        return copy(shapes = shapes + (LegKey(before.letter, after.letter) to join(a, b)))
+        val a = shapes[LegKey(before.id, stops[i].id)] ?: return this
+        val b = shapes[LegKey(stops[i].id, after.id)] ?: return this
+        return copy(shapes = shapes + (LegKey(before.id, after.id) to join(a, b)))
     }
 
     /** Stop [i] has just come to its place: if it's on the line kept between the Stops either side, it splits it. */
     private fun attach(i: Int): RoutePlan {
         val before = stops.getOrNull(i - 1) ?: return this
         val after = stops.getOrNull(i + 1) ?: return this
-        val key = LegKey(before.letter, after.letter)
+        val key = LegKey(before.id, after.id)
         val (head, tail) = shapes[key]?.let { cut(it, stops[i].at) } ?: return this
-        return copy(shapes = shapes - key + (LegKey(before.letter, stops[i].letter) to head) + (LegKey(stops[i].letter, after.letter) to tail))
+        return copy(shapes = shapes - key + (LegKey(before.id, stops[i].id) to head) + (LegKey(stops[i].id, after.id) to tail))
     }
 
     companion object {
@@ -128,9 +125,9 @@ data class RoutePlan(
             // A one-fix segment (a Track resumed then stopped) has no way along it to end at.
             val s = shape.filter { it.size >= 2 }.let { if (reversed) reverse(it) else it }
             if (s.isEmpty()) return RoutePlan()
-            val a = RouteStop(s.first().first(), stopLetter(0))
-            val b = RouteStop(s.last().last(), stopLetter(1))
-            return RoutePlan(listOf(a, b), mapOf(LegKey(a.letter, b.letter) to s), letters = 2)
+            val a = RouteStop(s.first().first(), 0)
+            val b = RouteStop(s.last().last(), 1)
+            return RoutePlan(listOf(a, b), mapOf(LegKey(a.id, b.id) to s), ids = 2)
         }
     }
 }

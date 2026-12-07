@@ -100,7 +100,7 @@ import kotlin.math.roundToInt
 // ---------------------------------------------------------------- a Stop's look
 
 /**
- * Each Stop's colour, by its letter (which never changes), on the map and in lists alike; they go
+ * Each Stop's colour, by its id (which never changes), on the map and in lists alike; they go
  * round again after the last. Its number is its place in the order, so when the order changes the
  * colours show which Stop went where. None is the blue of where you are and the route, or the
  * pink of a track being recorded.
@@ -110,20 +110,17 @@ private val stopColors = listOf(
     Color(0xFF3949AB), Color(0xFF2E7D32), Color(0xFF827717),
 )
 
-/** Which letter [letter] is, from 0 for A (see [org.geotrailmaps.live.stopLetter]). */
-private fun letterIndex(letter: String) = letter.fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
-
-fun stopColor(letter: String): Color = stopColors[Math.floorMod(letterIndex(letter), stopColors.size)]
+fun stopColor(id: Int): Color = stopColors[id % stopColors.size]
 
 /** What a Stop is called in a list: its Point's name, or where it is. */
 fun stopTitle(s: RouteStop, format: CoordinateFormat) = s.name?.takeIf { it.isNotBlank() } ?: Formats.coordinate(s.at, format)
 
-/** A Stop's [number] (its place in the order, from 1) on the colour of its [letter]: grey once [done]. */
+/** A Stop's [number] (its place in the order, from 1) on the colour of its [id]: grey once [done]. */
 @Composable
-fun StopBadge(letter: String, number: Int, done: Boolean = false, size: Dp = 24.dp) {
+fun StopBadge(id: Int, number: Int, done: Boolean = false, size: Dp = 24.dp) {
     Box(
         Modifier.size(size).background(Color.White, CircleShape).padding(2.dp)
-            .background(if (done) MapStyle.stopDone else stopColor(letter), CircleShape),
+            .background(if (done) MapStyle.stopDone else stopColor(id), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         // Sized to the circle, not the font scale, so large text doesn't clip it (as on the map's pins).
@@ -161,7 +158,7 @@ fun StopStrip(stops: List<RouteStop>, fromMe: Boolean, modifier: Modifier = Modi
             if (fromMe) YouDot()
             shown.forEachIndexed { i, s ->
                 if (i > 0 || fromMe) Text("›", color = MaterialTheme.colorScheme.outline, modifier = Modifier.width(10.dp), fontSize = 12.sp)
-                StopBadge(s.letter, i + 1)
+                StopBadge(s.id, i + 1)
             }
             if (shown.size < stops.size) {
                 Text(" +${stops.size - shown.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -332,39 +329,39 @@ private fun StopRows(
     onRemove: (Int) -> Unit,
     onPreview: (Int?, Int?) -> Unit,
     youAt: Int? = null,
-    /** The letter of a Stop just added: tinted and marked New, and scrolled into view. */
-    fresh: String? = null,
+    /** The id of a Stop just added: tinted and marked New, and scrolled into view. */
+    fresh: Int? = null,
 ) {
     val rowPx = with(LocalDensity.current) { ROW_HEIGHT.toPx() }
-    // By letter, so it's still the same Stop if the route changes meanwhile (one reached, or a change found).
-    var dragLetter by remember { mutableStateOf<String?>(null) }
+    // By id, so it's still the same Stop if the route changes meanwhile (one reached, or a change found).
+    var dragId by remember { mutableStateOf<Int?>(null) }
     var dragDy by remember { mutableFloatStateOf(0f) }
     // Read when the gesture ends, which outlives the composition it started in.
     val currentStops by rememberUpdatedState(stops)
     val currentFirst by rememberUpdatedState(firstEditable)
     val currentMove by rememberUpdatedState(onMove)
-    /** Where the Stop with [letter] is, while it can still be moved. */
-    fun fromOf(letter: String?) = letter?.let { l -> currentStops.indexOfFirst { it.letter == l }.takeIf { it >= currentFirst } }
-    val dragFrom = fromOf(dragLetter)
+    /** Where the Stop with [id] is, while it can still be moved. */
+    fun fromOf(id: Int?) = id?.let { l -> currentStops.indexOfFirst { it.id == l }.takeIf { it >= currentFirst } }
+    val dragFrom = fromOf(dragId)
     fun targetOf(from: Int) = (from + (dragDy / rowPx).roundToInt()).coerceIn(currentFirst, currentStops.lastIndex)
     val target = dragFrom?.let(::targetOf)
     val currentPreview by rememberUpdatedState(onPreview)
     // A drag cut short by the list closing mustn't leave its preview on the map.
     DisposableEffect(Unit) { onDispose { currentPreview(null, null) } }
     LaunchedEffect(dragFrom, target) { currentPreview(dragFrom, target) }
-    fun start(letter: String) {
-        dragLetter = letter.takeIf { fromOf(it) != null }
+    fun start(id: Int) {
+        dragId = id.takeIf { fromOf(it) != null }
         dragDy = 0f
     }
     fun drop() {
-        val f = fromOf(dragLetter)
+        val f = fromOf(dragId)
         val t = f?.let(::targetOf)
-        dragLetter = null
+        dragId = null
         dragDy = 0f
         if (f != null && t != null && f != t) currentMove(f, t)
     }
     fun cancel() {
-        dragLetter = null
+        dragId = null
         dragDy = 0f
     }
     val order = stops.indices.toMutableList().apply { val f = dragFrom; if (f != null && target != null) add(target, removeAt(f)) }
@@ -372,19 +369,19 @@ private fun StopRows(
     order.forEachIndexed { place, i ->
         // By place, so it stays put while a Stop is dragged past it.
         if (place == youAt) YouRow("You")
-        key(stops[i].letter) {
+        key(stops[i].id) {
             val s = stops[i]
             val done = i < firstEditable
             val dragged = i == dragFrom
-            val isNew = s.letter == fresh
+            val isNew = s.id == fresh
             val name = stopTitle(s, format)
             val tint = if (isNew) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
             val bring = remember { BringIntoViewRequester() }
             // After a frame, once the row has been placed.
             LaunchedEffect(isNew) { if (isNew) { withFrameNanos {}; bring.bringIntoView() } }
-            val dragging = Modifier.pointerInput(s.letter) {
+            val dragging = Modifier.pointerInput(s.id) {
                 detectDragGestures(
-                    onDragStart = { start(s.letter) },
+                    onDragStart = { start(s.id) },
                     onDrag = { change, amount -> change.consume(); dragDy += amount.y },
                     onDragEnd = { drop() },
                     onDragCancel = { cancel() },
@@ -400,9 +397,9 @@ private fun StopRows(
                         else Modifier,
                     )
                     .then(
-                        if (done) Modifier else Modifier.pointerInput(s.letter) {
+                        if (done) Modifier else Modifier.pointerInput(s.id) {
                             detectDragGesturesAfterLongPress(
-                                onDragStart = { start(s.letter) },
+                                onDragStart = { start(s.id) },
                                 onDrag = { change, amount -> change.consume(); dragDy += amount.y },
                                 onDragEnd = { drop() },
                                 onDragCancel = { cancel() },
@@ -420,7 +417,7 @@ private fun StopRows(
                     if (!done) Icon(Icons.Filled.DragHandle, "Drag to reorder $name", tint = MaterialTheme.colorScheme.outline)
                 }
                 // Numbered by where it is now, as it's dragged too.
-                StopBadge(s.letter, place + 1, done)
+                StopBadge(s.id, place + 1, done)
                 Spacer(Modifier.width(12.dp))
                 // The name takes all the room the New tag and flag leave (a lone weighted Spacer would halve it).
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -488,14 +485,14 @@ fun LiveRoutePane(
     onShow: ((RecentEvent) -> Unit)?,
     onPreview: (Int?, Int?) -> Unit,
     onClose: (() -> Unit)?,
-    /** The letter of a Stop just added, marked until the list closes. */
-    fresh: String? = null,
+    /** The id of a Stop just added, marked until the list closes. */
+    fresh: Int? = null,
 ) {
     val next = live.route.stops.getOrNull(live.progress.next)
     // Announced when it opens in place of the status row.
     Column(Modifier.fillMaxWidth().semantics { paneTitle = "Navigation" }.padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (next != null) StopBadge(next.letter, live.progress.next + 1) else Icon(Icons.Filled.Flag, null)
+            if (next != null) StopBadge(next.id, live.progress.next + 1) else Icon(Icons.Filled.Flag, null)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(

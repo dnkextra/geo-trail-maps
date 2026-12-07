@@ -291,17 +291,17 @@ fun DrawScope.drawRouteParts(parts: List<DrawnPart>, color: Color, casing: Boole
 /**
  * A route's Stops, each a pin like a Point's (a teardrop) in its colour, with its number (its
  * place in the order) where a Point has its dot. Those before [next] have been reached: smaller
- * and grey. The last has a flag. [highlight]: a Stop being moved (by letter), drawn bigger.
+ * and grey. The last has a flag. [highlight]: a Stop being moved (by id), drawn bigger.
  */
-fun DrawScope.drawStops(stops: List<RouteStop>, next: Int, proj: MapProjection, viewport: MapViewport, highlight: String? = null) {
+fun DrawScope.drawStops(stops: List<RouteStop>, next: Int, proj: MapProjection, viewport: MapViewport, highlight: Int? = null) {
     stops.forEachIndexed { i, s ->
         val tip = proj.toScreen(s.at)
         val done = i < next
-        val big = s.letter == highlight
+        val big = s.id == highlight
         val r = (if (done) 8f else if (big) 14f else 11.5f) * density
         val height = (if (done) 22f else if (big) 36f else 30f) * density
         val head = tip - Offset(0f, height - r)
-        val color = if (done) MapStyle.stopDone else stopColor(s.letter)
+        val color = if (done) MapStyle.stopDone else stopColor(s.id)
         rotate(-viewport.rotation, tip) {
             if (big) drawCircle(color.copy(alpha = 0.25f), r * 1.9f, head)
             val path = teardrop(tip, head, r)

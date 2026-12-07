@@ -221,7 +221,7 @@ object LiveChecks {
         // twice splits it at the pass ahead, as the way to it goes (see [headTo]), not one already behind.
         val route = live.route
         val next = route.stops.getOrNull(live.progress.next)
-        val key = next?.let { LegKey(reached.letter, it.letter) }
+        val key = next?.let { LegKey(reached.id, it.id) }
         val left = if (key == null || live.progress.off || ahead.stops.firstOrNull() != next || ahead.shapes[key] == null || ahead.shapes[key] != route.shapes[key]) null
         else route.partsFrom(live.progress.along, route.stopsAlong[live.progress.next] ?: route.line.length).filter { it.onTrail }.map { it.points }.filter { it.size >= 2 }
         val shapes = if (key != null && !left.isNullOrEmpty()) ahead.shapes + (key to left) else ahead.shapes
@@ -229,9 +229,9 @@ object LiveChecks {
         return changed.copy(stops = changed.stops.drop(1))
     }
 
-    /** Where the Stop at [i] in the shown route is in [ahead], by its letter. */
+    /** Where the Stop at [i] in the shown route is in [ahead], by its id. */
     private fun indexIn(ahead: RoutePlan, live: LiveNow, i: Int): Int? =
-        live.route.stops.getOrNull(i)?.letter?.let { l -> ahead.stops.indexOfFirst { it.letter == l } }?.takeIf { it >= 0 }
+        live.route.stops.getOrNull(i)?.id?.let { l -> ahead.stops.indexOfFirst { it.id == l } }?.takeIf { it >= 0 }
     private val lastEdit = MutableStateFlow<Edit?>(null)
     /** Whether the last change to the Stops can be undone: nothing has been reached since. */
     val canUndo: StateFlow<Boolean> = combine(lastEdit, _live) { e, live -> e != null && live != null && live.progress.next == e.next }
@@ -276,9 +276,9 @@ object LiveChecks {
     /**
      * A new Stop [at], called [name] if it's a Point, where the way through the Stops ahead is
      * then shortest, as it would really go (along trails, keeping lines and the way followed); it
-     * can be moved after. [onAdded] is told its letter once it's been added.
+     * can be moved after. [onAdded] is told its id once it's been added.
      */
-    fun addStop(at: LatLon, name: String?, onAdded: (String) -> Unit) {
+    fun addStop(at: LatLon, name: String?, onAdded: (Int) -> Unit) {
         val first = _live.value?.takeIf { !it.arrived } ?: return
         mainScope.launch {
             // Worked out again if the Stops or trails change meanwhile (one reached, say), a few times at most.
@@ -299,9 +299,9 @@ object LiveChecks {
                 val same = now.route === live.route && now.progress.off == live.progress.off && now.progress.next == live.progress.next && current == ahead && this@LiveChecks.trails.takeIf { now.route.follow == Follow.TRAILS } === trails
                 if (!same && attempt < 3) continue
                 // Still changing after that: before the same Stop if it's still ahead.
-                val before = chosen?.takeIf { l -> current.stops.any { it.letter == l } }
+                val before = chosen?.takeIf { l -> current.stops.any { it.id == l } }
                 edit(now, current, anchored(now, current) { add(at, name, before) })
-                onAdded(stopLetter(current.letters))
+                onAdded(current.ids)
                 return@launch
             }
         }
@@ -312,8 +312,8 @@ object LiveChecks {
         val live = _live.value ?: return
         val e = lastEdit.value?.takeIf { it.next == live.progress.next } ?: return
         lastEdit.value = null
-        // Letters given since aren't given again.
-        replan(live, e.before.copy(letters = maxOf(e.before.letters, aheadOf(live).letters)))
+        // Ids given since aren't given again.
+        replan(live, e.before.copy(ids = maxOf(e.before.ids, aheadOf(live).ids)))
     }
 
     private fun edit(live: LiveNow, before: RoutePlan, ahead: RoutePlan) {
@@ -338,8 +338,8 @@ object LiveChecks {
             val now = _live.value?.takeIf { it.id == live.id && it.route === live.route && !it.arrived } ?: return@launch
             // Stops reached meanwhile come off what's ahead, and the way is found again.
             if (now.progress.next != next) {
-                val reached = now.route.stops.subList(next, now.progress.next).map { it.letter }.toSet()
-                val left = ahead.stops.indices.reversed().filter { ahead.stops[it].letter in reached }.fold(ahead) { p, i -> p.remove(i) }
+                val reached = now.route.stops.subList(next, now.progress.next).map { it.id }.toSet()
+                val left = ahead.stops.indices.reversed().filter { ahead.stops[it].id in reached }.fold(ahead) { p, i -> p.remove(i) }
                 if (left.stops.isNotEmpty()) return@launch replan(now, left)
                 // Every Stop left has been reached: arrived, along the way found to them.
                 val done = now.route.stops.take(now.progress.next)
@@ -381,20 +381,20 @@ object LiveChecks {
         val next = live.progress.next
         // A Stop moved (dragged on the map) is somewhere else now: the way to where it was won't do,
         // unless it was moved along the line kept to it (found below, as for one put on it).
-        val moved = route.stops.any { it.letter == first.letter && it.at != first.at }
-        if (!moved && first.letter == route.stops.getOrNull(next)?.letter) return route.stopsAlong[next] ?: route.line.length
+        val moved = route.stops.any { it.id == first.id && it.at != first.at }
+        if (!moved && first.id == route.stops.getOrNull(next)?.id) return route.stopsAlong[next] ?: route.line.length
         val reached = route.stops.getOrNull(next - 1) ?: return null
-        if (LegKey(reached.letter, first.letter) !in ahead.shapes) return null
+        if (LegKey(reached.id, first.id) !in ahead.shapes) return null
         // On the line kept from the last Stop reached: along it, as the way goes now.
-        val i = route.stops.indexOfFirst { it.letter == first.letter }
+        val i = route.stops.indexOfFirst { it.id == first.id }
         if (!moved && i >= next) {
             // Only if the way there now is that line too, through the Stops taken off it.
             val legs = (listOf(reached) + route.stops.subList(next, i + 1)).zipWithNext()
-            return route.stopsAlong[i]?.takeIf { legs.all { (a, b) -> LegKey(a.letter, b.letter) in route.shapes } }
+            return route.stopsAlong[i]?.takeIf { legs.all { (a, b) -> LegKey(a.id, b.id) in route.shapes } }
         }
         // A Stop moved along it can be anywhere on the line kept from there on, past where it was.
         var end = maxOf(i, next)
-        if (moved) while (end + 1 < route.stops.size && LegKey(route.stops[end].letter, route.stops[end + 1].letter) in route.shapes) end++
+        if (moved) while (end + 1 < route.stops.size && LegKey(route.stops[end].id, route.stops[end + 1].id) in route.shapes) end++
         val limit = route.stopsAlong.getOrNull(end) ?: route.line.length
         return route.line.passes(first.at, ON_LINE_M).filter { it.along >= live.progress.along && it.along <= limit }.minByOrNull { it.distance }?.along
     }

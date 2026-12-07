@@ -370,8 +370,8 @@ private fun MapContent(
     var planPreview by remember { mutableStateOf<RoutePlan?>(null) }
     /** The list of Stops is open above the panel. */
     var planListOpen by remember { mutableStateOf(false) }
-    /** The letter of the Stop being dragged, in the plan, drawn bigger. */
-    var draggedStop by remember { mutableStateOf<String?>(null) }
+    /** The id of the Stop being dragged, in the plan, drawn bigger. */
+    var draggedStop by remember { mutableStateOf<Int?>(null) }
     var pinGrab by remember { mutableStateOf(Offset.Zero) }
     /** That route starts where you are, rather than at its first Stop. Once Navigate is open, only the user changes it. */
     var fromMe by remember { mutableStateOf(false) }
@@ -385,12 +385,12 @@ private fun MapContent(
     var showLive by remember { mutableStateOf(false) }
     /** Adding a Stop to the Live Route: a tap on the map adds it, then the Stops open again. */
     var addingLiveStop by remember { mutableStateOf(false) }
-    /** The letter of the Stop just added, marked in the list and on the map until the list closes. */
-    var newStop by remember { mutableStateOf<String?>(null) }
+    /** The id of the Stop just added, marked in the list and on the map until the list closes. */
+    var newStop by remember { mutableStateOf<Int?>(null) }
     /** While one of the Live Route's Stops is dragged in its list: where it would go. */
     var livePreview by remember { mutableStateOf<RoutePlan?>(null) }
-    /** The letter of that Stop. */
-    var liveDragged by remember { mutableStateOf<String?>(null) }
+    /** The id of that Stop. */
+    var liveDragged by remember { mutableStateOf<Int?>(null) }
     /** Waiting for a yes to replace the Live Route with this one. */
     var replacingWith by remember { mutableStateOf<LiveRoute?>(null) }
     /** Finding a route, to save or to navigate. */
@@ -1160,7 +1160,7 @@ private fun MapContent(
                 hit = { pos -> stopAt(plan.stops, pos, proj, density.density, viewport.rotation) },
                 onStart = { i, pos ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    draggedStop = plan.stops.getOrNull(i)?.letter
+                    draggedStop = plan.stops.getOrNull(i)?.id
                     // The pin's head was grabbed: keep its point where it was relative to the finger.
                     pinGrab = plan.stops.getOrNull(i)?.let { proj.toScreen(it.at) - pos } ?: Offset.Zero
                 },
@@ -1178,19 +1178,19 @@ private fun MapContent(
                 onStart = { i, pos ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val stop = live?.route?.stops?.getOrNull(i)
-                    liveDragged = stop?.letter
+                    liveDragged = stop?.id
                     pinGrab = stop?.let { proj.toScreen(it.at) - pos } ?: Offset.Zero
                 },
-                // By letter, as the route can change under the finger (a Stop reached, a change found).
+                // By id, as the route can change under the finger (a Stop reached, a change found).
                 onMove = { _, pos ->
                     live?.let { l ->
                         val next = l.progress.next
-                        val i = l.route.stops.indexOfFirst { it.letter == liveDragged }
+                        val i = l.route.stops.indexOfFirst { it.id == liveDragged }
                         livePreview = if (i >= next) l.route.ahead(next).moveStopTo(i - next, stopPlace(pos + pinGrab).first) else null
                     }
                 },
                 onDrop = { _, pos ->
-                    val i = live?.route?.stops?.indexOfFirst { it.letter == liveDragged } ?: -1
+                    val i = live?.route?.stops?.indexOfFirst { it.id == liveDragged } ?: -1
                     livePreview = null
                     liveDragged = null
                     val (at, name) = stopPlace(pos + pinGrab)
@@ -1392,9 +1392,10 @@ private fun MapContent(
                     )
                     val l = live
                     val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
-                    // The Live Route's sheet takes the place of the status row and panel below it, and their room;
-                    // with a tool open, it sits above it instead, so the tool is never hidden while taps go to it.
-                    val liveSheet = !planList && l != null && showLive && !searching && !routing && adding == null && !addingTrails && !addingLiveStop && pressed == null
+                    // The Live Route's sheet takes the place of the status row and panel below it, and their room.
+                    // No tool is open with it: opening one puts it away (closeTools, startAddingTrails, press),
+                    // and opening it from the status row closes them (leaveTools).
+                    val liveSheet = !planList && l != null && showLive
                     if (planList) {
                         PlanStopsPane(
                             stops = plan.stops,
@@ -1406,7 +1407,7 @@ private fun MapContent(
                             onReverse = { changePlan(plan.reversed()) },
                             onPreview = { from, to ->
                                 planPreview = if (from != null && to != null && from != to) plan.move(from, to) else null
-                                draggedStop = from?.let { plan.stops.getOrNull(it)?.letter }
+                                draggedStop = from?.let { plan.stops.getOrNull(it)?.id }
                             },
                             onClose = { planListOpen = false },
                         )
@@ -1419,7 +1420,7 @@ private fun MapContent(
                             recent = recent.filter { it.route == l.id },
                             canUndo = liveCanUndo,
                             // Into the panel's room only when nothing goes under it, so a track's row isn't squeezed out.
-                            maxHeight = if (liveSheet && !recordingHere) paneHeight + panelHeight else paneHeight,
+                            maxHeight = if (!recordingHere) paneHeight + panelHeight else paneHeight,
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
@@ -1439,7 +1440,7 @@ private fun MapContent(
                             onPreview = { from, to ->
                                 val next = l.progress.next
                                 livePreview = if (from != null && to != null && from != to) l.route.ahead(next).move(from - next, to - next) else null
-                                liveDragged = from?.let { l.route.stops.getOrNull(it)?.letter }
+                                liveDragged = from?.let { l.route.stops.getOrNull(it)?.id }
                             },
                             onClose = { showLive = false },
                             fresh = newStop,
@@ -1551,8 +1552,8 @@ private fun MapContent(
                                 onAddTrails = { startAddingTrails() },
                                 onUndo = {
                                     revealRoute = false
-                                    // Letters given since aren't given again.
-                                    planHistory.removeLastOrNull()?.let { plan = it.copy(letters = maxOf(it.letters, plan.letters)) }
+                                    // Ids given since aren't given again.
+                                    planHistory.removeLastOrNull()?.let { plan = it.copy(ids = maxOf(it.ids, plan.ids)) }
                                 },
                                 onToggleList = { planListOpen = !planListOpen },
                                 onSave = {

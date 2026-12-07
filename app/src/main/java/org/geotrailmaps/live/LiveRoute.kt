@@ -34,8 +34,8 @@ data class LiveRoute(
     val follow: Follow,
     /** The legs that keep a Line's or Track's shape, as in [RoutePlan.shapes]. */
     val shapes: Map<LegKey, Shape> = emptyMap(),
-    /** How many letters have been given to Stops, as in [RoutePlan.letters]. */
-    val letters: Int = stops.size,
+    /** How many ids have been given to Stops, as in [RoutePlan.ids]. */
+    val ids: Int = stops.size,
 ) {
     /** Outside the constructor, so they're worked out once and aren't compared. */
     val line: RouteLine
@@ -77,14 +77,14 @@ data class LiveRoute(
         }
 
     /** The Stops not reached yet, from [next], with the shapes of their legs. */
-    fun ahead(next: Int) = RoutePlan(stops.drop(next), shapes, letters)
+    fun ahead(next: Int) = RoutePlan(stops.drop(next), shapes, ids)
 }
 
 fun TrailRoute.parts(): List<RoutePart> = pieces.filter { it.points.size >= 2 }.map { RoutePart(it.points, it.onTrail) }
 
 /** A Live Route along this route through [plan]'s Stops, which it starts at, or (if [fromMe]) goes to from where someone is. */
 fun TrailRoute.toLiveRoute(plan: RoutePlan, fromMe: Boolean, follow: Follow) =
-    LiveRoute(parts(), plan.stops, if (fromMe) stops.drop(1) else stops, follow, plan.shapes, plan.letters)
+    LiveRoute(parts(), plan.stops, if (fromMe) stops.drop(1) else stops, follow, plan.shapes, plan.ids)
 
 /** The way through [points], along [trails] if there are any, or straight. */
 fun wayThrough(points: List<LatLon>, trails: TrailNetwork?): TrailRoute = trails?.route(points) ?: straightRoute(points)
@@ -227,7 +227,7 @@ fun LiveRoute.withStops(ahead: RoutePlan, way: TrailRoute, progress: LiveProgres
         stops = done + ahead.stops,
         stopsAlong = done.map { null } + way.stops.drop(1),
         shapes = ahead.shapes,
-        letters = ahead.letters,
+        ids = ahead.ids,
     ) to LiveProgress(next = progress.next, off = false, last = progress.last)
 }
 

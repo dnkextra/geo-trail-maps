@@ -21,7 +21,7 @@ class LiveRouteTest {
     private fun route(vararg xy: Pair<Int, Int>, stopsAt: List<Double>? = null, onTrail: Boolean = true): LiveRoute {
         val r = LiveRoute(listOf(RoutePart(xy.map(::at), onTrail)), emptyList(), emptyList(), Follow.TRAILS)
         val alongs = stopsAt ?: listOf(r.line.length)
-        return r.copy(stops = alongs.mapIndexed { i, a -> RouteStop(r.line.pointAt(a), stopLetter(i)) }, stopsAlong = alongs)
+        return r.copy(stops = alongs.mapIndexed { i, a -> RouteStop(r.line.pointAt(a), i) }, stopsAlong = alongs)
     }
 
     private fun way(vararg xy: Pair<Int, Int>) = listOf(RoutePart(xy.map(::at), onTrail = true))
@@ -218,10 +218,10 @@ class LiveRouteTest {
     @Test
     fun newStopsReplaceThoseAhead() {
         val on = follow(straight, walk(0 to 0, 600 to 0)).first
-        val ahead = RoutePlan(listOf(RouteStop(at(600.0, 300.0), "C"), RouteStop(at(1000.0, 0.0), "B")), letters = 3)
+        val ahead = RoutePlan(listOf(RouteStop(at(600.0, 300.0), 2), RouteStop(at(1000.0, 0.0), 1)), ids = 3)
         val (route, progress) = straight.withStops(ahead, straightRoute(listOf(at(600.0, 0.0)) + ahead.stops.map { it.at }), on)
         assertEquals(listOf(straight.stops[0]) + ahead.stops, route.stops)
-        assertEquals(3, route.letters)
+        assertEquals(3, route.ids)
         assertNull(route.stopsAlong[0])
         assertEquals(300.0, route.stopsAlong[1]!!, 2.0)
         assertEquals(800.0, route.stopsAlong[2]!!, 2.0)

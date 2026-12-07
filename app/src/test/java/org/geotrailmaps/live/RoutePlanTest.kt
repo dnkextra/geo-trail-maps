@@ -17,10 +17,11 @@ class RoutePlanTest {
     /** A line east along y = 0 from 0 to 1000 m. */
     private val line: Shape = listOf((0..10).map { at(it * 100, 0) })
 
-    private fun RoutePlan.letters() = stops.joinToString("") { it.letter }
+    /** The Stops' ids in order, as letters (0 is A) to read easily. */
+    private fun RoutePlan.letters() = stops.joinToString("") { ('A' + it.id).toString() }
 
     @Test
-    fun lettersStayWithTheirStops() {
+    fun idsStayWithTheirStops() {
         var p = RoutePlan().add(at(0, 0)).add(at(100, 0)).add(at(200, 0))
         assertEquals("ABC", p.letters())
         p = p.move(2, 0)
@@ -28,7 +29,6 @@ class RoutePlanTest {
         p = p.remove(1).add(at(300, 0))
         // Never used again, even once removed.
         assertEquals("CBD", p.letters())
-        assertEquals(listOf("A", "Z", "AA", "AB", "BA"), listOf(0, 25, 26, 27, 52).map(::stopLetter))
     }
 
     @Test
@@ -40,7 +40,7 @@ class RoutePlanTest {
         fun length(p: RoutePlan, along: TrailNetwork?) = plannedWay(listOf(you) + p.stops.map { it.at }, listOf(null) + p.legShapes, along).length
         val place = at(100, 0)
         // In straight lines it's just beside you, so first; along the trail it's at the far end of the U, so last.
-        assertEquals("A", shortestPlace(plan.stops) { before -> length(plan.add(place, before = before), null) })
+        assertEquals(0, shortestPlace(plan.stops) { before -> length(plan.add(place, before = before), null) })
         assertNull(shortestPlace(plan.stops) { before -> length(plan.add(place, before = before), trails) })
     }
 
@@ -48,11 +48,11 @@ class RoutePlanTest {
     fun aNewStopGoesAtTheEndWhenThatsAsShort() {
         val plan = RoutePlan().add(at(0, 0)).add(at(100, 0))
         assertNull(shortestPlace(plan.stops) { 1.0 })
-        assertEquals("B", shortestPlace(plan.stops) { before -> if (before == "B") 0.5 else 1.0 })
+        assertEquals(1, shortestPlace(plan.stops) { before -> if (before == 1) 0.5 else 1.0 })
     }
 
     @Test
-    fun messagesNameAStopByItsPlaceNotItsLetter() {
+    fun messagesNameAStopByItsPlaceNotItsId() {
         val p = RoutePlan().add(at(0, 0)).add(at(100, 0), "Waterfall").add(at(200, 0)).move(2, 0)
         // C, A, Waterfall (B): numbered as they are now.
         assertEquals(listOf("stop 1", "stop 2", "Waterfall"), p.stops.mapIndexed { i, s -> stopLabel(s, i) })
@@ -61,8 +61,8 @@ class RoutePlanTest {
     @Test
     fun aStopCanGoBeforeAChosenOne() {
         val plan = RoutePlan().add(at(0, 0)).add(at(100, 0)).add(at(200, 0))
-        assertEquals("ADBC", plan.add(at(50, 0), before = "B").letters())
-        assertEquals("ABCD", plan.add(at(300, 0), before = "Z").letters())
+        assertEquals("ADBC", plan.add(at(50, 0), before = 1).letters())
+        assertEquals("ABCD", plan.add(at(300, 0), before = 25).letters())
     }
 
     @Test
