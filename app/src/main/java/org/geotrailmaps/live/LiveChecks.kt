@@ -23,6 +23,7 @@ import org.geotrailmaps.data.writeTextAtomically
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.geo.Geodesy
+import org.geotrailmaps.geo.TrailRoute
 import org.geotrailmaps.track.GpsService
 import org.geotrailmaps.track.PausedRouteNotification
 import org.geotrailmaps.track.TrackRecorder
@@ -125,11 +126,12 @@ object LiveChecks {
     /** Starts navigating [route], in place of any Live Route there is. Any Stops already reached from [me] are skipped. */
     fun start(route: LiveRoute, me: LatLon?) {
         val first = route.stops.firstOrNull()
-        val there = me != null && first != null && route.stops.size > 1 && Geodesy.distance(me, first) <= NEAR_START_M
+        val there = me != null && first != null && route.stops.size > 1 && Geodesy.distance(me, first.at) <= NEAR_START_M
         val live = LiveNow(UUID.randomUUID().toString(), route, LiveProgress(next = if (there) 1 else 0))
         forgetRouteEvents()
         finding?.cancel()
-        removal.value = null
+        pending = null
+        lastEdit.value = null
         _live.value = live
         stopAsked.value = false
         startFollowing()
@@ -151,7 +153,8 @@ object LiveChecks {
         if (!navigating) return
         gps = GpsWatch(waitingSince = gps.waitingSince)
         LiveNotifications.cancelRoute(app)
-        finding?.cancel()
+        // A change to the Stops still being found is kept; only a new way from where someone is stops.
+        if (pending == null) finding?.cancel()
         // With no last Position, resuming is like after a restart, however short the pause.
         change { it.copy(paused = true, progress = it.progress.copy(last = null, leavingSince = null)) }
         PausedRouteNotification.show(app)
@@ -170,7 +173,8 @@ object LiveChecks {
     fun stop() {
         forgetRouteEvents()
         finding?.cancel()
-        removal.value = null
+        pending = null
+        lastEdit.value = null
         _live.value = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
@@ -194,63 +198,141 @@ object LiveChecks {
 
     // ---------------------------------------------------------------- Stops and new ways
 
-    /** The route as it was before a Stop was removed, and which Stop was next then. */
-    private class Removal(val before: LiveRoute, val next: Int)
-    private val removal = MutableStateFlow<Removal?>(null)
-    /** Whether the last Stop removed can be put back: nothing has been reached since, and a Line or Track hasn't changed. */
-    val canUndoRemove: StateFlow<Boolean> = combine(removal, _live) { r, live -> r != null && live != null && r.canUndo(live) }
+    /** The Stops ahead as they were before the last change, when Stop [next] was the next. */
+    private class Edit(val before: RoutePlan, val next: Int)
+
+    /**
+     * The Stops ahead of the last change while its way is still being found, so a change made
+     * meanwhile builds on it instead of losing it. Only while the route and next Stop are as they were.
+     */
+    private class Pending(val route: LiveRoute, val next: Int, val ahead: RoutePlan)
+    private var pending: Pending? = null
+
+    private fun aheadOf(live: LiveNow): RoutePlan =
+        pending?.takeIf { it.route === live.route && it.next == live.progress.next }?.ahead ?: live.route.ahead(live.progress.next)
+
+    /**
+     * [change] made to [ahead] with the last Stop reached in front of it (indices one further on),
+     * so a Stop put on, or taken off, the line kept from that one splits or joins it as when planning.
+     */
+    private fun anchored(live: LiveNow, ahead: RoutePlan, change: RoutePlan.(Int) -> RoutePlan): RoutePlan {
+        val reached = live.route.stops.getOrNull(live.progress.next - 1) ?: return ahead.change(0)
+        val changed = ahead.copy(stops = listOf(reached) + ahead.stops).change(1)
+        return changed.copy(stops = changed.stops.drop(1))
+    }
+
+    /** Where the Stop at [i] in the shown route is in [ahead], by its letter. */
+    private fun indexIn(ahead: RoutePlan, live: LiveNow, i: Int): Int? =
+        live.route.stops.getOrNull(i)?.letter?.let { l -> ahead.stops.indexOfFirst { it.letter == l } }?.takeIf { it >= 0 }
+    private val lastEdit = MutableStateFlow<Edit?>(null)
+    /** Whether the last change to the Stops can be undone: nothing has been reached since. */
+    val canUndo: StateFlow<Boolean> = combine(lastEdit, _live) { e, live -> e != null && live != null && live.progress.next == e.next }
         .stateIn(mainScope, SharingStarted.Eagerly, false)
-    private fun Removal.canUndo(live: LiveNow) =
-        live.progress.next == next && (live.route.follow != Follow.SHAPE || live.route.parts === before.parts)
 
     /** Takes Stop [i] off the route: it goes on to the next one instead. The last one left can't be: that asks to stop navigating. */
     fun removeStop(i: Int) {
         val live = _live.value ?: return
-        if (i < live.progress.next || i > live.route.stops.lastIndex) return
-        if (live.route.stops.size - live.progress.next == 1) {
+        val next = live.progress.next
+        if (i < next || i > live.route.stops.lastIndex) return
+        val ahead = aheadOf(live)
+        val at = indexIn(ahead, live, i) ?: return
+        if (ahead.size == 1) {
             stopAsked.value = true
             return
         }
-        removal.value = Removal(live.route, live.progress.next)
-        // A Line or Track keeps its shape.
-        if (live.route.follow == Follow.SHAPE) return setRoute(live.copy(route = live.route.withoutStop(i)))
-        replan(live, live.route.stops.drop(live.progress.next).filterIndexed { j, _ -> j + live.progress.next != i })
+        edit(live, ahead, anchored(live, ahead) { remove(at + it) })
     }
 
-    /** Moves Stop [i] [by] places, among those not reached yet. */
-    fun moveStop(i: Int, by: Int) {
+    /** Moves Stop [from] to [to] in the order, among those not reached yet. */
+    fun moveStop(from: Int, to: Int) {
         val live = _live.value ?: return
-        val ahead = live.route.stops.drop(live.progress.next).toMutableList()
-        val from = i - live.progress.next
-        val to = from + by
-        if (from !in ahead.indices || to !in ahead.indices || live.route.follow == Follow.SHAPE) return
-        ahead.add(to, ahead.removeAt(from))
+        val next = live.progress.next
+        if (from < next || to < next || from > live.route.stops.lastIndex || to > live.route.stops.lastIndex || from == to) return
+        val ahead = aheadOf(live)
+        val a = indexIn(ahead, live, from) ?: return
+        val b = indexIn(ahead, live, to) ?: return
+        edit(live, ahead, anchored(live, ahead) { move(a + it, b + it) })
+    }
+
+    /** Moves Stop [i], not reached yet, to [at] (dragged on the map), called [name] if that's a Point. */
+    fun moveStopTo(i: Int, at: LatLon, name: String?) {
+        val live = _live.value ?: return
+        if (i < live.progress.next || i > live.route.stops.lastIndex) return
+        val ahead = aheadOf(live)
+        val a = indexIn(ahead, live, i) ?: return
+        // Let go where it was: nothing to change (or to undo).
+        if (ahead.stops[a].at == at && ahead.stops[a].name == name) return
+        edit(live, ahead, anchored(live, ahead) { moveStopTo(a + it, at, name) })
+    }
+
+    /**
+     * A new Stop [at], called [name] if it's a Point, where the way through the Stops ahead is
+     * then shortest, as it would really go (along trails, keeping lines and the way followed); it
+     * can be moved after. [onAdded] is told its letter once it's been added.
+     */
+    fun addStop(at: LatLon, name: String?, onAdded: (String) -> Unit) {
+        val first = _live.value?.takeIf { !it.arrived } ?: return
+        mainScope.launch {
+            // Worked out again if the Stops or trails change meanwhile (one reached, say), a few times at most.
+            for (attempt in 1..3) {
+                val live = _live.value?.takeIf { it.id == first.id && !it.arrived } ?: return@launch
+                val ahead = aheadOf(live)
+                val trails = trails.takeIf { live.route.follow == Follow.TRAILS }
+                // Each place it could go is the way found again through all of them, so not on the main thread;
+                // most legs are the same for each, so each is found once.
+                val chosen = withContext(Dispatchers.Default) {
+                    val found = HashMap<Pair<LatLon, LatLon>, TrailRoute>()
+                    val leg = { a: LatLon, b: LatLon -> found.getOrPut(a to b) { wayThrough(listOf(a, b), trails) } }
+                    shortestPlace(ahead.stops) { before -> wayFor(live, anchored(live, ahead) { add(at, name, before) }, trails, leg).length }
+                }
+                val now = _live.value?.takeIf { it.id == live.id && !it.arrived } ?: return@launch
+                val current = aheadOf(now)
+                // A new way found (rerouted) or going off or back on it counts too; only moving along it doesn't.
+                val same = now.route === live.route && now.progress.off == live.progress.off && now.progress.next == live.progress.next && current == ahead && this@LiveChecks.trails.takeIf { now.route.follow == Follow.TRAILS } === trails
+                if (!same && attempt < 3) continue
+                // Still changing after that: before the same Stop if it's still ahead.
+                val before = chosen?.takeIf { l -> current.stops.any { it.letter == l } }
+                edit(now, current, anchored(now, current) { add(at, name, before) })
+                onAdded(stopLetter(current.letters))
+                return@launch
+            }
+        }
+    }
+
+    /** Puts the Stops back as they were before the last change. */
+    fun undo() {
+        val live = _live.value ?: return
+        val e = lastEdit.value?.takeIf { it.next == live.progress.next } ?: return
+        lastEdit.value = null
+        // Letters given since aren't given again.
+        replan(live, e.before.copy(letters = maxOf(e.before.letters, aheadOf(live).letters)))
+    }
+
+    private fun edit(live: LiveNow, before: RoutePlan, ahead: RoutePlan) {
+        lastEdit.value = Edit(before, live.progress.next)
         replan(live, ahead)
     }
 
-    /** Puts back the last Stop removed. */
-    fun undoRemove() {
-        val live = _live.value ?: return
-        val r = removal.value?.takeIf { it.canUndo(live) } ?: return
-        removal.value = null
-        if (live.route.follow == Follow.SHAPE) setRoute(live.copy(route = r.before))
-        else replan(live, r.before.stops.drop(live.progress.next))
-    }
-
-    /** A new way from where someone is through [ahead], the Stops to go to now. */
-    private fun replan(live: LiveNow, ahead: List<LatLon>) {
-        val from = live.progress.last?.at ?: live.route.line.pointAt(live.progress.along)
-        val trails = trails.takeIf { live.route.follow != Follow.LINES }
+    /**
+     * A new way through [ahead], the Stops to go to now. If the next one is still the same, or is on
+     * the line kept from the last Stop reached, and the way is being followed, the way to it stays as
+     * it is; otherwise it's found from where someone is.
+     */
+    private fun replan(live: LiveNow, ahead: RoutePlan) {
+        val trails = trails.takeIf { live.route.follow == Follow.TRAILS }
+        val next = live.progress.next
         finding?.cancel()
+        val mine = Pending(live.route, next, ahead)
+        pending = mine
         finding = mainScope.launch {
-            val way = withContext(Dispatchers.Default) { wayThrough(listOf(from) + ahead, trails) }
+            val way = withContext(Dispatchers.Default) { wayFor(live, ahead, trails) }
+            if (pending === mine) pending = null
             val now = _live.value?.takeIf { it.id == live.id && it.route === live.route && !it.arrived } ?: return@launch
-            // Stops reached meanwhile come off what's ahead, and the way is found again. Each Stop
-            // is its own object, so two in the same place (a route back to where it went) are told apart.
-            if (now.progress.next != live.progress.next) {
-                val reached = now.route.stops.subList(live.progress.next, now.progress.next)
-                val left = ahead.filter { s -> reached.none { it === s } }
-                if (left.isNotEmpty()) return@launch replan(now, left)
+            // Stops reached meanwhile come off what's ahead, and the way is found again.
+            if (now.progress.next != next) {
+                val reached = now.route.stops.subList(next, now.progress.next).map { it.letter }.toSet()
+                val left = ahead.stops.indices.reversed().filter { ahead.stops[it].letter in reached }.fold(ahead) { p, i -> p.remove(i) }
+                if (left.stops.isNotEmpty()) return@launch replan(now, left)
                 // Every Stop left has been reached: arrived, along the way found to them.
                 val done = now.route.stops.take(now.progress.next)
                 val arrived = now.route.copy(parts = way.parts(), stops = done, stopsAlong = done.map { null })
@@ -265,6 +347,47 @@ object LiveChecks {
     }
 
     /**
+     * The way through [ahead], the Stops to go to now: if the next one is still the same, or is on
+     * the line kept from the last Stop reached, and the way is being followed, the way to it as it
+     * is; otherwise found from where someone is. Along [trails] where there are any.
+     */
+    private fun wayFor(live: LiveNow, ahead: RoutePlan, trails: TrailNetwork?, leg: ((LatLon, LatLon) -> TrailRoute)? = null): TrailRoute {
+        val head = headTo(live, ahead.stops.firstOrNull(), ahead)?.let { live.route.partsFrom(live.progress.along, it) }
+        if (head != null && head.isNotEmpty()) {
+            val rest = plannedWay(ahead.stops.map { it.at }, ahead.legShapes, trails, leg)
+            // Straight on to the Stop where it's beside the line rather than on it.
+            val end = head.last().points.last()
+            val to = ahead.stops.first().at
+            val pieces = head.map { TrailRoute.Piece(it.points, it.onTrail) } +
+                listOfNotNull(TrailRoute.Piece(listOf(end, to), onTrail = false).takeIf { Geodesy.distance(end, to) >= 1 })
+            return TrailRoute(pieces + rest.pieces, listOf(pieces.size) + rest.legEnds.map { it + pieces.size })
+        }
+        val from = live.progress.last?.at ?: live.route.line.pointAt(live.progress.along)
+        return plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, trails, leg)
+    }
+
+    /** How far along the way followed now [first] is, if the way to it can stay as it is. */
+    private fun headTo(live: LiveNow, first: RouteStop?, ahead: RoutePlan): Double? {
+        if (live.progress.off || first == null) return null
+        val route = live.route
+        val next = live.progress.next
+        // A Stop moved (dragged on the map) is somewhere else now: the way to where it was won't do.
+        if (route.stops.any { it.letter == first.letter && it.at != first.at }) return null
+        if (first.letter == route.stops.getOrNull(next)?.letter) return route.stopsAlong[next] ?: route.line.length
+        val reached = route.stops.getOrNull(next - 1) ?: return null
+        if (LegKey(reached.letter, first.letter) !in ahead.shapes) return null
+        // On the line kept from the last Stop reached: along it, as the way goes now.
+        val i = route.stops.indexOfFirst { it.letter == first.letter }
+        if (i >= next) {
+            // Only if the way there now is that line too, through the Stops taken off it.
+            val legs = (listOf(reached) + route.stops.subList(next, i + 1)).zipWithNext()
+            return route.stopsAlong[i]?.takeIf { legs.all { (a, b) -> LegKey(a.letter, b.letter) in route.shapes } }
+        }
+        val limit = route.stopsAlong.getOrNull(next) ?: route.line.length
+        return route.line.passes(first.at, ON_LINE_M).filter { it.along >= live.progress.along && it.along <= limit }.minByOrNull { it.distance }?.along
+    }
+
+    /**
      * Off the route: finds a new way to the next Stop from the last Position, unless one is
      * being found. Before a first Position, after a start or resume, there's nowhere to find it from.
      */
@@ -272,8 +395,8 @@ object LiveChecks {
         val live = following ?: return
         val me = live.progress.last ?: return
         if (!live.progress.off || finding?.isActive == true) return
-        val to = live.route.stops[live.progress.next]
-        val trails = trails.takeIf { live.route.follow != Follow.LINES }
+        val to = live.route.stops[live.progress.next].at
+        val trails = trails.takeIf { live.route.follow == Follow.TRAILS }
         val margin = settings.value.routeMargin.value.toDouble()
         finding = mainScope.launch {
             // Joining it to the route can take a while on a long one, as finding it can.
@@ -284,7 +407,7 @@ object LiveChecks {
                 ?: return@launch
             // Starting away from the route isn't leaving it: there's nothing to buzz about.
             val starting = !now.progress.left
-            val text = if (starting) "Route to Stop ${now.progress.next + 1}" else "Rerouted"
+            val text = if (starting) "Route to ${stopLabel(now.route.stops[now.progress.next], now.progress.next)}" else "Rerouted"
             setRoute(now.copy(route = route, progress = progress.copy(last = now.progress.last)))
             addRecent(listOf(RecentEvent(clockTime(me), text, me.at, live.id)))
             LiveNotifications.route(app, text)
@@ -571,7 +694,7 @@ object LiveChecks {
         if (events.isNotEmpty() || last.time - progressSavedAt >= SAVE_EVERY_MS) saveProgress(live)
 
         val news = liveBuzz(events)
-        events.lastOrNull { it.event != LiveEvent.LEFT_ROUTE }?.let { LiveNotifications.route(app, it.text()) }
+        events.lastOrNull { it.event != LiveEvent.LEFT_ROUTE }?.let { LiveNotifications.route(app, it.text(live.route)) }
         if (progress.off && !before.progress.off) LiveNotifications.route(app, "Off route")
         val back = gps.buzzDue(last.time)
         if (back) {
@@ -579,16 +702,16 @@ object LiveChecks {
             if (news == null) LiveNotifications.route(app, "GPS is back")
         }
         // Leaving the route buzzes once the new way is found.
-        return (news ?: Buzz.ON.takeIf { back }) to events.filter { it.event != LiveEvent.LEFT_ROUTE }.map { it.toRecent(live.id) }
+        return (news ?: Buzz.ON.takeIf { back }) to events.filter { it.event != LiveEvent.LEFT_ROUTE }.map { it.toRecent(live) }
     }
 
-    private fun LiveEventAt.text() = when (event) {
+    private fun LiveEventAt.text(route: LiveRoute) = when (event) {
         LiveEvent.LEFT_ROUTE -> "Off route"
-        LiveEvent.REACHED_STOP -> "Reached stop ${stop!! + 1}"
+        LiveEvent.REACHED_STOP -> "Reached " + (stop?.let { i -> route.stops.getOrNull(i)?.let { stopLabel(it, i) } } ?: "a stop")
         LiveEvent.ARRIVED -> "Arrived"
     }
 
-    private fun LiveEventAt.toRecent(route: String) = RecentEvent(clockTime(position), text(), position.at, route)
+    private fun LiveEventAt.toRecent(live: LiveNow) = RecentEvent(clockTime(position), text(live.route), position.at, live.id)
 
     /** Positions use a clock that isn't the time of day. */
     private fun clockTime(p: CheckedPosition) = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - p.time)

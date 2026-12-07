@@ -11,13 +11,15 @@ You plan a Route, then walk it from memory with your phone in your pocket. The p
 ## Navigate
 
 - **Toolbar:** Add · Navigate · Track · Layers. Measure is gone: Navigate does all it did, as it can always save its route.
-- **Navigation panel:** each tap on the map adds a Stop, numbered from 1. Two chips, **From me** and **Trails**, sit beside Undo and Close.
+- **Navigation panel:** it fits the usual 112 dp bottom panel. The first row has two chips, **From me** and **Trails**, then Undo and Close; the second has the route's whole distance, the stop strip, Save and Start. Start is the only filled button: a chip that's on is tinted, with a ✓ and a darker outline.
+    - **Stops:** each tap on the map adds a Stop at the end, on a Point if it was tapped (with its name), else on the nearest Trail if one is close, else right there. Stops are numbered by their place in the order (1, 2, …), so the numbers change when they're reordered. Each also gets a colour that stays with it (from an internal letter, never used again in that route), the same on its pin, in the strip and in the list, so a reorder shows which Stop went where. Pins are teardrops like a Point's, with the number where a Point has its dot. The last has a ⚑. In the list, a Stop on a Point shows its name, any other its coordinates (in the chosen format). After the first Stop, the panel keeps a small "Tap the map to add stops" above the distance and stop strip. With From me, while only your position has moved, the distance and route found from where you were stay shown until the new one is found, so they don't flicker. Where you are is always the blue location dot.
+    - **The list** opens above the panel from the strip; the panel stays put. Stops are dragged to reorder them (by the handle, or a long press on the row), and ✕ removes one. While dragging, the new route is drawn dashed over the old one, faded. A pin can also be long-pressed and dragged on the map. Undo undoes any change. There are no distances per leg.
     - **From me** starts the route where you are, and moves with you until you press Start. Without it, the route starts at Stop 1. It's on if, when Navigate opens, there's a recent GPS position on this Map. After that, only the user changes it. Find route turns it on whenever there's a recent position, on the Map or off it. Navigating always goes from where you are anyway: this is only about what's drawn and measured, and whether Stop 1 is where you start.
     - **Trails** (on by default) follows Trails, straight where there are none, and offers Add trails when the Map has none. Off, the route is straight lines, and so is any new way found for it.
     - **Save** and **Start** are always both there. Save asks for a name ("Route" and the date and time to start with) and saves into Saved routes, as it does after Start.
-- **Find route** (on a Point or a long press) opens the same panel with the destination filled in. Stops you tap go before it.
-- **Navigating a Line or Track:** **Navigate** on its sheet opens the navigation panel along its exact shape, with its ends as Stops. It goes from the end nearer you; **Reverse** swaps them. Nothing starts until **Start**. A new way only takes you back to it (see Rerouting), so it keeps its shape, and its Stops can only be removed.
-- **Wording:** the thing is a **Live Route** and the action is **Navigate**. The navigation panel's button is "Start" and the ending action is "Stop navigating". Notifications say things like "Rerouted", "Reached stop 2" and "Navigating · 2.3 km left".
+- **Find route** (on a Point or a long press) opens the same panel with the destination filled in. Stops you tap go before it, until it's moved or removed. (Otherwise new Stops always go at the end: putting them where they add least distance breaks on loops.)
+- **Navigating a Line or Track:** **Navigate** on its sheet opens the navigation panel with a Stop at each end, from the end nearer you, and from then on it's like any route you tapped yourself. The leg between them keeps the Line's exact shape. Reversing keeps it. A Stop put on the line (within 25 m) splits it, and both halves keep the shape; moving that Stop away or removing it joins them again. Reordering or removing one of the line's ends makes that leg an ordinary one. Trails only affects ordinary legs. A new way while navigating only takes you back to the line (see Rerouting).
+- **Wording:** the thing is a **Live Route** and the action is **Navigate**. The navigation panel's button is "Start" and the ending action is "Stop navigating". Notifications say things like "Rerouted", "Reached stop B" and "Navigating · 2.3 km left".
 
 ## Live Route
 
@@ -28,21 +30,21 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Progress** only goes forward, up to the next Stop, as getting past a Stop without reaching it would skip it. Of the places on the route close enough, it's the one closest to your progress, so where the route crosses or overlaps itself it keeps to the part you're on. It's drawn only ahead of you.
 - **Leaving:** you're off after 10 s beyond the margin (25 m by default, 10 to 100 m in Settings, or the GPS accuracy if that's worse), or 10 s behind your progress by more than the margin plus 4 times the accuracy (GPS drifts that far while you stand still). That's turning back, skipping a Stop, or taking another way.
 - **Straight parts** count as followed within a margin that widens away from their end, by a fifth of the distance to it (about 11°). So a straight way to a far Stop is a heading: wandering from it doesn't reroute every few minutes, and driving to a route's start from home doesn't either. Near the end it's the usual margin.
-- **Rerouting:** as soon as you're off, it finds a way from your last Position to the next Stop, along the Trails of the last Map opened while navigating (straight lines if there are none, or for a route without Trails). It uses that way only as far as where it first gets back to the route before the next Stop, and the route from there, so a Line or Track keeps its shape. Where the route passes there more than once, it's the next pass ahead (or one up to 100 m behind). It runs in the background, with the screen off. After leaving the route, even right at the start, it says "Rerouted" and buzzes three times. Starting away from the route instead says "Route to Stop 1" (or the next Stop), without a buzz.
+- **Rerouting:** as soon as you're off, it finds a way from your last Position to the next Stop, along the Trails of the last Map opened while navigating (straight lines if there are none, or for a route without Trails). It uses that way only as far as where it first gets back to the route before the next Stop, and the route from there, so a Line or Track keeps its shape. Where the route passes there more than once, it's the next pass ahead (or one up to 100 m behind). It runs in the background, with the screen off. After leaving the route, even right at the start, it says "Rerouted" and buzzes three times. Starting away from the route instead says "Route to stop A" (or the next Stop), without a buzz.
 - **Skipping a Stop:** it's still the next one, so you're routed back to it until you remove it.
-- **Stops:** listed in the details, with Next and Reached. Each one ahead can be removed, or moved earlier or later, which finds a new way from where you are through them. A Line or Track's can only be removed, which keeps its shape. **Undo remove** puts the last one removed back, until a Stop is reached or a Line or Track's way changes. Removing the last Stop left asks to stop navigating instead.
-- **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes twice. Reaching the last one is arriving: that buzzes once, long, shows Arrived, needs no more GPS, and only Stop is left to do.
-- **Mute this route:** one switch in the details, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
-- **Pausing:** Pause is in the status row (when no Track is there too), the details, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
-- **Ending:** **Stop always asks and offers Save and stop**, which asks for a name and saves the current way. Save is also in the details. The notification's **Stop navigating** button opens the app to ask.
-- **Status row:** there's one row, which splits in half when you're also recording. It's on My Maps and Tracks as well as the map, so you can see and control recording and navigation without opening a map; there, Navigation opens its details without the map. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, they are in the details. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
-- **Recent** in the details lists new ways, Stops reached, arriving and GPS lost or back, newest first, as before.
-- **While one is running:** Navigate on the toolbar opens its details. Starting another asks before replacing it.
+- **Stops:** listed in the navigation sheet: those reached in grey, then you, then those ahead. Each one ahead can be dragged to a new place in the list, or (while the sheet is open) its pin long-pressed and dragged on the map, or removed, which finds a new way from where you are through them (keeping the way to the next Stop if it hasn't changed). **+ Add stop** puts away the sheet and turns the bottom panel into one for adding a Stop: "Tap the map or a pin" and ✕, with "It goes where it adds the least distance. You can move it after." A tap adds the Stop where it adds the least distance (along Trails if the route follows them, else straight) to the way from where you are through the Stops ahead (possibly before the next one, or after the last), then the sheet opens again with the new Stop's row tinted and marked **New**, scrolled into view, and its pin drawn bigger with a halo, until the sheet closes or another is added. Drag it in the list or on the map to put it elsewhere. ✕ (or Back) returns to the sheet without adding one. **Undo** undoes the last change. Removing the last Stop left asks to stop navigating instead.
+- **Reaching a Stop:** being within the margin (at most 25 m), or the GPS accuracy, of it. It buzzes once. Reaching the last one is arriving: that buzzes twice, shows Arrived, needs no more GPS, and only Stop is left to do.
+- **Mute this route:** the speaker button in the navigation sheet, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
+- **Pausing:** Pause is in the status row (when no Track is there too), the navigation sheet, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
+- **Ending:** **Stop always asks and offers Save and stop**, which asks for a name and saves the current way. Save is also in the navigation sheet. The notification's **Stop navigating** button opens the app to ask.
+- **Status row:** there's one row, which splits in half when you're also recording. It's on My Maps and Tracks as well as the map, so you can see and control recording and navigation without opening a map; there, Navigation opens its navigation sheet without the map. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, they are in the navigation sheet. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
+- **Recent** in the navigation sheet lists new ways, Stops reached, arriving and GPS lost or back, newest first, as before.
+- **While one is running:** Navigate on the toolbar opens its navigation sheet. Starting another asks before replacing it.
 
 ## Approved in the mocks
 
 - **Colours:** the planned Route and the Live Route are blue. The Live Route's part of the status row turns orange when you're off the Route.
-- **Toolbar with large text:** the buttons have equal widths, and their labels stop growing when they run out of room. While recording or navigating, Track and Navigate open their details.
+- **Toolbar with large text:** the buttons have equal widths, and their labels stop growing when they run out of room. While recording or navigating, Track and Navigate open their details, and their icon sits on a filled pill (in the app's primary-container colour) with the label *Recording* or *Navigating*; while paused, the pill is only outlined and the label reads *Paused* (or *Arrived* once navigation has arrived).
 - **Split status row with large text:** each half drops its icon and shows only its main number, such as "Off route / 360 m".
 - **No Trails:** Start still works, with **Add trails** beside it.
 
@@ -64,21 +66,21 @@ A Live Route is the way from where it was last found through each Stop still ahe
     - The switch for this Map's Alerts is on by default, and doesn't change each one's own switch. It doesn't affect those that work everywhere. When it's turned back on, they start again.
     - Saving an Alert that can't go off, as all Alerts or this Map's are off, asks whether to turn them on. Its row in the Feature's sheet says which are off.
     - Going back from Settings returns to the Alerts screen, with the map as it was.
-- **Live Route details:** what's needed on a walk comes first. From the top:
-    1. The title, with **Save** beside it, and the status.
-    2. **Pause** (or **Resume**) and **Stop**, on one line.
-    3. Stops, each ahead with up, down and remove, then Recent.
-    4. **Mute this route**.
+- **Navigation sheet:** it opens above the status row, over the map (off the map, as a bottom sheet). From the top:
+    1. The next Stop, how far to it, and how far is left.
+    2. **Pause** (or **Resume**), mute, Undo and **Stop**.
+    3. Stops reached, You, and the Stops ahead, with **+ Add stop** (on the map).
+    4. **Save** and **Recent**.
 
 ## Buzzes and notifications
 
-There are three buzzes. Two is on, entering, or good news; three is off, leaving, or bad news; one long one is for arriving.
+There are three buzzes. One is a Stop; two is arriving, entering, or good news; three is off, leaving, or bad news. Proximity alerts keep two and three.
 
 | Buzz | Pattern | Used for |
 |---|---|---|
-| **On** | Two short buzzes | Reaching a Stop, Arrive Alerts, GPS back |
+| **Stop** | One buzz | Reaching a Stop of a Live Route (not the last) |
+| **On** | Two short buzzes | Arriving at the last Stop of a Live Route, Arrive Alerts, GPS back |
 | **Off** | Three long, strong buzzes | Leaving the route (once the new way is found), Leave Alerts, GPS lost |
-| **Arrived** | One long, strong buzz | Arriving at the last Stop of a Live Route |
 
 - **Several events in one batch:** Recent lists them all. Every Alert that fires posts a notification, with at most one Alert buzz per batch. The Live Route buzzes first, then there's a short gap before the Alert buzz.
 - **GPS lost:** after about 5 minutes without a usable Position, a Live Route posts "Can't tell if you're on the route" and gives the Off buzz, at most once every 30 minutes. When GPS has been back for 10 s, it gives the On buzz, but only if losing it buzzed. Alerts alone get only a notification. The times when the app turns GPS off on purpose between slow checks don't count. The check can run late while the phone sleeps, and can't warn you if the app is killed or the phone dies.

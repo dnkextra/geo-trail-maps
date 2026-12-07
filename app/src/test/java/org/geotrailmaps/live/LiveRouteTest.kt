@@ -21,7 +21,7 @@ class LiveRouteTest {
     private fun route(vararg xy: Pair<Int, Int>, stopsAt: List<Double>? = null, onTrail: Boolean = true): LiveRoute {
         val r = LiveRoute(listOf(RoutePart(xy.map(::at), onTrail)), emptyList(), emptyList(), Follow.TRAILS)
         val alongs = stopsAt ?: listOf(r.line.length)
-        return r.copy(stops = alongs.map(r.line::pointAt), stopsAlong = alongs)
+        return r.copy(stops = alongs.mapIndexed { i, a -> RouteStop(r.line.pointAt(a), stopLetter(i)) }, stopsAlong = alongs)
     }
 
     private fun way(vararg xy: Pair<Int, Int>) = listOf(RoutePart(xy.map(::at), onTrail = true))
@@ -218,21 +218,15 @@ class LiveRouteTest {
     @Test
     fun newStopsReplaceThoseAhead() {
         val on = follow(straight, walk(0 to 0, 600 to 0)).first
-        val ahead = listOf(at(600.0, 300.0), at(1000.0, 0.0))
-        val (route, progress) = straight.withStops(ahead, straightRoute(listOf(at(600.0, 0.0)) + ahead), on)
-        assertEquals(listOf(straight.stops[0]) + ahead, route.stops)
+        val ahead = RoutePlan(listOf(RouteStop(at(600.0, 300.0), "C"), RouteStop(at(1000.0, 0.0), "B")), letters = 3)
+        val (route, progress) = straight.withStops(ahead, straightRoute(listOf(at(600.0, 0.0)) + ahead.stops.map { it.at }), on)
+        assertEquals(listOf(straight.stops[0]) + ahead.stops, route.stops)
+        assertEquals(3, route.letters)
         assertNull(route.stopsAlong[0])
         assertEquals(300.0, route.stopsAlong[1]!!, 2.0)
         assertEquals(800.0, route.stopsAlong[2]!!, 2.0)
         assertEquals(1, progress.next)
         assertFalse(progress.off)
-    }
-
-    @Test
-    fun aLineOrTrackLosesAStopWithoutChangingShape() {
-        val shape = straight.copy(follow = Follow.SHAPE).withoutStop(0)
-        assertEquals(straight.parts, shape.parts)
-        assertEquals(listOf(1000.0), shape.stopsAlong)
     }
 
     @Test
@@ -252,9 +246,9 @@ class LiveRouteTest {
     @Test
     fun buzzes() {
         val p = CheckedPosition(at(0.0, 0.0), 8.0, 0)
-        assertEquals(Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0))))
-        assertEquals("arriving at the last Stop", Buzz.ARRIVED, liveBuzz(listOf(LiveEventAt(LiveEvent.ARRIVED, p, 1))))
-        assertEquals(Buzz.ARRIVED, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0), LiveEventAt(LiveEvent.ARRIVED, p, 1))))
+        assertEquals(Buzz.STOP, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0))))
+        assertEquals("arriving at the last Stop", Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.ARRIVED, p, 1))))
+        assertEquals(Buzz.ON, liveBuzz(listOf(LiveEventAt(LiveEvent.REACHED_STOP, p, 0), LiveEventAt(LiveEvent.ARRIVED, p, 1))))
         assertNull("leaving buzzes once there's a new way", liveBuzz(listOf(LiveEventAt(LiveEvent.LEFT_ROUTE, p, 0))))
     }
 }

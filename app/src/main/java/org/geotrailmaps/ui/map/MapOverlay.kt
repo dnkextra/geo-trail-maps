@@ -201,7 +201,7 @@ private fun DrawScope.drawEmoji(text: String, center: Offset, size: Float) {
 }
 
 /** The outline of a circle of radius [r] around [head], with tangents meeting at [tip] below it. */
-private fun teardrop(tip: Offset, head: Offset, r: Float): Path {
+internal fun teardrop(tip: Offset, head: Offset, r: Float): Path {
     val d = (tip - head).getDistance()
     // Angle between "straight down" and each tangent point, seen from the centre.
     val a = Math.toDegrees(kotlin.math.acos((r / d).coerceAtMost(1f)).toDouble()).toFloat()

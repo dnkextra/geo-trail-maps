@@ -1,6 +1,5 @@
 package org.geotrailmaps.geo
 
-import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -176,37 +175,56 @@ class TrailNetwork(lines: List<List<LatLon>>) {
         return proj.inverse(PagePoint(xs[a] + t * (xs[b] - xs[a]), ys[a] + t * (ys[b] - ys[a])))
     }
 
+    /** The network searched: chains of nodes with two edges each merged into one edge between junctions. */
+    private val junctions = Junctions(xs, ys, edgeA, edgeB, edgeLength, nodeEdges)
+
     /** The shortest way along the network from [from] to [to]; null if they aren't connected. */
     fun path(from: Snap, to: Snap): List<LatLon>? {
-        val dist = DoubleArray(xs.size) { Double.MAX_VALUE }
-        val prev = IntArray(xs.size) { -1 }
-        val queue = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
-        fun reach(n: Int, d: Double, via: Int) {
-            if (d < dist[n]) { dist[n] = d; prev[n] = via; queue += d to n }
+        val g = junctions
+        val fe = g.chainOf[from.edge]; val fp = g.along(from.edge, from.t)
+        val te = g.chainOf[to.edge]; val tp = g.along(to.edge, to.t)
+        // How far each junction is, and how it was reached: by a chain, or from the start (-1 at A's end of its chain, -2 at B's).
+        val dist = DoubleArray(g.count) { Double.MAX_VALUE }
+        val via = IntArray(g.count) { NONE }
+        val queue = Heap()
+        fun reach(n: Int, d: Double, by: Int) {
+            if (d < dist[n]) { dist[n] = d; via[n] = by; queue.push(d, n) }
         }
-        val fl = edgeLength[from.edge]
-        reach(edgeA[from.edge], from.t * fl, -1)
-        reach(edgeB[from.edge], (1 - from.t) * fl, -1)
+        reach(g.chainA[fe], fp, FROM_A)
+        reach(g.chainB[fe], g.chainLength[fe] - fp, FROM_B)
 
-        val tl = edgeLength[to.edge]
-        var best = if (from.edge == to.edge) abs(from.t - to.t) * fl else Double.MAX_VALUE
-        var bestEnd = -1 // -1: straight along the shared edge
-        while (queue.isNotEmpty()) {
-            val (d, n) = queue.poll()!!
+        val tl = g.chainLength[te]
+        var best = if (fe == te) abs(fp - tp) else Double.MAX_VALUE
+        var bestEnd = -1 // -1: straight along the shared chain
+        var bestAtA = false
+        while (queue.size > 0) {
+            val d = queue.minKey
+            val n = queue.pop()
             if (d > dist[n]) continue
             if (d >= best) break
-            if (n == edgeA[to.edge] && d + to.t * tl < best) { best = d + to.t * tl; bestEnd = n }
-            if (n == edgeB[to.edge] && d + (1 - to.t) * tl < best) { best = d + (1 - to.t) * tl; bestEnd = n }
-            for (k in nodeEdges[n]) {
-                val m = if (edgeA[k] == n) edgeB[k] else edgeA[k]
-                reach(m, d + edgeLength[k], n)
-            }
+            if (n == g.chainA[te] && d + tp < best) { best = d + tp; bestEnd = n; bestAtA = true }
+            if (n == g.chainB[te] && d + (tl - tp) < best) { best = d + (tl - tp); bestEnd = n; bestAtA = false }
+            for (k in g.chains[n]) reach(if (g.chainA[k] == n) g.chainB[k] else g.chainA[k], d + g.chainLength[k], k)
         }
         if (best == Double.MAX_VALUE) return null
+
         val nodes = ArrayList<Int>()
-        var n = bestEnd
-        while (n >= 0) { nodes += n; n = prev[n] }
-        nodes.reverse()
+        if (bestEnd < 0) {
+            nodes += g.between(from.edge, fp, to.edge, tp)
+        } else {
+            // Back from the last junction to the first, then forwards.
+            val chains = ArrayList<Int>()
+            var n = bestEnd
+            while (via[n] >= 0) { chains += via[n]; n = if (g.chainA[via[n]] == n) g.chainB[via[n]] else g.chainA[via[n]] }
+            nodes += g.toEnd(from.edge, atA = via[n] == FROM_A)
+            for (k in chains.asReversed()) {
+                val forward = g.chainA[k] == n
+                val chain = g.chainNodes[k]
+                for (i in 1 until chain.size) nodes += chain[if (forward) i else chain.size - 1 - i]
+                n = if (forward) g.chainB[k] else g.chainA[k]
+            }
+            nodes += g.toEnd(to.edge, atA = bestAtA).asReversed().drop(1)
+        }
         return listOf(from.point) + nodes.map { proj.inverse(PagePoint(xs[it], ys[it])) } + to.point
     }
 
@@ -268,6 +286,126 @@ class TrailNetwork(lines: List<List<LatLon>>) {
         const val JOIN_METERS = 10.0
         private const val CELL = 50.0
         private const val EPS = 1e-9
+        // How a junction was reached, when not by a chain: not yet, or from the start at its chain's A or B end.
+        private const val NONE = -3
+        private const val FROM_A = -1
+        private const val FROM_B = -2
+    }
+}
+
+/**
+ * A network's junctions (nodes with other than two edges: ends and forks), and the chains of
+ * edges between them, each searched as one edge of its whole length. A loop with no junction
+ * on it gets one, where it starts.
+ */
+private class Junctions(xs: List<Double>, ys: List<Double>, edgeA: IntArray, edgeB: IntArray, edgeLength: DoubleArray, nodeEdges: Array<IntArray>) {
+    /** The network node each junction is. */
+    private val node: IntArray
+    val count: Int get() = node.size
+    /** Each chain's ends (junctions), length, and network nodes from its A end to its B end. */
+    val chainA: IntArray
+    val chainB: IntArray
+    val chainLength: DoubleArray
+    val chainNodes: Array<IntArray>
+    /** Each junction's chains. */
+    val chains: Array<IntArray>
+    /** Each network edge's chain, where it is in it (it joins nodes [index] and [index] + 1), and whether it runs the chain's way. */
+    val chainOf = IntArray(edgeA.size)
+    private val index = IntArray(edgeA.size)
+    private val forward = BooleanArray(edgeA.size)
+    /** How far along its chain each edge starts. */
+    private val offset = DoubleArray(edgeA.size)
+    private val edgeLength = edgeLength
+
+    init {
+        val junction = IntArray(xs.size) { -1 }
+        val nodes = ArrayList<Int>()
+        fun junctionAt(n: Int): Int {
+            if (junction[n] < 0) { junction[n] = nodes.size; nodes += n }
+            return junction[n]
+        }
+        val isJunction = BooleanArray(xs.size) { nodeEdges[it].size != 2 }
+        val done = BooleanArray(edgeA.size)
+        val a = ArrayList<Int>(); val b = ArrayList<Int>(); val length = ArrayList<Double>(); val chainNodes = ArrayList<IntArray>()
+        // Along the chain from junction [start] by edge [first], to the next junction.
+        fun walk(start: Int, first: Int) {
+            val id = a.size
+            val walked = arrayListOf(start)
+            var n = start; var e = first; var d = 0.0
+            while (true) {
+                done[e] = true
+                chainOf[e] = id; index[e] = walked.size - 1; forward[e] = edgeA[e] == n; offset[e] = d
+                d += edgeLength[e]
+                n = if (edgeA[e] == n) edgeB[e] else edgeA[e]
+                walked += n
+                if (isJunction[n] || n == start) break
+                e = nodeEdges[n].first { it != e }
+            }
+            a += junctionAt(start); b += junctionAt(n); length += d; chainNodes += walked.toIntArray()
+        }
+        for (n in xs.indices) if (isJunction[n]) for (e in nodeEdges[n]) if (!done[e]) walk(n, e)
+        for (e in edgeA.indices) if (!done[e]) { isJunction[edgeA[e]] = true; walk(edgeA[e], e) }
+        node = nodes.toIntArray()
+        chainA = a.toIntArray(); chainB = b.toIntArray(); chainLength = length.toDoubleArray()
+        this.chainNodes = chainNodes.toTypedArray()
+        val lists = Array(node.size) { ArrayList<Int>(3) }
+        for (k in chainA.indices) {
+            lists[chainA[k]] += k
+            if (chainB[k] != chainA[k]) lists[chainB[k]] += k
+        }
+        chains = Array(node.size) { lists[it].toIntArray() }
+    }
+
+    /** How far along its chain the place [t] of the way along [edge] is. */
+    fun along(edge: Int, t: Double) = offset[edge] + (if (forward[edge]) t else 1 - t) * edgeLength[edge]
+
+    /** The network nodes from a place on [edge] to its chain's A end (if [atA]) or B end, in that order. */
+    fun toEnd(edge: Int, atA: Boolean): List<Int> {
+        val chain = chainNodes[chainOf[edge]]
+        val i = index[edge]
+        return if (atA) (i downTo 0).map { chain[it] } else (i + 1 until chain.size).map { chain[it] }
+    }
+
+    /** The network nodes passed going along one chain from [fromAlong] (on [fromEdge]) to [toAlong] (on [toEdge]). */
+    fun between(fromEdge: Int, fromAlong: Double, toEdge: Int, toAlong: Double): List<Int> {
+        val chain = chainNodes[chainOf[fromEdge]]
+        val i = index[fromEdge]; val j = index[toEdge]
+        return if (fromAlong <= toAlong) (i + 1..j).map { chain[it] } else (i downTo j + 1).map { chain[it] }
+    }
+}
+
+/** A queue of nodes by distance, lowest first, without boxing each entry. */
+private class Heap {
+    private var keys = DoubleArray(64)
+    private var values = IntArray(64)
+    var size = 0
+        private set
+    val minKey: Double get() = keys[0]
+
+    fun push(key: Double, value: Int) {
+        if (size == keys.size) { keys = keys.copyOf(size * 2); values = values.copyOf(size * 2) }
+        var i = size++
+        while (i > 0) {
+            val parent = (i - 1) / 2
+            if (keys[parent] <= key) break
+            keys[i] = keys[parent]; values[i] = values[parent]; i = parent
+        }
+        keys[i] = key; values[i] = value
+    }
+
+    fun pop(): Int {
+        val top = values[0]
+        val key = keys[--size]; val value = values[size]
+        var i = 0
+        while (true) {
+            var c = 2 * i + 1
+            if (c >= size) break
+            if (c + 1 < size && keys[c + 1] < keys[c]) c++
+            if (keys[c] >= key) break
+            keys[i] = keys[c]; values[i] = values[c]; i = c
+        }
+        keys[i] = key; values[i] = value
+        return top
     }
 }
 
@@ -275,14 +413,20 @@ class TrailNetwork(lines: List<List<LatLon>>) {
  * A measured route: along trails where it can be, straight where there's no trail.
  * [legEnds] is how many of [pieces] there are by the end of each leg.
  */
-class TrailRoute(val pieces: List<Piece>, legEnds: List<Int>) {
-    class Piece(val points: List<LatLon>, val onTrail: Boolean)
+class TrailRoute(val pieces: List<Piece>, val legEnds: List<Int>) {
+    class Piece(val points: List<LatLon>, val onTrail: Boolean) {
+        /** Measured once, as a piece can be in many routes (the ways compared when adding a Stop). */
+        val length: Double = Geodesy.pathLength(points)
+    }
 
-    val length: Double = pieces.sumOf { Geodesy.pathLength(it.points) }
-    val offTrail: Double = pieces.filter { !it.onTrail }.sumOf { Geodesy.pathLength(it.points) }
+    val length: Double = pieces.sumOf { it.length }
+    val offTrail: Double = pieces.filter { !it.onTrail }.sumOf { it.length }
 
     /** How far along the route each point it goes through is. */
-    val stops: List<Double> = listOf(0.0) + legEnds.map { n -> pieces.take(n).sumOf { Geodesy.pathLength(it.points) } }
+    val stops: List<Double> = run {
+        val upTo = pieces.runningFold(0.0) { d, p -> d + p.length }
+        listOf(0.0) + legEnds.map { upTo[it] }
+    }
 
     /** The whole route as one line. */
     val points: List<LatLon>
