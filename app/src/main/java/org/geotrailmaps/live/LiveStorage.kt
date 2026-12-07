@@ -21,17 +21,38 @@ private fun partsToJson(parts: List<RoutePart>) = JSONArray().apply {
 
 private fun partsFromJson(a: JSONArray) = a.map { i -> getJSONObject(i).let { RoutePart(pointsFromJson(it.getJSONArray("points")), it.getBoolean("onTrail")) } }
 
+private fun stopsToJson(stops: List<RouteStop>) = JSONArray().apply {
+    stops.forEach { put(JSONObject().put("at", JSONArray(listOf(it.at.lat, it.at.lon))).put("id", it.id).putOpt("name", it.name)) }
+}
+
+private fun stopsFromJson(a: JSONArray) = a.map { i ->
+    getJSONObject(i).let { o ->
+        val at = o.getJSONArray("at")
+        RouteStop(LatLon(at.getDouble(0), at.getDouble(1)), o.getInt("id"), if (o.has("name")) o.getString("name") else null)
+    }
+}
+
+private fun shapesToJson(shapes: Map<LegKey, Shape>) = JSONArray().apply {
+    for ((k, s) in shapes) put(JSONObject().put("from", k.from).put("to", k.to).put("segments", JSONArray().apply { s.forEach { put(pointsToJson(it)) } }))
+}
+
+private fun shapesFromJson(a: JSONArray): Map<LegKey, Shape> = a.map { i ->
+    getJSONObject(i).let { o -> LegKey(o.getInt("from"), o.getInt("to")) to o.getJSONArray("segments").map { j -> pointsFromJson(getJSONArray(j)) } }
+}.toMap()
+
 internal fun routeToJson(id: String, route: LiveRoute): String =
-    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", pointsToJson(route.stops))
+    JSONObject().put("id", id).put("parts", partsToJson(route.parts)).put("stops", stopsToJson(route.stops))
         .put("stopsAlong", JSONArray().apply { route.stopsAlong.forEach { put(it ?: JSONObject.NULL) } })
-        .put("follow", route.follow.name).toString()
+        .put("follow", route.follow.name).put("shapes", shapesToJson(route.shapes)).put("ids", route.ids).toString()
 
 internal fun routeFromJson(text: String): Pair<String, LiveRoute> = JSONObject(text).let { o ->
     o.getString("id") to LiveRoute(
         partsFromJson(o.getJSONArray("parts")),
-        pointsFromJson(o.getJSONArray("stops")),
+        stopsFromJson(o.getJSONArray("stops")),
         o.getJSONArray("stopsAlong").map { if (isNull(it)) null else getDouble(it) },
         Follow.valueOf(o.getString("follow")),
+        shapesFromJson(o.getJSONArray("shapes")),
+        o.getInt("ids"),
     )
 }
 

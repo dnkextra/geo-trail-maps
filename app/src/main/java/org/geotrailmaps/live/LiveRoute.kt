@@ -17,8 +17,8 @@ data class CheckedPosition(val at: LatLon, val accuracy: Double?, val time: Long
 /** Part of a route: along a trail, or straight where there's none. Parts that don't meet have a gap between them. */
 data class RoutePart(val points: List<LatLon>, val onTrail: Boolean)
 
-/** How a Live Route finds a new way: along trails, in straight lines, or (for a Line or Track) keeping its own shape between Stops. */
-enum class Follow { TRAILS, LINES, SHAPE }
+/** How a Live Route finds a new way where a leg has no shape of its own (see [LiveRoute.shapes]): along trails, or in straight lines. */
+enum class Follow { TRAILS, LINES }
 
 /**
  * A route being navigated: the way from where it was last found, through each Stop still to be
@@ -29,9 +29,13 @@ enum class Follow { TRAILS, LINES, SHAPE }
  */
 data class LiveRoute(
     val parts: List<RoutePart>,
-    val stops: List<LatLon>,
+    val stops: List<RouteStop>,
     val stopsAlong: List<Double?>,
     val follow: Follow,
+    /** The legs that keep a Line's or Track's shape, as in [RoutePlan.shapes]. */
+    val shapes: Map<LegKey, Shape> = emptyMap(),
+    /** How many ids have been given to Stops, as in [RoutePlan.ids]. */
+    val ids: Int = stops.size,
 ) {
     /** Outside the constructor, so they're worked out once and aren't compared. */
     val line: RouteLine
@@ -59,23 +63,28 @@ data class LiveRoute(
     /** On a straight part, how far someone can go before anything can happen: half the way to its edge. Null elsewhere. */
     fun freeAhead(along: Double): Double? = offTrail.firstOrNull { along in it }?.let { (it.endInclusive - along) * OFF_TRAIL_SLOPE / 2 }
 
-    /** The parts from [from] along the route to its end. */
-    fun partsFrom(from: Double): List<RoutePart> =
+    /** The parts from [from] along the route to [to] (its end, unless given). */
+    fun partsFrom(from: Double, to: Double = line.length): List<RoutePart> =
         parts.indices.mapNotNull { i ->
             val range = ranges[i]
             when {
-                range.endInclusive <= from -> null
-                range.start >= from -> parts[i]
-                else -> RouteLine(parts[i].points).let { l -> parts[i].copy(points = l.part(from - range.start, l.length)) }
+                range.endInclusive <= from || range.start >= to -> null
+                range.start >= from && range.endInclusive <= to -> parts[i]
+                else -> RouteLine(parts[i].points).let { l ->
+                    parts[i].copy(points = l.part(maxOf(0.0, from - range.start), minOf(l.length, to - range.start)))
+                }
             }
         }
+
+    /** The Stops not reached yet, from [next], with the shapes of their legs. */
+    fun ahead(next: Int) = RoutePlan(stops.drop(next), shapes, ids)
 }
 
 fun TrailRoute.parts(): List<RoutePart> = pieces.filter { it.points.size >= 2 }.map { RoutePart(it.points, it.onTrail) }
 
-/** A Live Route along this route through [stops], which it starts at, or (if [fromMe]) goes to from where someone is. */
-fun TrailRoute.toLiveRoute(stops: List<LatLon>, fromMe: Boolean, follow: Follow) =
-    LiveRoute(parts(), stops, if (fromMe) this.stops.drop(1) else this.stops, follow)
+/** A Live Route along this route through [plan]'s Stops, which it starts at, or (if [fromMe]) goes to from where someone is. */
+fun TrailRoute.toLiveRoute(plan: RoutePlan, fromMe: Boolean, follow: Follow) =
+    LiveRoute(parts(), plan.stops, if (fromMe) stops.drop(1) else stops, follow, plan.shapes, plan.ids)
 
 /** The way through [points], along [trails] if there are any, or straight. */
 fun wayThrough(points: List<LatLon>, trails: TrailNetwork?): TrailRoute = trails?.route(points) ?: straightRoute(points)
@@ -123,7 +132,7 @@ data class LiveProgress(
         val to = route.stops.getOrNull(next) ?: return 0.0 to false
         val me = last
         if (!off || me == null) return route.line.length - along to false
-        return Geodesy.distance(me.at, to) + route.line.length - (route.stopsAlong[next] ?: route.line.length) to true
+        return Geodesy.distance(me.at, to.at) + route.line.length - (route.stopsAlong[next] ?: route.line.length) to true
     }
 }
 
@@ -159,7 +168,7 @@ private fun step(route: LiveRoute, s: LiveProgress, p: CheckedPosition, margin: 
         .minByOrNull { abs(it.along - s.along) }
     // The Stop itself first: reaching it is what the route is for. Not where the route passes
     // it long before getting there, such as the start of a loop that ends where it starts.
-    val atStop = Geodesy.distance(p.at, stop) <= maxOf(minOf(margin, NEAR_M), error)
+    val atStop = Geodesy.distance(p.at, stop.at) <= maxOf(minOf(margin, NEAR_M), error)
     if (atStop && (here == null || stopAlong - here.along <= reach + NEAR_M)) {
         happened(if (s.next == route.stops.lastIndex) LiveEvent.ARRIVED else LiveEvent.REACHED_STOP, s.next)
         return s.copy(along = maxOf(s.along, route.stopsAlong[s.next] ?: s.along), next = s.next + 1, off = false, left = false, leavingSince = null)
@@ -210,31 +219,30 @@ fun LiveRoute.rerouted(way: List<RoutePart>, progress: LiveProgress, margin: Dou
         LiveProgress(next = progress.next, off = false, last = progress.last)
 }
 
-/** Stops [ahead] in place of those after the last one reached, along [way] (from where someone is, through them). */
-fun LiveRoute.withStops(ahead: List<LatLon>, way: TrailRoute, progress: LiveProgress): Pair<LiveRoute, LiveProgress> {
+/** [ahead]'s Stops in place of those after the last one reached, along [way] (from where someone is, through them). */
+fun LiveRoute.withStops(ahead: RoutePlan, way: TrailRoute, progress: LiveProgress): Pair<LiveRoute, LiveProgress> {
     val done = stops.take(progress.next)
     return copy(
         parts = way.parts(),
-        stops = done + ahead,
+        stops = done + ahead.stops,
         stopsAlong = done.map { null } + way.stops.drop(1),
+        shapes = ahead.shapes,
+        ids = ahead.ids,
     ) to LiveProgress(next = progress.next, off = false, last = progress.last)
 }
 
-/** A Line or Track keeps its shape: a Stop is just taken off it. */
-fun LiveRoute.withoutStop(i: Int) = copy(stops = stops.filterIndexed { j, _ -> j != i }, stopsAlong = stopsAlong.filterIndexed { j, _ -> j != i })
-
-/** The three buzzes: two short ones for good news or going on to something, three long ones for the opposite, and one longer one for arriving. */
+/** The three buzzes: one for a Stop, two short ones for arriving or good news, three long ones for leaving or bad news. */
 enum class Buzz(val label: String, val meaning: String) {
-    ON("Two short buzzes", "You reached a stop, you're at a place with a proximity alert, or GPS is back"),
+    STOP("One buzz", "You reached a stop"),
+    ON("Two short buzzes", "You reached the end of the route, you're at a place with a proximity alert, or GPS is back"),
     OFF("Three long buzzes", "You left the route and there's a new way from where you are, you left a place with a proximity alert, or GPS was lost"),
-    ARRIVED("One long buzz", "You reached the end of the route"),
 }
 
 /** The buzz for what happened in a batch of Positions, if any. Leaving the route buzzes once the new way is found. */
 fun liveBuzz(events: List<LiveEventAt>): Buzz? =
     when {
-        events.any { it.event == LiveEvent.ARRIVED } -> Buzz.ARRIVED
-        events.any { it.event == LiveEvent.REACHED_STOP } -> Buzz.ON
+        events.any { it.event == LiveEvent.ARRIVED } -> Buzz.ON
+        events.any { it.event == LiveEvent.REACHED_STOP } -> Buzz.STOP
         else -> null
     }
 
