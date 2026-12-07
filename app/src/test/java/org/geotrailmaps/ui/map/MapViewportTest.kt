@@ -166,4 +166,17 @@ class MapViewportTest {
             assertTrue("at $angle", v.shows(350f, 150f) && v.shows(450f, 250f) && v.shows(350f, 250f) && v.shows(450f, 150f))
         }
     }
+
+    @Test
+    fun headingUpRevealNearTheLongEdgeStaysInViewWhenTurned() {
+        // Wider than tall: a box clear of the right edge would swing off the bottom on a quarter turn.
+        val v = MapViewport(1000f, 1000f).apply { onSizeChanged(IntSize(1000, 600)) }
+        v.centerOn(PagePoint(500.0, 500.0), 1f)
+        v.headingUp = true
+        v.reveal(820f, 480f, 870f, 530f)
+        for (angle in listOf(0f, 90f, 180f, 270f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(820f, 480f) && v.shows(870f, 530f) && v.shows(820f, 530f) && v.shows(870f, 480f))
+        }
+    }
 }

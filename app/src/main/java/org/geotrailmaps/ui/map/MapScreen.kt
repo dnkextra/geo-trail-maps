@@ -492,6 +492,14 @@ private fun MapContent(
         if (from != 0f) northUp[0] = scope.launch { animate(from, 0f) { v, _ -> viewport.rotation = v } }
     }
 
+    /** Panning or turning by hand: leaves compass mode, if on, with the map left as turned. */
+    fun leaveCompassByHand() {
+        if (!compass) return
+        northUp[0]?.cancel()
+        compass = false
+        showMessage("Compass mode off")
+    }
+
     fun enterCompass() {
         northUp[0]?.cancel()
         compass = true
@@ -883,7 +891,11 @@ private fun MapContent(
         // in collect, so the map turns to the heading as soon as a pause ends, without waiting
         // for the heading to change.
         snapshotFlow {
-            heading.takeUnless { !compass || adding != null || routing || addingTrails || pressed != null || radius != null }
+            // (Routing is read from its state here: the local [routing] would be the value
+            // when this effect started.)
+            heading.takeUnless {
+                !compass || adding != null || (navigationPanelOpen && panelLine == null) || addingTrails || pressed != null || radius != null
+            }
         }.collect { h ->
             if (h == null) return@collect
             // Turn the map so the heading points up, whatever the map's own north.
@@ -996,17 +1008,14 @@ private fun MapContent(
             // compass button turns it back to north up).
             onUserMove = {
                 following = false
-                if (compass) {
-                    northUp[0]?.cancel()
-                    compass = false
-                    showMessage("Compass mode off")
-                }
+                leaveCompassByHand()
             },
             rotateGestures = proj != null,
             following = following,
             onUserRotate = {
+                // Also stops a turn back to north up that's under way.
                 northUp[0]?.cancel()
-                compass = false
+                leaveCompassByHand()
             },
             onTap = { pos ->
                 if (searching) return@MapView closeSearch()

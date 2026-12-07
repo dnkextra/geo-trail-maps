@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -250,7 +251,8 @@ class MapViewport(
      * the width and height, changing the view no more than that takes: zooms out if it's too
      * big (never in), then moves just far enough. Nothing happens if it's already there, or
      * if it's too big to show at all. On a turned map, what's kept clear is the rectangle's
-     * upright bounding box on screen; with [headingUp], the circle round it, for any angle.
+     * upright bounding box on screen; with [headingUp], the circle round it, kept close enough
+     * to the pivot that it stays clear at any angle.
      */
     fun reveal(minX: Float, minY: Float, maxX: Float, maxY: Float) {
         if (size == IntSize.Zero) return
@@ -261,14 +263,23 @@ class MapViewport(
         // The 0.8 above leaves at least this much room on each side.
         val padX = size.width * 0.1f
         val padY = visibleHeight * 0.1f
-        val corners = if (headingUp) {
+        if (headingUp) {
+            // The map turns about the pivot, so the circle round the rectangle stays clear at
+            // any angle only if it lies within the padded circle about the pivot: move it just
+            // far enough towards the pivot (on screen, then as a shift of the unturned view).
             val c = viewToScreen(toScreen(PagePoint((minX + maxX) / 2.0, (minY + maxY) / 2.0)))
             val r = hypot(maxX - minX, maxY - minY) / 2 * scale
-            listOf(c - Offset(r, r), c + Offset(r, r))
-        } else {
-            listOf(minX to minY, maxX to minY, minX to maxY, maxX to maxY)
-                .map { (x, y) -> viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble()))) }
+            val reach = (min(size.width.toFloat(), visibleHeight) * 0.4f - r).coerceAtLeast(0f)
+            val away = c - pivot
+            val d = away.getDistance()
+            if (d > reach) {
+                offset += rotateBy(away * ((reach - d) / d), -rotation)
+                fitted = false
+            }
+            return
         }
+        val corners = listOf(minX to minY, maxX to minY, minX to maxY, maxX to maxY)
+            .map { (x, y) -> viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble()))) }
         val dx = shiftInto(corners.minOf { it.x }, corners.maxOf { it.x }, padX, size.width - padX)
         val dy = shiftInto(corners.minOf { it.y }, corners.maxOf { it.y }, insetTop + padY, size.height - insetBottom - padY)
         if (dx != 0f || dy != 0f) {
@@ -311,6 +322,15 @@ class RenderedRegion(val bitmap: Bitmap, val left: Float, val top: Float, val sc
  */
 private const val ROTATE_START_DEGREES = 15f
 private const val ROTATE_START_SLOPS = 1.5f
+
+/**
+ * Where the pressed fingers are, on average. Unlike [calculateCentroid], it counts a finger that
+ * has only just gone down (where a two-finger tap is, when neither finger moved before lifting).
+ */
+private fun PointerEvent.pressedCentroid(): Offset {
+    val pressed = changes.filter { it.pressed }
+    return pressed.fold(Offset.Zero) { sum, c -> sum + c.position } / pressed.size.coerceAtLeast(1).toFloat()
+}
 
 /** A map turned by hand to within this of north goes the rest of the way when the fingers lift. */
 private const val SNAP_TO_NORTH_DEGREES = 7f
@@ -371,6 +391,11 @@ fun MapView(
     val currentDoubleTapZoom by rememberUpdatedState(doubleTapZoom)
     /** Zooms happen about [at], or about the middle of the screen while following, so you stay centred. */
     fun zoomFocus(at: Offset) = if (currentFollowing) viewport.pivot else at
+    /**
+     * A double tap and drag is zooming. Its drag cancels the second tap, which the tap detector
+     * then reports as a tap at the first one: ignored, so the zoom doesn't also tap the map.
+     */
+    var quickZooming by remember { mutableStateOf(false) }
 
     Canvas(
         modifier
@@ -378,7 +403,7 @@ fun MapView(
             .pointerInput(viewport, doubleTapZoom, longPress) {
                 // Callers get positions in view coordinates, whatever the rotation.
                 detectTapGestures(
-                    onTap = { currentOnTap(viewport.screenToView(it)) },
+                    onTap = { if (!quickZooming) currentOnTap(viewport.screenToView(it)) },
                     onDoubleTap = if (doubleTapZoom) { pos -> viewport.zoomBy(2f, viewport.screenToView(zoomFocus(pos))) } else null,
                     onLongPress = if (longPress) { pos -> currentOnLongPress?.invoke(viewport.screenToView(pos)) } else null,
                 )
@@ -392,6 +417,10 @@ fun MapView(
                 var lastTapAt = Offset.Zero
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // The event in which a second finger turned a would-be quick zoom into a
+                    // two-finger gesture, carried into the loop below.
+                    var handoff: PointerEvent? = null
+                    quickZooming = false
                     settle?.cancel()
                     velocity.resetTracking()
 
@@ -407,11 +436,20 @@ fun MapView(
                         val perDoubling = QUICK_ZOOM_DOUBLING.dp.toPx()
                         do {
                             val event = awaitPointerEvent()
-                            // A second finger: this isn't a quick zoom, and the rest of it is ignored.
-                            if (event.changes.count { it.pressed } > 1) break
+                            if (event.changes.count { it.pressed } > 1) {
+                                // A second finger before the drag: a pinch, twist or two-finger
+                                // tap after all, handled below (its down consumed, as there, so
+                                // it isn't a tap). After the drag, the rest is ignored.
+                                if (!dragging) {
+                                    handoff = event
+                                    event.changes.forEach { if (it.changedToDown()) it.consume() }
+                                }
+                                break
+                            }
                             val c = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!dragging && abs(c.position.y - down.position.y) > viewConfiguration.touchSlop) {
                                 dragging = true
+                                quickZooming = true
                                 lastY = c.position.y
                             }
                             if (dragging) {
@@ -421,17 +459,25 @@ fun MapView(
                                 event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
-                        return@awaitEachGesture
+                        if (handoff == null) return@awaitEachGesture
                     }
 
                     var moving = false
                     var reportedMove = false
                     var multiTouch = false
-                    var maxFingers = 1
-                    var lastCentroid = down.position
+                    var maxFingers = handoff?.changes?.count { it.pressed } ?: 1
+                    // Where each finger went down, and whether any has since moved past the touch
+                    // slop (then it isn't a two-finger tap, even if the map didn't move).
+                    val startAt = mutableMapOf(down.id to down.position)
+                    handoff?.changes?.forEach { startAt.getOrPut(it.id) { it.position } }
+                    var fingerMoved = false
+                    var lastCentroid = handoff?.pressedCentroid() ?: down.position
                     var upTime = down.uptimeMillis
                     var totalPan = Offset.Zero
+                    // Of [totalPan], what has moved the map.
+                    var appliedPan = Offset.Zero
                     var totalZoom = 1f
+                    var zooming = false
                     // Turning: decided once per gesture. A twist past both the angle and the slop
                     // before the pinch passes its own starts it (and zooming carries on alongside);
                     // a pinch first rules it out until every finger is up, so zooming never turns
@@ -453,7 +499,11 @@ fun MapView(
                             // tap or long press on the map.
                             event.changes.forEach { if (it.changedToDown()) it.consume() }
                         }
-                        if (fingers > 1) lastCentroid = event.calculateCentroid(useCurrent = true)
+                        if (fingers > 1) lastCentroid = event.pressedCentroid()
+                        event.changes.forEach {
+                            // Lifting counts too: a finger can pass the slop on its way up.
+                            if ((it.position - startAt.getOrPut(it.id) { it.position }).getDistance() > viewConfiguration.touchSlop) fingerMoved = true
+                        }
                         upTime = event.changes.maxOf { it.uptimeMillis }
                         val zoom = event.calculateZoom()
                         var pan = if (pinned) Offset.Zero else event.calculatePan()
@@ -465,6 +515,10 @@ fun MapView(
                             if (currentFollowing && totalPan.getDistance() <= viewConfiguration.touchSlop * 3) {
                                 pinned = true
                                 pan = Offset.Zero
+                                // Following had you in the middle when the gesture began: undo the
+                                // drift panned so far, so you're there for the pinch or twist.
+                                viewport.panBy(rotateBy(-appliedPan, -viewport.rotation))
+                                appliedPan = Offset.Zero
                             }
                         }
                         if (!rotating && !noRotating && fingers > 1) {
@@ -482,16 +536,17 @@ fun MapView(
                                 abs(1 - twistZoom) * radius > viewConfiguration.touchSlop -> noRotating = true
                             }
                         }
-                        if (!moving) {
+                        // A pinch pins the middle while following even if a small drift has already
+                        // started the map moving.
+                        if (!zooming) {
                             totalZoom *= zoom
-                            val zoomMotion = abs(1 - totalZoom) * event.calculateCentroidSize(useCurrent = false)
-                            if (zoomMotion > viewConfiguration.touchSlop) {
+                            if (abs(1 - totalZoom) * event.calculateCentroidSize(useCurrent = false) > viewConfiguration.touchSlop) {
+                                zooming = true
                                 moving = true
                                 pinIfFollowing()
-                            } else if (totalPan.getDistance() > viewConfiguration.touchSlop) {
-                                moving = true
                             }
                         }
+                        if (!moving && totalPan.getDistance() > viewConfiguration.touchSlop) moving = true
                         // Only a real pan counts as moving away (zooming or turning keeps following on).
                         if (moving && !reportedMove && totalPan.getDistance() > viewConfiguration.touchSlop * 3) {
                             reportedMove = true
@@ -503,6 +558,7 @@ fun MapView(
                             if (rotating && rotationChange != 0f) viewport.turn(rotationChange, focus)
                             if (zoom != 1f) viewport.zoomBy(zoom, viewport.screenToView(focus))
                             viewport.panBy(rotateBy(pan, -viewport.rotation))
+                            appliedPan += pan
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                         event.changes.singleOrNull()?.let { velocity.addPosition(it.uptimeMillis, it.position) }
@@ -517,7 +573,7 @@ fun MapView(
                     }
                     when {
                         // Two-finger tap: zoom out.
-                        !moving && maxFingers == 2 && quick ->
+                        !moving && !fingerMoved && maxFingers == 2 && quick ->
                             viewport.zoomBy(0.5f, viewport.screenToView(zoomFocus(lastCentroid)))
                         // Turned by hand to near north: the rest of the way (never in compass
                         // mode, which a twist has ended).
