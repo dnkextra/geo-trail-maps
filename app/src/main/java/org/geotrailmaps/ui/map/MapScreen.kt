@@ -23,7 +23,6 @@ import org.geotrailmaps.live.status
 import org.geotrailmaps.live.toLiveRoute
 import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
-import kotlin.math.abs
 import kotlin.math.atan2
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -134,6 +133,7 @@ import org.geotrailmaps.data.exportedByDefault
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -163,6 +163,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -308,8 +309,16 @@ private fun MapContent(
     val usableFix = !stale && location?.let { it.hasAccuracy() && it.accuracy <= MAX_ACCURACY_M } == true
 
     var following by remember { mutableStateOf(false) }
-    /** Heading-up: the map turns so the direction you face is at the top. */
+    /**
+     * Heading-up: the map turns so the direction you face is at the top. Panning or turning
+     * by hand ends it, leaving the map as turned. Searching, zooming to things and the tools
+     * only stop [following]: the map keeps turning, about the middle of the screen. It holds
+     * still, without leaving compass mode, while something is being placed or tapped out on
+     * the map (see the heading effect).
+     */
     var compass by remember { mutableStateOf(false) }
+    /** The turn back to north up, cancelled if anything else turns the map meanwhile. */
+    val northUp = remember { arrayOfNulls<Job>(1) }
     /** The bottom panel shows the search box (results float above it). */
     var searching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -512,10 +521,26 @@ private fun MapContent(
 
     val recordingControls = rememberRecordingControls(showMessage = { text, duration -> showMessage(text, duration) }, onRequestLocationPermission = onRequestLocationPermission)
 
+    /** Leaves compass mode, if on, and turns the map back to north up (from a twist too). */
     fun exitCompass() {
         compass = false
+        northUp[0]?.cancel()
         val from = viewport.rotation
-        if (from != 0f) scope.launch { animate(from, 0f) { v, _ -> viewport.rotation = v } }
+        if (from != 0f) northUp[0] = scope.launch { animate(from, 0f) { v, _ -> viewport.rotation = v } }
+    }
+
+    /** Panning or turning by hand: leaves compass mode, if on, with the map left as turned. */
+    fun leaveCompassByHand() {
+        // Also stops a turn back to north up that's under way.
+        northUp[0]?.cancel()
+        if (!compass) return
+        compass = false
+        showMessage("Compass mode off")
+    }
+
+    fun enterCompass() {
+        northUp[0]?.cancel()
+        compass = true
     }
 
     /**
@@ -532,10 +557,12 @@ private fun MapContent(
         return true
     }
 
-    /** The map stops moving by itself: no following, no compass. */
-    fun stopAutoMove() {
+    /**
+     * The map stops moving to follow you. Compass mode stays on: it pauses by itself while
+     * placing or tapping out points (see the heading effect).
+     */
+    fun stopFollowing() {
         following = false
-        if (compass) exitCompass()
     }
 
     /** Highlights feature [id] and opens it in the editor sheet. */
@@ -640,11 +667,11 @@ private fun MapContent(
         pressed = null
     }
 
-    /** Opening + or Navigate: the map stops moving by itself, and nothing else stays open. */
+    /** Opening + or Navigate: the map stops following you, and nothing else stays open. */
     fun startTool() {
         closeTools()
         selectedId = null
-        stopAutoMove()
+        stopFollowing()
     }
 
     /** Saves the tapped points as a line or area and opens it in the editor. */
@@ -735,7 +762,7 @@ private fun MapContent(
         // A track that has just started has no points to show yet.
         val list = features.filter { it.points.isNotEmpty() }
         if (list.isEmpty()) return
-        stopAutoMove()
+        stopFollowing()
         val shapes = list.map { g.shape(it) }
         viewport.showRect(shapes.minOf { it.minX }, shapes.minOf { it.minY }, shapes.maxOf { it.maxX }, shapes.maxOf { it.maxY })
     }
@@ -753,7 +780,7 @@ private fun MapContent(
         adding = null
         pressed = null
         searching = false
-        stopAutoMove()
+        stopFollowing()
         trailMode = TrailMode.DRAW
         draft = TrailDraft()
         addingTrails = true
@@ -802,7 +829,7 @@ private fun MapContent(
 
     fun goTo(p: LatLon) {
         closeSearch()
-        stopAutoMove()
+        stopFollowing()
         searchPoint = p
         viewport.showPoint(geo!!.toPage(p))
         if (!entry.offMap && !geo.contains(p)) showMessage("That point is outside this map.")
@@ -822,8 +849,9 @@ private fun MapContent(
             }
             myLatLon == null -> showMessage("Waiting for GPS…")
             // Following would pull the crosshair or the points being tapped away on every fix.
-            adding != null || routing || addingTrails -> viewport.centerOn(geo.toPage(myLatLon))
-            // Taps cycle: follow (north up) -> compass (heading up) -> follow (north up).
+            adding != null || routing || addingTrails || addingLiveStop -> viewport.centerOn(geo.toPage(myLatLon))
+            // Taps cycle: follow (north up) -> compass (heading up) -> follow (north up). In
+            // compass mode after panning away, a tap follows you again.
             !following -> {
                 following = true
                 viewport.centerOn(geo.toPage(myLatLon))
@@ -832,7 +860,7 @@ private fun MapContent(
                 if (heading == null) {
                     showMessage("This phone has no compass, so the map can't turn with you.")
                 } else {
-                    compass = true
+                    enterCompass()
                     showMessage("Compass mode: the map turns as you turn. Tap the compass for north up.")
                 }
                 viewport.centerOn(geo.toPage(myLatLon))
@@ -846,8 +874,8 @@ private fun MapContent(
         selectedId = null
         // Its panel is a tool like any other: the Live Route's sheet goes away.
         showLive = false
-        // Following or compass mode would pull the spot away on the next fix or turn.
-        stopAutoMove()
+        // Following would pull the spot away on the next fix (compass mode pauses while it's shown).
+        stopFollowing()
         // The controls come back for its actions; keep the spot from ending up under them.
         if (chromeHidden) {
             chromeHidden = false
@@ -962,10 +990,22 @@ private fun MapContent(
     }
     // The heading is read here rather than as a key: it changes many times a second, and as a
     // key every change would recompose the whole screen.
+    SideEffect { viewport.headingUp = compass }
     LaunchedEffect(compass, myLatLon) {
         if (!compass || proj == null || myLatLon == null) return@LaunchedEffect
-        snapshotFlow { heading }.collect { h ->
-            if (h == null || adding != null || routing || addingTrails) return@collect
+        // Holds still while something is aimed at, tapped out or placed clear of a panel on the
+        // map, so it doesn't turn away under the finger, crosshair or panel. Read in the flow
+        // rather than as keys, for the same reason as the heading; and in the flow, not just
+        // in collect, so the map turns to the heading as soon as a pause ends, without waiting
+        // for the heading to change.
+        snapshotFlow {
+            // (Routing is read from its state here: the local [routing] would be the value
+            // when this effect started.)
+            heading.takeUnless {
+                !compass || adding != null || navigationPanelOpen || addingTrails || addingLiveStop || pressed != null || radius != null
+            }
+        }.collect { h ->
+            if (h == null) return@collect
             // Turn the map so the heading points up, whatever the map's own north.
             val a = proj.toScreen(myLatLon)
             val b = proj.toScreen(Geodesy.destination(myLatLon, h.toDouble(), 50.0))
@@ -1001,7 +1041,7 @@ private fun MapContent(
         // Not from the Alerts list: it covers the map, and the point may not be on this one.
         if (showAlerts) return@LaunchedEffect
         val g = geo ?: return@LaunchedEffect
-        stopAutoMove()
+        stopFollowing()
         viewport.centerOn(g.toPage(at))
         // In portrait the editor covers about the lower half: the point goes in the upper part.
         if (viewport.size.height > viewport.size.width) viewport.panBy(rotateBy(Offset(0f, -viewport.size.height * 0.2f), -viewport.rotation))
@@ -1096,13 +1136,15 @@ private fun MapContent(
                     if (canPress) onLongClick(label = "Mark the centre of the map") { press(geo!!.toLatLon(viewport.center)); true }
                 },
             doubleTapZoom = !tapping && !addingTrails,
+            // Panning or turning by hand ends compass mode; the map stays as turned (the
+            // compass button turns it back to north up).
             onUserMove = {
                 following = false
-                if (compass) {
-                    exitCompass()
-                    showMessage("Compass mode off")
-                }
+                leaveCompassByHand()
             },
+            rotateGestures = proj != null,
+            following = following,
+            onUserRotate = { leaveCompassByHand() },
             onTap = { pos ->
                 if (searching) return@MapView closeSearch()
                 if (placing) return@MapView
@@ -1250,8 +1292,9 @@ private fun MapContent(
                 if (navigationPanelOpen && !addingTrails) drawStops(shownPlan.stops, 0, proj, viewport, highlight = draggedStop)
                 searchPoint?.let { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
-                if (placing) drawCrosshair(viewport.toScreen(viewport.center))
-                pressed?.let { drawCrosshair(proj.toScreen(it)) }
+                // Upright on a turned map, like the pins.
+                if (placing) viewport.toScreen(viewport.center).let { c -> rotate(-viewport.rotation, c) { drawCrosshair(c) } }
+                pressed?.let { proj.toScreen(it).let { c -> rotate(-viewport.rotation, c) { drawCrosshair(c) } } }
             }
         }
 
@@ -1266,7 +1309,8 @@ private fun MapContent(
                 MapTopOverlay(
                     basemap = basemapSource,
                     showCredit = showCredit,
-                    northAngle = if ((compass || abs(viewport.rotation) > 0.5f) && proj != null) {
+                    // Whenever the map isn't north up (in compass mode, or turned by hand).
+                    northAngle = if ((compass || viewport.rotation != 0f) && proj != null) {
                         val c = geo.toLatLon(viewport.center)
                         screenAngle(proj, viewport, c, Geodesy.destination(c, 0.0, 100.0))
                     } else null,
@@ -2159,7 +2203,8 @@ private fun LocateButton(compass: Boolean, following: Boolean, onClick: () -> Un
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.semantics {
             stateDescription = when {
-                compass -> "Compass mode"
+                compass && following -> "Compass mode"
+                compass -> "Compass mode, not following"
                 following -> "Following"
                 else -> "Not following"
             }
@@ -2172,11 +2217,15 @@ private fun LocateButton(compass: Boolean, following: Boolean, onClick: () -> Un
                 else -> Icons.Filled.GpsNotFixed
             },
             when {
-                compass -> "Compass mode. Tap for north up."
+                compass && following -> "Compass mode. Tap for north up."
+                // While a tool is open a tap only centres on you, so not "follow".
+                compass -> "Compass mode. Tap for your location."
                 following -> "Following you. Tap for compass mode."
                 else -> "My location"
             },
-            tint = if (following || compass) MapStyle.locationDot else MaterialTheme.colorScheme.onSurface,
+            // Coloured while it follows you; in compass mode after panning away, the compass
+            // icon shows uncoloured, like the plain one.
+            tint = if (following) MapStyle.locationDot else MaterialTheme.colorScheme.onSurface,
         )
     }
 }

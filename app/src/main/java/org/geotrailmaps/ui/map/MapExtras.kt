@@ -229,7 +229,7 @@ fun RecordingChip(state: TrackRecorder.State, units: Units) {
     }
 }
 
-/** Shown while the map is rotated: points north; tap to go back to north-up. */
+/** Shown while the map isn't north up (compass mode, or turned by hand): points north; tap to go back to north up. */
 @Composable
 fun CompassButton(northAngle: Float, onClick: () -> Unit, modifier: Modifier = Modifier) {
     SmallFloatingActionButton(
@@ -238,6 +238,6 @@ fun CompassButton(northAngle: Float, onClick: () -> Unit, modifier: Modifier = M
         shape = CircleShape,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Icon(Icons.Filled.Navigation, "Compass mode on. Tap for north up.", Modifier.rotate(northAngle + 90f), tint = Color(0xFFD32F2F))
+        Icon(Icons.Filled.Navigation, "Compass. Tap for north up.", Modifier.rotate(northAngle + 90f), tint = Color(0xFFD32F2F))
     }
 }

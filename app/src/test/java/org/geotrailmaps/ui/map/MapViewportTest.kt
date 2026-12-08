@@ -11,8 +11,9 @@ class MapViewportTest {
     /** A 1000 x 1000 page on a 1000 x 1000 screen: scale 1 shows all of it. */
     private fun viewport() = MapViewport(1000f, 1000f).apply { onSizeChanged(IntSize(1000, 1000)) }
 
+    /** On screen, the map's rotation included. */
     private fun MapViewport.shows(x: Float, y: Float): Boolean {
-        val s = toScreen(PagePoint(x.toDouble(), y.toDouble()))
+        val s = viewToScreen(toScreen(PagePoint(x.toDouble(), y.toDouble())))
         return s.x in 0f..size.width.toFloat() && s.y in 0f..size.height.toFloat()
     }
 
@@ -81,5 +82,101 @@ class MapViewportTest {
         val v = MapViewport(1000f, 1000f, freeReach = 50_000f).apply { onSizeChanged(IntSize(1000, 1000)) }
         v.zoomBy(0.0001f, Offset(500f, 500f))
         assertEquals(0.01f, v.scale, 1e-6f) // 100,000 points across 1000 pixels
+    }
+
+    @Test
+    fun turningKeepsWhatIsUnderTheFocusInPlace() {
+        val v = viewport()
+        v.centerOn(PagePoint(500.0, 500.0), 2f)
+        val focus = Offset(700f, 300f)
+        val under = v.toPage(v.screenToView(focus))
+        v.turn(30f, focus)
+        assertEquals(30f, v.rotation, 1e-4f)
+        val after = v.toPage(v.screenToView(focus))
+        assertEquals(under.x, after.x, 1e-3)
+        assertEquals(under.y, after.y, 1e-3)
+    }
+
+    @Test
+    fun turningWrapsAroundToMinus180To180() {
+        val v = viewport()
+        v.turn(170f)
+        v.turn(20f)
+        assertEquals(-170f, v.rotation, 1e-4f)
+    }
+
+    @Test
+    fun fitShowsTheWholeTurnedPage() {
+        val v = viewport()
+        v.turn(45f)
+        v.fit()
+        // The corners touch the screen's edges: just inside them shows.
+        assertTrue(v.shows(1f, 1f) && v.shows(999f, 1f) && v.shows(1f, 999f) && v.shows(999f, 999f))
+        assertEquals(1f / Math.sqrt(2.0).toFloat(), v.scale, 1e-3f) // the diagonal fits across
+    }
+
+    @Test
+    fun showRectFitsTheTurnedRect() {
+        val v = viewport()
+        v.turn(90f)
+        v.showRect(100f, 450f, 900f, 550f) // wide, so tall once turned a quarter
+        assertTrue(v.shows(100f, 450f) && v.shows(900f, 550f))
+        assertEquals(1f, v.scale, 1e-3f) // 800 tall in 1000, with the 0.8 margin
+    }
+
+    @Test
+    fun revealMovesAlongTheScreenOnATurnedMap() {
+        val v = viewport()
+        v.centerOn(PagePoint(200.0, 200.0), 4f)
+        v.turn(60f)
+        v.reveal(350f, 150f, 450f, 250f)
+        assertEquals(4f, v.scale, 0f)
+        assertTrue(v.shows(350f, 150f) && v.shows(450f, 250f) && v.shows(350f, 250f) && v.shows(450f, 150f))
+    }
+
+    @Test
+    fun revealLeavesATurnedViewAloneWhenTheRectIsAlreadyVisible() {
+        val v = viewport()
+        v.centerOn(PagePoint(500.0, 500.0), 2f)
+        v.turn(-30f)
+        val offset = v.offset
+        v.reveal(450f, 450f, 550f, 550f)
+        assertEquals(offset, v.offset)
+    }
+
+    @Test
+    fun headingUpFramingStaysInViewAtAnyAngle() {
+        val v = viewport()
+        v.headingUp = true
+        v.showRect(100f, 450f, 900f, 550f)
+        for (angle in listOf(0f, 30f, 45f, 90f, 135f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(100f, 450f) && v.shows(900f, 550f) && v.shows(100f, 550f) && v.shows(900f, 450f))
+        }
+    }
+
+    @Test
+    fun headingUpRevealLeavesRoomToTurn() {
+        val v = viewport()
+        v.centerOn(PagePoint(200.0, 200.0), 4f)
+        v.headingUp = true
+        v.reveal(350f, 150f, 450f, 250f)
+        for (angle in listOf(0f, 45f, 90f, 180f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(350f, 150f) && v.shows(450f, 250f) && v.shows(350f, 250f) && v.shows(450f, 150f))
+        }
+    }
+
+    @Test
+    fun headingUpRevealNearTheLongEdgeStaysInViewWhenTurned() {
+        // Wider than tall: a box clear of the right edge would swing off the bottom on a quarter turn.
+        val v = MapViewport(1000f, 1000f).apply { onSizeChanged(IntSize(1000, 600)) }
+        v.centerOn(PagePoint(500.0, 500.0), 1f)
+        v.headingUp = true
+        v.reveal(820f, 480f, 870f, 530f)
+        for (angle in listOf(0f, 90f, 180f, 270f)) {
+            v.turn(angle - v.rotation)
+            assertTrue("at $angle", v.shows(820f, 480f) && v.shows(870f, 530f) && v.shows(820f, 530f) && v.shows(870f, 480f))
+        }
     }
 }
