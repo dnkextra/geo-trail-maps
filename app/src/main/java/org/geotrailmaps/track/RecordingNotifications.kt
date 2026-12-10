@@ -21,12 +21,21 @@ import org.geotrailmaps.data.Units
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.status
 
-internal const val RECORDING_CHANNEL = "recording"
+/** A new id, as Android keeps a channel's importance once made: "recording" was Low. */
+internal const val RECORDING_CHANNEL = "running"
 
-/** The channel of the ongoing and paused notifications; quiet, since they're updated as you move. */
+/**
+ * The channel of the ongoing and paused notifications. Default importance, so they're with the
+ * notifications that matter, not tucked under Silent, and a recording or route left running isn't
+ * forgotten. No sound unless the user gives it one, as they're updated as you move.
+ */
 internal fun Context.gpsChannel() {
-    getSystemService(NotificationManager::class.java).createNotificationChannel(
-        NotificationChannel(RECORDING_CHANNEL, "Recording, navigation and proximity alerts", NotificationManager.IMPORTANCE_LOW),
+    val notifications = getSystemService(NotificationManager::class.java)
+    // Only while it's there: each delete also cancels the app's snoozed notifications.
+    if (notifications.getNotificationChannel("recording") != null) notifications.deleteNotificationChannel("recording")
+    notifications.createNotificationChannel(
+        NotificationChannel(RECORDING_CHANNEL, "Recording, navigation and proximity alerts", NotificationManager.IMPORTANCE_DEFAULT)
+            .apply { setSound(null, null) },
     )
 }
 
@@ -74,6 +83,8 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
         .setContentText(text)
         .setContentIntent(openAppIntent())
         .setOngoing(ongoing)
+        // It's updated every few seconds: if the user gives the channel a sound or vibration, only when first shown.
+        .setOnlyAlertOnce(true)
         // The ongoing notification (and its buttons) shows at once, not up to 10 s later.
         .apply { if (ongoing) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
         .apply {
