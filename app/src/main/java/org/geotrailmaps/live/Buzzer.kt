@@ -15,9 +15,10 @@ import kotlin.math.sin
 
 /** Each buzz's timings (ms off, on, off, on…) and how strong each is (0–255, where the phone can vary it). */
 private fun Buzz.pattern(): Pair<List<Long>, List<Int>> = when (this) {
-    Buzz.STOP -> listOf(0L, 400) to listOf(0, 255)
-    Buzz.ON -> listOf(0L, 180, 140, 180) to listOf(0, 220, 0, 220)
-    Buzz.OFF -> listOf(0L, 600, 250, 600, 250, 600) to listOf(0, 255, 0, 255, 0, 255)
+    Buzz.NOTE -> listOf(0L, 400) to listOf(0, 255)
+    Buzz.ALERT -> listOf(0L, 180, 140, 180) to listOf(0, 220, 0, 220)
+    Buzz.CHECK -> listOf(0L, 600, 250, 600, 250, 600) to listOf(0, 255, 0, 255, 0, 255)
+    Buzz.ARRIVED -> listOf(0L, 180, 140, 180, 200, 900) to listOf(0, 220, 0, 220, 0, 255)
 }
 
 /**
@@ -45,12 +46,13 @@ private fun Context.soundsAllowed() =
     getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL &&
         getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
 
-/** Hz: high enough for a phone's speaker, with Off lower than On and Stop between. */
+/** Hz: high enough for a phone's speaker, with Check lowest and Arrived highest. */
 private val Buzz.pitch: Double
     get() = when (this) {
-        Buzz.OFF -> 600.0
-        Buzz.ON -> 1_200.0
-        Buzz.STOP -> 900.0
+        Buzz.CHECK -> 600.0
+        Buzz.NOTE -> 900.0
+        Buzz.ALERT -> 1_200.0
+        Buzz.ARRIVED -> 1_500.0
     }
 
 /** Plays the sounds as one clip, for the same reason the buzzes are one vibration. */

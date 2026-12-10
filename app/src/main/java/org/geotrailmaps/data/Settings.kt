@@ -106,6 +106,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("routeNoticeShown", false)
         set(value) = prefs.edit { putBoolean("routeNoticeShown", value) }
 
+    /** How many times starting navigation has listed the buzzes (it stops after a few). */
+    var buzzLegendShown: Int
+        get() = prefs.getInt("buzzLegendShown", 0)
+        set(value) = prefs.edit { putInt("buzzLegendShown", value) }
+
     private val _reopenLastMap = MutableStateFlow(prefs.getBoolean("reopenLastMap", true))
     /** Whether the app starts on the map left open last time, when you're on or near it. */
     val reopenLastMap: StateFlow<Boolean> = _reopenLastMap

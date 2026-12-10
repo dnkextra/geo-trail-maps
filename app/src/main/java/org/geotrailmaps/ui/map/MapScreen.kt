@@ -102,10 +102,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -743,7 +747,16 @@ private fun MapContent(
         closeTools()
         LiveChecks.start(route, myLatLon.takeIf { usableFix })
         if (!locationOn) showMessage("Navigating. Device location is off: turn it on to follow the route.", SnackbarDuration.Long)
-        else showMessage("Navigating. Three buzzes: a new way from where you are. One: you've reached a stop. Two: you've arrived.", SnackbarDuration.Long)
+        // The buzzes only for the first few starts, or until Got it: after that it's in the way of starting off.
+        else if (settings.buzzLegendShown < BUZZ_LEGEND_TIMES) scope.launch {
+            settings.buzzLegendShown += 1
+            val gotIt = replaceMessage(
+                "Navigating. One buzz: keep going. Two short: look at your phone. Three long: check the map. Two short, one long: arrived.",
+                "Got it",
+                SnackbarDuration.Long,
+            )
+            if (gotIt) settings.buzzLegendShown = BUZZ_LEGEND_TIMES
+        }
     }
 
     /** Starts navigating [route]; asks first if there's a Live Route already. */
@@ -1366,7 +1379,7 @@ private fun MapContent(
                 // then adds nothing and the panel sits right on top of the keyboard.
                 .then(if (searching || holdForKeyboard) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier),
         ) {
-            SnackbarHost(snackbar, Modifier.windowInsetsPadding(horizontalSafeArea))
+            SnackbarHost(snackbar, Modifier.windowInsetsPadding(horizontalSafeArea)) { SwipeableSnackbar(it) }
             if (searching && geo != null) {
                 SearchResults(
                     query = searchQuery,
@@ -2611,3 +2624,11 @@ private const val ROUTE_START_M = 10.0
 
 /** Height of the bottom panel's content in every mode (toolbar, adding, navigate, search). */
 private val PANEL_HEIGHT = 112.dp
+
+/** How many times starting navigation lists the buzzes, unless Got it is tapped sooner. */
+private const val BUZZ_LEGEND_TIMES = 3
+
+/** A message that a swipe either way dismisses, so it needn't be waited out. */
+@Composable
+private fun SwipeableSnackbar(data: SnackbarData) =
+    SwipeToDismissBox(rememberSwipeToDismissBoxState(), backgroundContent = {}, onDismiss = { data.dismiss() }) { Snackbar(data) }

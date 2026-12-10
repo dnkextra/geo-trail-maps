@@ -423,7 +423,7 @@ object LiveChecks {
             setRoute(now.copy(route = route, progress = progress.copy(last = now.progress.last)))
             addRecent(listOf(RecentEvent(clockTime(me), text, me.at, live.id)))
             LiveNotifications.route(app, text)
-            if (!now.muted && !starting) buzz(listOf(Buzz.OFF))
+            if (!now.muted && !starting) buzz(listOf(Buzz.CHECK))
         }
     }
 
@@ -655,7 +655,7 @@ object LiveChecks {
         gps = gps.reported(now, canBuzz = live != null && !live.muted)
         addRecent(listOf(RecentEvent(System.currentTimeMillis(), "GPS lost", lastUsable?.at, live?.id)))
         if (live != null) LiveNotifications.route(app, "Can't tell if you're on the route") else LiveNotifications.gpsLost(app)
-        if (gps.buzzedAt == now) buzz(listOf(Buzz.OFF))
+        if (gps.buzzedAt == now) buzz(listOf(Buzz.CHECK))
         return true
     }
 
@@ -682,8 +682,8 @@ object LiveChecks {
         val alertEvents = fired.map { (p, f, side) -> RecentEvent(clockTime(p), side.text(f), p.at) }
         if (routeEvents.isNotEmpty() || alertEvents.isNotEmpty()) addRecent((routeEvents + alertEvents).sortedByDescending { it.time })
         for ((_, f, side) in fired) LiveNotifications.alert(app, f.id + side, side.text(f))
-        // The route's first. However many Alerts fired, one buzz, for the last.
-        val alertBuzz = fired.lastOrNull()?.let { (_, _, side) -> if (side == Side.INSIDE) Buzz.ON else Buzz.OFF }
+        // The route's first. However many Alerts fired, one buzz: arriving and leaving alike, as the notification says which.
+        val alertBuzz = Buzz.ALERT.takeIf { fired.isNotEmpty() }
         buzz(listOfNotNull(routeBuzz.takeIf { _live.value?.muted != true }, alertBuzz))
         // Arrived: GPS isn't needed for it any more. After the buzz, so its sound isn't cut off.
         if (wasNavigating && !navigating) GpsService.update(app)
@@ -714,7 +714,7 @@ object LiveChecks {
             if (news == null) LiveNotifications.route(app, "GPS is back")
         }
         // Leaving the route buzzes once the new way is found.
-        return (news ?: Buzz.ON.takeIf { back }) to events.filter { it.event != LiveEvent.LEFT_ROUTE }.map { it.toRecent(live) }
+        return (news ?: Buzz.NOTE.takeIf { back }) to events.filter { it.event != LiveEvent.LEFT_ROUTE }.map { it.toRecent(live) }
     }
 
     private fun LiveEventAt.text(route: LiveRoute) = when (event) {
