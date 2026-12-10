@@ -82,7 +82,8 @@ object TrackRecorder {
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var altitudeRef: Double? = null
     /** When recording last started or resumed, on the clock Positions use ([SystemClock.elapsedRealtime]). */
-    private var recordingSince = 0L
+    var recordingSince = 0L
+        private set
     private var recovered = false
     /**
      * After a resume, or continuing a saved track: the next fix starts a new segment unless

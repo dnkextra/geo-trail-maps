@@ -154,6 +154,8 @@ class RecordingActionReceiver : BroadcastReceiver() {
                     PAUSE -> TrackRecorder.pause(app)
                     PAUSE_ROUTE -> LiveChecks.pause()
                     ALERTS_OFF -> LiveChecks.setAlertsWhen(AlertsWhen.OFF)
+                    STILL_PAUSE -> StillReminder.pause(app)
+                    STILL_CONTINUE -> StillReminder.keepGoing(app)
                     STOP -> {
                         val stopped = TrackRecorder.stop(app)
                         val text = if (stopped is TrackRecorder.Stopped.Saved) "${stopped.message} It's in Tracks." else stopped?.message
@@ -171,6 +173,8 @@ class RecordingActionReceiver : BroadcastReceiver() {
         const val PAUSE_ROUTE = "org.geotrailmaps.PAUSE_ROUTE"
         const val STOP = "org.geotrailmaps.STOP_TRACK"
         const val ALERTS_OFF = "org.geotrailmaps.ALERTS_OFF"
+        const val STILL_PAUSE = "org.geotrailmaps.STILL_PAUSE"
+        const val STILL_CONTINUE = "org.geotrailmaps.STILL_CONTINUE"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     }
 }

@@ -52,6 +52,8 @@ import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.render.PdfWorker
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.GpsService
+import org.geotrailmaps.track.RecordingActionReceiver
+import org.geotrailmaps.track.StillReminder
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.MapListScreen
 import org.geotrailmaps.ui.SettingsScreen
@@ -104,7 +106,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == STOP_NAVIGATING) LiveChecks.stopAsked.value = LiveChecks.live.value != null
+        if (intent?.action == STOP_NAVIGATING || intent?.action == STOP_ROUTE || intent?.action == STOP_ALL) LiveChecks.stopAsked.value = LiveChecks.live.value != null
+        // Stop in the reminder opens the app to ask: it's answered there.
+        if (intent?.action == STOP_ROUTE || intent?.action == STOP_ALL) StillReminder.cancel(this)
+        // Stop in the reminder while recording and navigating: the recording stops as from its own notification.
+        if (intent?.action == STOP_ALL) sendBroadcast(Intent(this, RecordingActionReceiver::class.java).setAction(RecordingActionReceiver.STOP))
         if (intent?.action == RESUME_TRACK || intent?.action == RESUME_ROUTE) LiveChecks.resumeAsked.value = intent.action
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
@@ -119,6 +125,10 @@ class MainActivity : ComponentActivity() {
         const val STOP_NAVIGATING = "org.geotrailmaps.STOP_NAVIGATING"
         const val RESUME_TRACK = "org.geotrailmaps.RESUME_TRACK"
         const val RESUME_ROUTE = "org.geotrailmaps.RESUME_ROUTE"
+        /** From the still-moving reminder: asks about stopping the Live Route. */
+        const val STOP_ROUTE = "org.geotrailmaps.STOP_ROUTE"
+        /** The same, and stops the recording. */
+        const val STOP_ALL = "org.geotrailmaps.STOP_ALL"
     }
 }
 

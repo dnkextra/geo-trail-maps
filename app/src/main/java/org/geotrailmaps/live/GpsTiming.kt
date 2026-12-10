@@ -6,11 +6,29 @@ import org.geotrailmaps.geo.LatLon
 /** Where someone has been staying, give or take GPS jitter, and since when. */
 data class Staying(val at: LatLon, val since: Long)
 
-fun Staying?.next(p: CheckedPosition): Staying = when {
+/** [radius]: how far, or the accuracy if worse, counts as having moved. */
+fun Staying?.next(p: CheckedPosition, radius: Double = STAYING_M): Staying = when {
     this == null -> Staying(p.at, p.time)
-    Geodesy.distance(at, p.at) > maxOf(STAYING_M, p.accuracy ?: 0.0) -> Staying(p.at, p.time)
+    Geodesy.distance(at, p.at) > maxOf(radius, p.accuracy ?: 0.0) -> Staying(p.at, p.time)
     else -> this
 }
+
+/** A recording or Live Route that's running: [key] tells it from others, and [stillSince] is when it last moved, or started if later. */
+data class StillItem(val key: String, val stillSince: Long)
+
+/** Those to remind about: still for [STILL_REMIND_MS], and not put off ([until] says until when, or 0). */
+fun stillDue(items: List<StillItem>, until: (String) -> Long, now: Long): List<StillItem> =
+    items.filter { now - it.stillSince >= STILL_REMIND_MS && until(it.key) <= now }
+
+/** When one could next be due, if none moves, or null if none can. */
+fun nextStillCheck(items: List<StillItem>, until: (String) -> Long, now: Long): Long? =
+    items.map { maxOf(it.stillSince + STILL_REMIND_MS, until(it.key)) }.filter { it > now }.minOrNull()
+
+/** Further than GPS drifts while still, even indoors. */
+const val STILL_REMIND_M = 150.0
+const val STILL_REMIND_MS = 60 * 60_000L
+/** Continue was pressed: not again for the same recording or route for this long. */
+const val STILL_CONTINUE_MS = 12 * 60 * 60_000L
 
 /**
  * How long GPS can be off before the next check, or null to keep it on.

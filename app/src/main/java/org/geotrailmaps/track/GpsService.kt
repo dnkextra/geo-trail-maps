@@ -68,6 +68,7 @@ class GpsService : Service(), LocationListener {
     /** What it's running for has changed: checks straight away, whatever slow check was planned. */
     private fun refresh() {
         notifications.notify(NOTIFICATION_ID, ongoingNotification())
+        checkStill()
         if (!gpsOn) return turnOn(scheduled = false)
         // No longer just a scheduled check, so not limited to its time.
         scheduledCheck = false
@@ -239,10 +240,13 @@ class GpsService : Service(), LocationListener {
 
     override fun onLocationChanged(locations: List<Location>) {
         for (l in locations) TrackRecorder.onLocation(l, (application as App).settings.trackAccuracy.value.maxMeters)
-        LiveChecks.onPositions(locations.map {
+        val positions = locations.map {
             CheckedPosition(LatLon(it.latitude, it.longitude), if (it.hasAccuracy()) it.accuracy.toDouble() else null, it.elapsedRealtimeMillis)
-        })
+        }
+        LiveChecks.onPositions(positions)
+        StillReminder.onPositions(positions)
         if (!needed()) return update(this) // e.g. the last Alert has fired
+        checkStill()
         if (gpsOn) planGps()
         val now = SystemClock.elapsedRealtime()
         if (now - lastNotified > 15_000) {
@@ -251,8 +255,27 @@ class GpsService : Service(), LocationListener {
         }
     }
 
+    private var stillAlarmAt: Long? = null
+    private val stillAlarmIntent by lazy {
+        PendingIntent.getBroadcast(this, 1, Intent(this, GpsAlarmReceiver::class.java).setAction(STILL_ALARM), PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /**
+     * Asks whether what's running is still wanted, if it's time to. Its own alarm, as positions
+     * may not come: GPS can be lost indoors, which is where one is most likely forgotten.
+     */
+    private fun checkStill() {
+        val at = StillReminder.check(this)
+        if (at == stillAlarmAt) return
+        stillAlarmAt = at
+        if (at == null) alarms.cancel(stillAlarmIntent)
+        else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, stillAlarmIntent)
+    }
+
     override fun onDestroy() {
         if (running === this) running = null
+        alarms.cancel(stillAlarmIntent)
+        StillReminder.cancel(this)
         handler.removeCallbacks(flushFallback)
         TrackRecorder.flushPending.value = false
         locationManager.removeUpdates(this)
@@ -302,10 +325,22 @@ class GpsService : Service(), LocationListener {
         internal fun onAlarm() {
             running?.onAlarm()
         }
+
+        internal const val STILL_ALARM = "org.geotrailmaps.STILL_ALARM"
+
+        internal fun onStillAlarm() {
+            running?.let { it.stillAlarmAt = null; it.checkStill() }
+        }
+
+        /** Continue was pressed in the reminder. */
+        internal fun stillChanged() {
+            running?.checkStill()
+        }
     }
 }
 
 /** The service's alarm went off. If the service has stopped since, there's nothing to do. */
 class GpsAlarmReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = GpsService.onAlarm()
+    override fun onReceive(context: Context, intent: Intent) =
+        if (intent.action == GpsService.STILL_ALARM) GpsService.onStillAlarm() else GpsService.onAlarm()
 }

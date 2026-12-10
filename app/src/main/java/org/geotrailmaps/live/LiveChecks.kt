@@ -86,7 +86,8 @@ object LiveChecks {
     private val recentFile get() = File(app.filesDir, "recent-events.json")
     private var progressSavedAt = 0L
     /** When the Live Route started or was last resumed, on the clock Positions use: older ones, held in a batch, aren't for it. */
-    private var startedAt = 0L
+    var startedAt = 0L
+        private set
 
     private var lastUsable: CheckedPosition? = null
     private var staying: Staying? = null

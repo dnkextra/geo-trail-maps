@@ -93,6 +93,7 @@ The buzzes say what to do when you feel one, with the phone in a pocket: nothing
     2. Stop recording and Stop navigating, if there's room.
     3. **Alerts off**, but only if there's room. Otherwise you turn Alerts off in the app.
   A paused track or route has its own notification, with Resume and Stop. Resume opens the app, which resumes it at once, on whichever screen opens.
+- **Still recording or navigating?** After an hour within 150 m of one spot while a track records or a route is followed (not paused, not arrived), a notification on its own high-importance channel asks "Still recording?" (or navigating, or both), with **Pause**, **Stop** and **Continue**. Stop works as in the ongoing notification: a route's opens the app to ask. It's asked once each time you stop somewhere: swiped away, it isn't asked again until you've moved and stopped again. After Continue, not for that track or route for 12 hours. It has its own alarm, as GPS may be lost indoors, where one is most likely forgotten. Nothing is paused or stopped without asking; an arrived route needs no GPS, so isn't asked about.
 
 ## GPS and battery
 

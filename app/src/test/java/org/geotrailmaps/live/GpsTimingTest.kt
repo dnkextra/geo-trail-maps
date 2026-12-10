@@ -96,4 +96,29 @@ class GpsTimingTest {
         val muted = GpsWatch().turnedOn(0).reported(5 * minute, canBuzz = false).usable(6 * minute)
         assertFalse(muted.buzzDue(time))
     }
+
+    @Test
+    fun stillRemindersAfterAnHourUnlessPutOff() {
+        val track = StillItem("track:a", stillSince = 0)
+        val route = StillItem("route:b", stillSince = 30 * minute)
+        val none = { _: String -> 0L }
+        assertTrue(stillDue(listOf(track, route), none, 59 * minute).isEmpty())
+        assertEquals(listOf(track), stillDue(listOf(track, route), none, 60 * minute))
+        assertEquals(listOf(track, route), stillDue(listOf(track, route), none, 90 * minute))
+        val continued = { key: String -> if (key == track.key) 12 * 60 * minute else 0L }
+        assertEquals(listOf(route), stillDue(listOf(track, route), continued, 90 * minute))
+        assertEquals(listOf(track, route), stillDue(listOf(track, route), continued, 12 * 60 * minute))
+    }
+
+    @Test
+    fun nextStillCheckIsTheSoonestThatCouldBeDue() {
+        val track = StillItem("track:a", stillSince = 0)
+        val route = StillItem("route:b", stillSince = 30 * minute)
+        val none = { _: String -> 0L }
+        assertEquals(60 * minute, nextStillCheck(listOf(track, route), none, 10 * minute))
+        assertEquals("the track's already due", 90 * minute, nextStillCheck(listOf(track, route), none, 70 * minute))
+        assertNull(nextStillCheck(listOf(track, route), none, 90 * minute))
+        assertNull(nextStillCheck(emptyList(), none, 0))
+        assertEquals("put off", 12 * 60 * minute, nextStillCheck(listOf(track), { 12 * 60 * minute }, 70 * minute))
+    }
 }
