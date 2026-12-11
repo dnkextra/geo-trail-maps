@@ -12,6 +12,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Slider
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.text.format.DateUtils
+import org.geotrailmaps.data.FolderBackup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -97,6 +101,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
     val units by settings.units.collectAsState()
     val trackAccuracy by settings.trackAccuracy.collectAsState()
     val reopenLastMap by settings.reopenLastMap.collectAsState()
+    val googleBackup by settings.googleBackup.collectAsState()
     val defaultBasemap by settings.defaultBasemap.collectAsState()
     val basemaps by settings.basemaps.collectAsState()
     val customBasemaps by settings.customBasemaps.collectAsState()
@@ -252,6 +257,14 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                 )
             }
 
+            SectionTitle("Backup")
+            BackupSetting { scope.launch { snackbar.showSnackbar(it) } }
+            SwitchSetting(
+                "Android cloud backup",
+                "Usually to your Google account. Map files aren't included.",
+                googleBackup, settings::setGoogleBackup,
+            )
+
             SectionTitle("About")
             TextSetting(
                 "Maps and background maps",
@@ -265,9 +278,11 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
             TextSetting("Using routes safely", "$ROUTE_NOTICE_TITLE\n\n$ROUTE_NOTICE_TEXT")
             TextSetting(
                 "Your data",
-                "Maps, tracks and features are stored on this phone. Android's backup may include them, but large maps " +
-                    "can exceed its size limit, so don't rely on it. Before uninstalling or changing phones, use each " +
-                    "map's More menu to export its features and its PDF.",
+                "Maps, tracks and features are stored on this phone. If you turn on Android cloud backup, " +
+                    "Android's backup keeps them, and the raw GPS of tracks newest first while it fits its 25 MB limit. To keep " +
+                    "everything as you go, turn on Back up to a folder. Map files are left out of both (except moving " +
+                    "straight to a new phone): keep the original PDFs. A restored map without its file can have it put " +
+                    "back from My Maps.",
             )
             LinkSetting("Open-source licenses", "License and notices for this app and its components") { showLicenses = true }
             ListItem(
@@ -278,6 +293,39 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
             )
         }
     }
+}
+
+/** Backing up to a folder: turning it on picks the folder, off stops it (what's there stays). */
+@Composable
+private fun BackupSetting(showMessage: (String) -> Unit) {
+    val state by FolderBackup.state.collectAsState()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) try {
+            FolderBackup.start(tree)
+        } catch (e: SecurityException) {
+            showMessage("That folder can't be used for backups. Pick another.")
+        }
+    }
+    val on = state.folder != null
+    val folder = state.folderName ?: "the folder"
+    val text = when {
+        !on -> "Keep a copy of your tracks, points and settings in a folder you pick"
+        state.error != null -> "Couldn't save to $folder. Turn it off and on to pick the folder again."
+        state.lastAt == 0L -> "Saving to $folder"
+        else -> "Saving to $folder · last saved ${backupAge(state.lastAt)}"
+    }
+    ListItem(
+        headlineContent = { Text("Back up to a folder") },
+        supportingContent = { Text(text, color = if (on && state.error != null) MaterialTheme.colorScheme.error else Color.Unspecified) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        modifier = Modifier.toggleable(on, role = Role.Switch) { if (it) pick.launch(null) else FolderBackup.stop() },
+    )
+}
+
+private fun backupAge(at: Long): String {
+    val now = System.currentTimeMillis()
+    return if (now - at < DateUtils.MINUTE_IN_MILLIS) "just now"
+    else DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
 /** A setting showing its current [value]. Tapping it opens its [options], which are given a way to close. */

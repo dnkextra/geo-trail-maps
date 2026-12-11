@@ -186,7 +186,10 @@ object TrackRecorder {
         RawPositions.startSegment()
         // Now and then, not at startup: the library is loaded by now, and this reads every map's features.
         val store = library.value
-        cleanupScope.launch(Dispatchers.IO) { RawPositions.removeUnused(id, store::isStored) }
+        cleanupScope.launch(Dispatchers.IO) {
+            RawPositions.removeUnused(id, store::isStored)
+            RawPositions.compress(id)
+        }
         PausedNotification.cancel(context)
         GpsService.update(context)
         watch(context.applicationContext)
@@ -232,7 +235,7 @@ object TrackRecorder {
             _state.value = s.copy(trackId = newId)
             stored = true
         } else if (g.features.any { it.id == id }) {
-            store.updateGlobal(notify = false) { d -> d.withFeature(id) { it.copy(points = s.points, track = s.trackData()) } }
+            store.updateGlobal(notify = false, backUp = false) { d -> d.withFeature(id) { it.copy(points = s.points, track = s.trackData()) } }
         } else {
             return // not global yet, or deleted (then [watch] stops the recording)
         }
@@ -332,6 +335,7 @@ object TrackRecorder {
             addTrack(track, track.trackId?.takeIf { track.isNew } ?: UUID.randomUUID().toString(), newName)
         }
         track.trackId?.let { RawPositions.rename(it, saved.id) }
+        cleanupScope.launch(Dispatchers.IO) { RawPositions.compress(null) }
         clearLogAfter(job, context, track, saved.id)
         return saved
     }

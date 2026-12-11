@@ -111,6 +111,15 @@ class Settings(context: Context) {
         get() = prefs.getInt("buzzLegendShown", 0)
         set(value) = prefs.edit { putInt("buzzLegendShown", value) }
 
+    private val _googleBackup = MutableStateFlow(prefs.getBoolean(GOOGLE_BACKUP, false))
+    /** Whether Android may back the app up to the user's Google account (see [AppBackupAgent]). Off unless turned on, for privacy. */
+    val googleBackup: StateFlow<Boolean> = _googleBackup
+
+    fun setGoogleBackup(value: Boolean) {
+        prefs.edit { putBoolean(GOOGLE_BACKUP, value) }
+        _googleBackup.value = value
+    }
+
     private val _reopenLastMap = MutableStateFlow(prefs.getBoolean("reopenLastMap", true))
     /** Whether the app starts on the map left open last time, when you're on or near it. */
     val reopenLastMap: StateFlow<Boolean> = _reopenLastMap
@@ -213,3 +222,6 @@ enum class AlertsWhen(val label: String) {
     WHILE_ACTIVE("While recording or navigating"),
     OFF("Off"),
 }
+
+/** In the "settings" preferences: see [Settings.googleBackup]. */
+internal const val GOOGLE_BACKUP = "googleBackup"

@@ -50,6 +50,7 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.location.LocationTracker
 import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.render.PdfWorker
+import org.geotrailmaps.data.FolderBackup
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.track.GpsService
 import org.geotrailmaps.track.RecordingActionReceiver
@@ -78,6 +79,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         if (Process.isIsolated()) return
+        FolderBackup.init(this, lazy { library })
         TrackRecorder.init(this, lazy { library })
         LiveChecks.init(this, lazy { settings }, lazy { library })
     }
@@ -175,6 +177,9 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             }
         }
     }
+    LaunchedEffect(Unit) { FolderBackup.problems.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
+    // Leaving the app backs up what's changed now, rather than after the usual wait.
+    LifecycleStartEffect(Unit) { onStopOrDispose { FolderBackup.soon(0) } }
     LifecycleStartEffect(hasLocationPermission) {
         hasLocationPermission = permissionGranted() // may have been granted in system settings
         if (hasLocationPermission) app.tracker.start()
@@ -273,6 +278,22 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
         savingPdfOf = null
         if (uri != null && id != null) scope.launch {
             snackbar.showSnackbar(if (app.library.exportPdf(id, uri)) "Exported the PDF." else "Couldn't export the PDF.")
+        }
+    }
+
+    /** The map whose missing file is being put back, while the system's file picker is open. */
+    var reattachingTo by rememberSaveable { mutableStateOf<String?>(null) }
+    val reattach = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = reattachingTo
+        reattachingTo = null
+        if (uri != null && id != null) scope.launch {
+            val error = try {
+                app.library.reattach(id, uri)
+                null
+            } catch (e: ImportException) {
+                e.message
+            }
+            snackbar.showSnackbar(error ?: "The map file is back.", withDismissAction = error != null, duration = if (error != null) SnackbarDuration.Long else SnackbarDuration.Short)
         }
     }
 
@@ -381,6 +402,10 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             onSavePdf = { map ->
                 savingPdfOf = map.id
                 savePdf.launch(map.name.replace('/', '_') + ".pdf")
+            },
+            onReattach = { map ->
+                reattachingTo = map.id
+                reattach.launch(arrayOf("application/pdf", "application/octet-stream"))
             },
             onMoveToFolder = app.library::setFolder,
             onSetArchived = app.library::setArchived,

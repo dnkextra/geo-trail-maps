@@ -2,6 +2,10 @@ package org.geotrailmaps.track
 
 import android.content.Context
 import android.location.Location
+import org.geotrailmaps.data.gzip
+import org.geotrailmaps.data.isGzipped
+import org.geotrailmaps.data.readUnzipped
+import org.geotrailmaps.data.writeBytesAtomically
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -44,19 +48,21 @@ object RawPositions {
     fun file(trackId: String): File? = dir?.let { File(it, "$trackId.csv") }
 
     /** Whether [trackId] has any raw Positions. */
-    fun exists(trackId: String): Boolean = file(trackId)?.let { it.isFile && it.length() > HEADER.length + 1 } == true
+    fun exists(trackId: String): Boolean = file(trackId)?.let { it.length() > HEADER.length + 1 || it.isGzipped() } == true
 
     /** Call at each start or resume: the next Position begins a new segment. */
     fun startSegment() {
         newSegment = true
     }
 
+    @Synchronized
     fun append(trackId: String, location: Location, kept: String) {
         val f = file(trackId) ?: return
         runCatching {
             if (openId != trackId) {
                 // First Position for this track since the app started, or since another track:
-                // carry on after the segments already in its file.
+                // carry on after the segments already in its file (unzipped, if it was stopped).
+                if (f.isGzipped()) f.writeBytesAtomically(f.readUnzipped())
                 openId = trackId
                 val tail = tail(f)
                 // A line cut short by the app being killed: end it, so the next starts afresh.
@@ -72,6 +78,18 @@ object RawPositions {
                 f.writeText(HEADER + "\n")
             }
             f.appendText(line(segment, location, kept) + "\n")
+        }
+    }
+
+    /** Gzips stopped tracks' files (see [gzip]), but [recording]'s; one carried on is unzipped as it records. */
+    @Synchronized
+    fun compress(recording: String?) {
+        for (f in dir?.listFiles().orEmpty()) {
+            val id = f.name.removeSuffix(".csv")
+            if (!f.name.endsWith(".csv") || id == recording || f.length() <= HEADER.length + 1 || f.isGzipped()) continue
+            val modified = f.lastModified() // kept: Android's backup takes the newest first
+            runCatching { f.writeBytesAtomically(gzip(f.readBytes())); f.setLastModified(modified) }
+            if (openId == id) openId = null
         }
     }
 

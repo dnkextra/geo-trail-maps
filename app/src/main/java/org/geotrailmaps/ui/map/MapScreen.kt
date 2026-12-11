@@ -948,10 +948,13 @@ private fun MapContent(
                 showMessage("No background map: it's off in Settings. Choose one in Layers to see one here.", SnackbarDuration.Long)
             }
         }
+        if (entry.fileMissing) {
+            showMessage("Map file missing: only your features and the background map show. Put it back from My Maps.", SnackbarDuration.Long)
+        }
     }
-    // An off-map area opens on its area: where it was made, and what's been added since.
+    // An off-map area (or a map whose file is missing) opens on its area, not the blank page around it.
     LaunchedEffect(session) {
-        val area = current.geo?.neatline?.takeIf { entry.offMap && focusFeatureId == null } ?: return@LaunchedEffect
+        val area = current.geo?.neatline?.takeIf { !entry.hasMapFile && focusFeatureId == null } ?: return@LaunchedEffect
         snapshotFlow { viewport.size }.first { it != IntSize.Zero }
         viewport.showRect(area.minOf { it.x }.toFloat(), area.minOf { it.y }.toFloat(), area.maxOf { it.x }.toFloat(), area.maxOf { it.y }.toFloat())
     }
@@ -989,7 +992,7 @@ private fun MapContent(
     LaunchedEffect(session) { session.renderTiles() }
     // Built ahead once the map shows, so finding routes along trails is ready when it's first used.
     LaunchedEffect(session, session.trailLines) {
-        if (!entry.offMap) snapshotFlow { session.base }.first { it != null }
+        if (entry.hasMapFile) snapshotFlow { session.base }.first { it != null }
         session.trailNetwork()
     }
     LaunchedEffect(session) {
@@ -1351,7 +1354,7 @@ private fun MapContent(
                 onInfo = { showInfo = true },
                 menu = {
                     MapMenu(
-                        hasPdf = !entry.offMap,
+                        hasPdf = entry.hasMapFile,
                         canZoomToFeatures = session.shownFeatures.any { it.points.isNotEmpty() },
                         onZoomToFeatures = { following = false; showFeatures(session.shownFeatures) },
                         canExport = session.features.isNotEmpty(),
@@ -1563,7 +1566,7 @@ private fun MapContent(
                             )
                         } else if (addingTrails) {
                             TrailPanel(
-                                canPick = !entry.offMap,
+                                canPick = entry.hasMapFile,
                                 mode = trailMode,
                                 points = draft.drawing.size,
                                 trailNumber = draft.finished.size + 1,
@@ -1734,7 +1737,7 @@ private fun MapContent(
             basemaps = basemaps,
             seeThrough = session.seeThrough,
             // Needs the background drawn under the page, which needs georeferencing.
-            canSeeThrough = geo != null && !entry.offMap,
+            canSeeThrough = geo != null && entry.hasMapFile,
             myLocation = myLatLon,
             units = units,
             format = format,
@@ -2565,6 +2568,7 @@ private fun MapInfoDialog(entry: MapEntry, me: LatLon?, format: CoordinateFormat
     val rows = buildList {
         if (entry.offMap) add("Off-map area" to "No map file: only the background map, around where it was made.")
         else add("File size" to android.text.format.Formatter.formatShortFileSize(context, entry.fileSize))
+        if (entry.fileMissing) add("Map file" to "Missing, for example after restoring a backup. Put it back from the map's menu in My Maps.")
         if (basemap != null) add("Background map" to "${basemap.label} · ${basemap.credit}")
         if (!entry.offMap) add("Page size" to "${entry.pageWidth} × ${entry.pageHeight} pt")
         if (entry.pageCount > 1) add("Pages" to "${entry.pageCount}; only the first is shown")

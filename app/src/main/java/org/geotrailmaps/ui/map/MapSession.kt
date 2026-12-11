@@ -45,8 +45,8 @@ import kotlin.math.sqrt
 
 /** Everything that lives while one map is open: renderer, view state and features. */
 class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
-    /** Null for an off-map area, which has no PDF: only the background map is drawn. */
-    private val renderer = if (entry.offMap) null else library.pdfRenderer(entry.id)
+    /** Null without a PDF (an off-map area, or its file missing): only the background map is drawn. */
+    private val renderer = if (entry.hasMapFile) library.pdfRenderer(entry.id) else null
     private val pageWidth = renderer?.width?.toFloat() ?: entry.pageWidth.toFloat()
     private val pageHeight = renderer?.height?.toFloat() ?: entry.pageHeight.toFloat()
     /** How far the view can go from the page's centre (see [MapViewport.freeReach]); null without georeferencing. */
@@ -186,7 +186,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     private fun changeGlobal(notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> =
-        library.updateGlobal(notify, change).also { global = library.global.value }
+        library.updateGlobal(notify, change = change).also { global = library.global.value }
 
     /** Changes the layer or feature list holding [global] items, or this map's. */
     private fun change(global: Boolean, notify: Boolean = true, change: (MapFeatures) -> MapFeatures) =

@@ -18,7 +18,10 @@
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.GeoTrailMaps"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:backupAgent=".data.AppBackupAgent"
+        android:fullBackupOnly="true">
+        <!-- The agent chooses what fits in Android's backup (it has a 25 MB limit), and leaves out map files. -->
 
         <!-- configChanges: Compose relayouts on rotation, so the open map isn't reloaded.
              adjustResize: with edge-to-edge the window is neither panned nor resized for the

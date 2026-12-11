@@ -19,6 +19,7 @@ import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.MapFeatures
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Settings
+import org.geotrailmaps.data.FolderBackup
 import org.geotrailmaps.data.writeTextAtomically
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.TrailNetwork
@@ -527,7 +528,11 @@ object LiveChecks {
     private fun saveAlerts() {
         val alerts = _alerts.value
         val sides = alertProgress.mapNotNull { (id, p) -> p.side?.let { id to it } }.toMap()
-        save(alertsFile) { alertsToJson(alerts, sides) }
+        // Backed up once written.
+        writeScope.launch {
+            runCatching { alertsFile.writeTextAtomically(alertsToJson(alerts, sides)) }
+            FolderBackup.soon()
+        }
     }
 
     /** Changes when all Alerts work. Turned on (from off), they all start again. */

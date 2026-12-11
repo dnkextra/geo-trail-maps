@@ -97,6 +97,7 @@ fun MapListScreen(
     onDelete: (String) -> Unit,
     /** Exports the map's PDF, in case the original is lost. */
     onSavePdf: (MapEntry) -> Unit,
+    onReattach: (MapEntry) -> Unit,
     onMoveToFolder: (String, String?) -> Unit,
     /** Moves a map to the Archived section at the bottom, or back out of it. */
     onSetArchived: (String, Boolean) -> Unit,
@@ -223,6 +224,7 @@ fun MapListScreen(
                         onRename = { renaming = map },
                         onMove = { moving = map },
                         onSavePdf = { onSavePdf(map) },
+                        onReattach = { onReattach(map) },
                         onToggleArchived = { onSetArchived(map.id, !map.archived) },
                         onDelete = { deleting = map },
                     )
@@ -322,7 +324,10 @@ fun MapListScreen(
     }
 }
 
-private fun statusText(map: MapEntry, me: LatLon?, units: Units): String {
+private fun statusText(map: MapEntry, me: LatLon?, units: Units): String =
+    if (map.fileMissing) "Map file missing · " + locationText(map, me, units) else locationText(map, me, units)
+
+private fun locationText(map: MapEntry, me: LatLon?, units: Units): String {
     val geo = map.geo ?: return "No location information"
     if (me == null) return if (map.offMap) "Off-map area" else geo.crsName ?: "Georeferenced"
     val d = geo.distanceFromMap(me)
@@ -352,6 +357,7 @@ private fun MapRow(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onSavePdf: () -> Unit,
+    onReattach: () -> Unit,
     onToggleArchived: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -380,8 +386,9 @@ private fun MapRow(
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     if (!map.archived) DropdownMenuItem(text = { Text("Move to folder…") }, onClick = { menu = false; onMove() })
-                    // An off-map area has no PDF.
-                    if (!map.offMap) DropdownMenuItem(text = { Text("Export PDF…") }, onClick = { menu = false; onSavePdf() })
+                    // An off-map area has no PDF; a missing one can be put back.
+                    if (map.hasMapFile) DropdownMenuItem(text = { Text("Export PDF…") }, onClick = { menu = false; onSavePdf() })
+                    if (map.fileMissing) DropdownMenuItem(text = { Text("Put back map file…") }, onClick = { menu = false; onReattach() })
                     DropdownMenuItem(
                         text = { Text(if (map.archived) "Unarchive" else "Archive") },
                         onClick = { menu = false; onToggleArchived() },

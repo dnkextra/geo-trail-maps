@@ -5,12 +5,16 @@ import java.time.Instant
 /** Writes features as KML or GPX, the formats Avenza and most GIS tools exchange. */
 object FeatureExport {
 
-    /** Features in the default layer (drawn in the app) go at the top level; each other layer becomes a Folder. */
-    fun kml(documentName: String, features: List<Feature>, layers: List<FeatureLayer> = emptyList()): String = buildString {
+    /**
+     * Features in the default layer (drawn in the app) go at the top level; each other layer becomes a Folder.
+     * [data]: the document's own ExtendedData (what the folder backup keeps about the layers).
+     */
+    fun kml(documentName: String, features: List<Feature>, layers: List<FeatureLayer> = emptyList(), data: List<Pair<String, String>> = emptyList()): String = buildString {
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
         appendLine("""<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">""")
         appendLine("<Document>")
         appendLine("<name>${esc(documentName)}</name>")
+        if (data.isNotEmpty()) appendLine(extendedData(data))
         val folders = layers.filter { it.kind != LayerKind.DEFAULT }
         val known = folders.map { it.id }.toSet()
         placemarks(features.filter { it.layerId !in known })
@@ -29,17 +33,15 @@ object FeatureExport {
             val color = kmlColor(f.color)
             appendLine("<Placemark>")
             appendLine("<name>${esc(f.name)}</name>")
+            if (!f.visible) appendLine("<visibility>0</visibility>")
             if (f.notes.isNotBlank()) appendLine("<description>${esc(f.notes)}</description>")
             // A point's time (set in its sheet); read back on import.
             if (f.time != null) appendLine("<TimeStamp><when>${isoTime(f.time)}</when></TimeStamp>")
             appendLine("<Style><IconStyle><color>$color</color></IconStyle>")
             appendLine("<LineStyle><color>$color</color><width>3</width></LineStyle>")
             appendLine("<PolyStyle><color>${"55" + color.substring(2)}</color></PolyStyle></Style>")
-            // When it was added, and its emoji; read back on import (KML orders ExtendedData
-            // before the geometry).
-            append("<ExtendedData><Data name=\"createdAt\"><value>${isoTime(f.createdAt)}</value></Data>")
-            if (f.icon != null) append("<Data name=\"icon\"><value>${esc(f.icon)}</value></Data>")
-            appendLine("</ExtendedData>")
+            // What only this app uses (KML orders ExtendedData before the geometry).
+            appendLine(extendedData(appData(f)))
             // Include elevations when known (KML's default altitude mode keeps them on the ground).
             fun coords(indices: IntRange) = indices.joinToString(" ") { i ->
                 val p = f.points[i]
@@ -87,23 +89,49 @@ object FeatureExport {
         }
     }
 
-    /** GPX has no polygons, so areas are written as closed tracks. */
+    private fun extendedData(data: List<Pair<String, String>>) =
+        data.joinToString("", "<ExtendedData>", "</ExtendedData>") { (key, value) -> "<Data name=\"$key\"><value>${esc(value)}</value></Data>" }
+
+    /**
+     * What a feature has that KML or GPX can't say, as both write it, so the folder backup loses
+     * nothing. Import reads back createdAt and icon. Values left out are the defaults.
+     */
+    private fun appData(f: Feature): List<Pair<String, String>> = listOfNotNull(
+        "id" to f.id,
+        "layerId" to f.layerId,
+        "createdAt" to isoTime(f.createdAt),
+        f.icon?.let { "icon" to it },
+        f.group?.let { "group" to it },
+        if (f.trail) "trail" to "true" else null,
+        f.opacity?.let { "opacity" to it.toString() },
+        f.track?.durationMillis?.let { "durationMillis" to it.toString() },
+        f.track?.ascent?.let { "ascent" to it.toString() },
+    )
+
+    /**
+     * GPX has no polygons, so areas are written as closed tracks. What only this app uses (see
+     * [appData]) is in each waypoint's and track's extensions, which other apps skip.
+     */
     fun gpx(documentName: String, features: List<Feature>): String = buildString {
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        appendLine("""<gpx version="1.1" creator="Geo Trail Maps" xmlns="http://www.topografix.com/GPX/1/1">""")
+        appendLine("""<gpx version="1.1" creator="Geo Trail Maps" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gtm="urn:geotrailmaps:gpx:1">""")
         appendLine("<metadata><name>${esc(documentName)}</name></metadata>")
+        fun extensions(f: Feature) = (listOf("type" to f.type.name, "color" to kmlColor(f.color), "visible" to f.visible.toString()) + appData(f))
+            .joinToString(" ", "<extensions><gtm:feature ", "/></extensions>") { (key, value) -> "$key=\"${esc(value)}\"" }
         for (f in features.filter { it.type == FeatureType.POINT }) {
             val p = f.points.first()
             appendLine("""<wpt lat="${p.lat}" lon="${p.lon}">""")
             f.time?.let { appendLine("<time>${isoTime(it)}</time>") }
             appendLine("<name>${esc(f.name)}</name>")
             if (f.notes.isNotBlank()) appendLine("<desc>${esc(f.notes)}</desc>")
+            appendLine(extensions(f))
             appendLine("</wpt>")
         }
         for (f in features.filter { it.type != FeatureType.POINT && it.points.isNotEmpty() }) {
             val pts = if (f.type == FeatureType.AREA) f.points + f.points.first() else f.points
             appendLine("<trk><name>${esc(f.name)}</name>")
             if (f.notes.isNotBlank()) appendLine("<desc>${esc(f.notes)}</desc>")
+            appendLine(extensions(f))
             val segments = if (f.type == FeatureType.AREA) listOf(pts.indices) else segmentRanges(f)
             for (segment in segments) {
                 appendLine("<trkseg>")

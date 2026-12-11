@@ -28,6 +28,7 @@ import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.PagePoint
 import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.render.PdfPageRenderer
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -37,6 +38,9 @@ import java.util.Date
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.Deflater
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -72,7 +76,11 @@ data class MapEntry(
      * there; its Map area (the neatline) starts small and grows to take in what's added.
      */
     val offMap: Boolean = false,
-)
+    /** Its PDF is missing (restored from Android's backup, which leaves them out) until put back with [MapLibrary.reattach]. */
+    val fileMissing: Boolean = false,
+) {
+    val hasMapFile: Boolean get() = !offMap && !fileMissing
+}
 
 const val NO_BASEMAP = "NONE"
 
@@ -146,6 +154,12 @@ fun offMapEntry(center: LatLon, name: String = "Off-map area"): MapEntry {
 fun offMapName(date: Date, taken: Collection<String>): String {
     val base = "Off-map area, " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(date)
     return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }.first { it !in taken }
+}
+
+/** [name], or "[name] 2", "[name] 3"... if [taken] has it as a file name ([fileKey]): see [FolderBackup]. */
+fun uniqueName(name: String, taken: Collection<String>): String {
+    val keys = taken.mapTo(HashSet(), ::fileKey)
+    return generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { fileKey(it) !in keys }
 }
 
 class ImportException(message: String) : Exception(message)
@@ -251,7 +265,7 @@ class MapLibrary(private val context: Context) {
             }
             val entry = MapEntry(
                 id = id,
-                name = displayName.removeSuffix(".pdf").removeSuffix(".PDF"),
+                name = uniqueName(displayName.removeSuffix(".pdf").removeSuffix(".PDF"), _maps.value.map { it.name }),
                 importedAt = System.currentTimeMillis(),
                 fileSize = pdf.length(),
                 pageWidth = w,
@@ -267,6 +281,27 @@ class MapLibrary(private val context: Context) {
             dir.deleteRecursively()
             throw e
         }
+    }
+
+    /** Puts back map [id]'s missing PDF from [uri]; throws [ImportException] unless it opens with the same page size. */
+    suspend fun reattach(id: String, uri: Uri) = withContext(Dispatchers.IO) {
+        val entry = get(id) ?: throw ImportException("That map was deleted.")
+        val name = context.displayName(uri) ?: "The file"
+        val tmp = File(pdfFile(id).path + ".tmp")
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw ImportException("Couldn't open the file")
+            input.use { inp -> tmp.outputStream().use { copyPdf(inp, it, name) } }
+            val size = runCatching { PdfPageRenderer(context, tmp).use { it.width to it.height } }.getOrNull()
+                ?: throw ImportException("Couldn't open \"$name\". It may be damaged or password protected.")
+            if (size != entry.pageWidth to entry.pageHeight) throw ImportException("\"$name\" isn't this map: its page is a different size.")
+            if (!tmp.renameTo(pdfFile(id))) throw ImportException("Couldn't save the map file. Storage may be full.")
+        } catch (e: Exception) { // providers fail in many ways
+            throw e as? ImportException ?: ImportException("Couldn't copy the map file.")
+        } finally {
+            tmp.delete()
+        }
+        trailCaches.remove(id)
+        _maps.update { list -> list.map { if (it.id == id) it.copy(fileMissing = false) else it } }
     }
 
     /** What a successful import doesn't show: pages left out, or a datum whose shift isn't applied. */
@@ -331,7 +366,11 @@ class MapLibrary(private val context: Context) {
 
     fun setSeeThrough(id: String, value: Float) = update(id) { it.copy(seeThrough = value) }
 
-    fun rename(id: String, name: String) = update(id) { it.copy(name = name) }
+    fun rename(id: String, name: String) = update(id) { e ->
+        e.copy(name = uniqueName(name, _maps.value.filter { it.id != id }.map { it.name }).also { if (it != name) toldTaken(name, it) })
+    }
+
+    private fun toldTaken(typed: String, given: String) = _messages.tryEmit("\"$typed\" is already used, so it's named \"$given\".")
 
     /** Saves a change to a map's details; if that fails, nothing changes, the user is told, and it returns false. */
     private fun update(id: String, change: (MapEntry) -> MapEntry): Boolean {
@@ -355,7 +394,7 @@ class MapLibrary(private val context: Context) {
         if (_global.value.features.any { it.id == id }) return true
         return _maps.value.any { m ->
             features[m.id]?.features?.any { it.id == id }
-                ?: featuresFile(m.id).takeIf { it.exists() }?.let { f -> runCatching { f.readText().contains("\"$id\"") }.getOrDefault(true) }
+                ?: featuresFile(m.id).takeIf { it.exists() }?.let { f -> runCatching { f.readUnzippedText().contains("\"$id\"") }.getOrDefault(true) }
                 ?: false
         }
     }
@@ -367,6 +406,7 @@ class MapLibrary(private val context: Context) {
         nameCounts.remove(id)
         trailCaches.remove(id)
         _maps.update { list -> list.filter { it.id != id } }
+        FolderBackup.soon()
     }
 
     /** What trail distance needs from a map, slow to work out, kept while the app runs (see [trailCache]). */
@@ -427,7 +467,7 @@ class MapLibrary(private val context: Context) {
     private fun readNames(file: File): List<String>? {
         if (!file.exists()) return emptyList()
         return try {
-            val list = JSONObject(file.readText()).getJSONArray("features")
+            val list = JSONObject(file.readUnzippedText()).getJSONArray("features")
             List(list.length()) { list.getJSONObject(it).optString("name") }
         } catch (e: Exception) {
             null
@@ -441,7 +481,7 @@ class MapLibrary(private val context: Context) {
     private fun readFeatures(file: File, damagedMessage: String, report: (String) -> Unit = { _messages.tryEmit(it) }): MapFeatures {
         if (!file.exists()) return MapFeatures()
         return try {
-            parseFeatures(file.readText())
+            parseFeatures(file.readUnzippedText())
         } catch (e: Exception) { // unreadable, JSONException, or a bad enum name
             // Damaged (e.g. by a storage fault): keep it aside, so a later save can't overwrite it,
             // and carry on without it rather than not at all.
@@ -460,8 +500,21 @@ class MapLibrary(private val context: Context) {
     fun takeStartupNotice(): String? = startupNotice.also { startupNotice = null }
 
     private val globalFile = File(context.filesDir, "global-features.json")
+    /** The global layers' tracks, each in its own file (see [writeFeatures]), as last written or read. */
+    private val tracksDir = File(context.filesDir, "tracks")
+    private val savedTracks = ConcurrentHashMap<String, Feature>()
+
+    /** Track [id] from its own file; null if it can't be read, and then it's kept aside, like a damaged features file. */
+    private fun readTrack(id: String): Feature? {
+        val f = File(tracksDir, "$id.json")
+        return runCatching { featureFromJson(JSONObject(f.readUnzippedText())).also { savedTracks[id] = it } }.getOrElse {
+            val kept = f.renameTo(File(f.path + ".damaged-" + System.currentTimeMillis()))
+            startupNotice = "A recorded track couldn't be read." + if (kept) " The damaged data was kept in the app's storage." else ""
+            null
+        }
+    }
     private val _global = MutableStateFlow(
-        readFeatures(globalFile, "Your recorded tracks and layers shown on all maps couldn't be read.") { startupNotice = it },
+        withUniqueTrackNames(readFeatures(globalFile, "Your recorded tracks and layers shown on all maps couldn't be read.") { startupNotice = it }, MapFeatures()),
     )
 
     /**
@@ -472,17 +525,34 @@ class MapLibrary(private val context: Context) {
 
     /**
      * Changes the global layers now and writes them in the background; completes with true
-     * once written. Main thread only.
+     * once written. Main thread only. [backUp]: off for a recording's points (see [FolderBackup]).
      */
-    fun updateGlobal(notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> {
-        val data = change(_global.value)
+    fun updateGlobal(notify: Boolean = true, backUp: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> {
+        val data = withUniqueTrackNames(change(_global.value), _global.value)
         _global.value = data
         return writeScope.async {
-            writeFeatures(globalFile, data).also {
+            writeFeatures(globalFile, data, backUp, global = true).also {
                 if (!it && notify) _messages.tryEmit("Couldn't save your tracks. Storage may be full.")
             }
         }
     }
+
+    /** [data] with track names unique (see [uniqueName]): one added or renamed to a name taken in [before] gets " 2"... */
+    private fun withUniqueTrackNames(data: MapFeatures, before: MapFeatures): MapFeatures {
+        val old = before.features.associate { it.id to it.name }
+        val tracks = data.features.filter { it.isTrack }
+        if (tracks.all { old[it.id] == it.name }) return data // as while recording
+        val taken = ArrayList<String>()
+        val names = tracks.sortedBy { old[it.id] != it.name }.associate { f ->
+            f.id to uniqueName(f.name, taken).also { taken += it; if (it != f.name && old.isNotEmpty()) toldTaken(f.name, it) }
+        }
+        return data.copy(features = data.features.map { f -> names[f.id]?.takeIf { it != f.name }?.let { f.copy(name = it) } ?: f })
+    }
+
+    /** Map [id]'s features as saved, for [FolderBackup]; null if they can't be read. */
+    internal fun savedFeatures(id: String): MapFeatures? = runCatching {
+        featuresFile(id).takeIf { it.exists() }?.let { parseFeatures(it.readUnzippedText()) } ?: MapFeatures()
+    }.getOrNull()?.withDefaultLayer()
 
     /** How many global features no other georeferenced map shows, which deleting map [id] would leave on no map. */
     fun onlyOnMap(id: String): Int {
@@ -498,7 +568,7 @@ class MapLibrary(private val context: Context) {
         val hidden = o.optJSONArray("hiddenGlobal")
         return MapFeatures(
             layers = List(layers.length()) { layerFromJson(layers.getJSONObject(it)) },
-            features = List(list.length()) { featureFromJson(list.getJSONObject(it)) },
+            features = List(list.length()) { list.getJSONObject(it) }.mapNotNull { if (it.has(IN_OWN_FILE)) readTrack(it.getString("id")) else featureFromJson(it) },
             hiddenGlobal = hidden?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty(),
         )
     }
@@ -518,13 +588,28 @@ class MapLibrary(private val context: Context) {
     }
 
     /** False if it couldn't be written (e.g. storage full); the in-memory copy is kept, and the next save writes it all. */
-    private fun writeFeatures(file: File, data: MapFeatures): Boolean = try {
+    private fun writeFeatures(file: File, data: MapFeatures, backUp: Boolean = true, global: Boolean = false): Boolean = try {
+        // The global layers' tracks each in their own file, written when changed: recording one rewrites only it.
+        val tracks = if (global) data.features.filter { it.isTrack } else emptyList()
+        for (t in tracks) if (savedTracks[t.id] !== t) {
+            tracksDir.mkdirs()
+            File(tracksDir, "${t.id}.json").writeBytesAtomically(gzip(featureToJson(t).toString().toByteArray()))
+            savedTracks[t.id] = t
+        }
+        fun json(f: Feature) = if (global && f.isTrack) JSONObject().put("id", f.id).put(IN_OWN_FILE, true) else featureToJson(f)
         val json = JSONObject()
             // The default layer isn't saved: it's added on load.
             .put("layers", JSONArray().apply { data.layers.filter { it.kind != LayerKind.DEFAULT }.forEach { put(layerToJson(it)) } })
-            .put("features", JSONArray().apply { data.features.forEach { put(featureToJson(it)) } })
+            .put("features", JSONArray().apply { data.features.forEach { put(json(it)) } })
             .apply { if (data.hiddenGlobal.isNotEmpty()) put("hiddenGlobal", JSONArray(data.hiddenGlobal.toList())) }
-        file.writeTextAtomically(json.toString())
+        file.writeBytesAtomically(gzip(json.toString().toByteArray()))
+        // Deleted tracks' files. Not while the global file is kept aside as damaged: it may refer to them.
+        if (global && context.filesDir.list().orEmpty().none { ".damaged-" in it }) {
+            val ids = tracks.mapTo(HashSet()) { it.id }
+            tracksDir.listFiles().orEmpty().filter { it.name.endsWith(".json") && it.name.removeSuffix(".json") !in ids }.forEach { it.delete() }
+            savedTracks.keys.retainAll(ids)
+        }
+        if (backUp) FolderBackup.soon()
         true
     } catch (e: IOException) {
         false
@@ -538,6 +623,13 @@ class MapLibrary(private val context: Context) {
         root.listFiles().orEmpty().filter { it.isDirectory && !metaFile(it.name).exists() }.forEach { it.deleteRecursively() }
         return root.listFiles().orEmpty()
             .mapNotNull { dir -> runCatching { entryFromJson(JSONObject(metaFile(dir.name).readText())) }.getOrNull() }
+            .map { it.copy(fileMissing = !it.offMap && !pdfFile(it.id).isFile) }
+            // From before names were unique (see [uniqueName]): later ones get " 2"...
+            .sortedBy { it.importedAt }
+            .fold(emptyList<MapEntry>()) { done, e ->
+                val name = uniqueName(e.name, done.map { it.name })
+                done + if (name == e.name) e else e.copy(name = name).also { runCatching { writeMeta(it) } }
+            }
             .sortedBy { it.name.lowercase() }
     }
 
@@ -566,6 +658,7 @@ class MapLibrary(private val context: Context) {
         }
         // A map without readable details wouldn't be listed.
         metaFile(e.id).writeTextAtomically(json.toString())
+        FolderBackup.soon()
     }
 
     private fun entryFromJson(o: JSONObject): MapEntry {
@@ -615,7 +708,7 @@ class MapLibrary(private val context: Context) {
         .apply { f.opacity?.let { put("opacity", it.toDouble()) } }
         .put("points", JSONArray().apply { f.points.forEach { put(JSONArray(listOf(it.lat, it.lon))) } })
 
-    private fun layerToJson(l: FeatureLayer) = JSONObject()
+    internal fun layerToJson(l: FeatureLayer) = JSONObject()
         .put("id", l.id)
         .put("name", l.name)
         .put("color", l.color)
@@ -682,12 +775,31 @@ class MapLibrary(private val context: Context) {
     }
 }
 
+/** In the global file, marks a track kept in its own file (see [MapLibrary.writeFeatures]). */
+private const val IN_OWN_FILE = "inOwnFile"
+
 /** Written aside and renamed over the old file, so a failed write can't leave it damaged. */
-internal fun File.writeTextAtomically(text: String) {
+internal fun File.writeTextAtomically(text: String) = writeBytesAtomically(text.toByteArray())
+
+internal fun File.writeBytesAtomically(bytes: ByteArray) {
     val tmp = File("$path.tmp")
-    tmp.writeText(text)
+    tmp.writeBytes(bytes)
     if (!tmp.renameTo(this)) throw IOException("rename failed")
 }
+
+/** [text] gzipped, quickly rather than smallest: about a fifth of the size, so more fits in Android's 25 MB backup. */
+internal fun gzip(text: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
+    object : GZIPOutputStream(out) { init { def.setLevel(Deflater.BEST_SPEED) } }.use { it.write(text) }
+}.toByteArray()
+
+internal fun File.isGzipped() = isFile && inputStream().use { it.read() == 0x1f && it.read() == 0x8b }
+
+/** What the file holds, unzipped if it's gzipped (files from before are plain). Read once: it may be gzipped meanwhile. */
+internal fun File.readUnzipped(): ByteArray = readBytes().let { b ->
+    if (b.size > 1 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) GZIPInputStream(b.inputStream()).use { it.readBytes() } else b
+}
+
+private fun File.readUnzippedText() = String(readUnzipped())
 
 /** The string at [key], or null if it's missing, null or empty. */
 private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key).ifEmpty { null }
