@@ -14,6 +14,8 @@ jobs:
   build:
     if: github.repository == 'dnkextra/geo-trail-maps' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build-signed-apk.yml
+    # Without this, the called sign job gets empty apk-signing environment secrets.
+    secrets: inherit
     with:
       release_build: true
 
