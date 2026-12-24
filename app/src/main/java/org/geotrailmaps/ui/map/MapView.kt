@@ -80,6 +80,8 @@ class MapViewport(
     val freeReach: Float? = null,
     /** The rotation that puts north up at a point of the page (see GeoReference.northUpTurn). */
     private val northUpTurn: (PagePoint) -> Float = { 0f },
+    /** Georeferenced maps: the scale to allow zooming in to, however large an area the map covers. */
+    private val closeScale: Float = 0f,
 ) {
     var scale by mutableFloatStateOf(1f)
         private set
@@ -104,7 +106,13 @@ class MapViewport(
     private val minScale get() = (fitScale * 0.125f).let { bounded ->
         freeReach?.let { min(bounded, size.width / (2 * it)) } ?: bounded
     }
-    private val maxScale get() = max(fitScale * 64f, 16f)
+
+    /** The most the map can zoom in with [p] in the middle. */
+    private fun maxScaleAt(p: PagePoint): Float {
+        // So far out in pixels, positions (floats) get too coarse to draw smoothly.
+        val steady = MAX_PIXELS_OUT / maxOf(pageWidth, pageHeight, abs(p.x).toFloat(), abs(p.y).toFloat())
+        return maxOf(fitScale * 64f, 16f, min(closeScale, steady))
+    }
 
     /** Page to view coordinates (what the drawing code uses). */
     fun toScreen(p: PagePoint) = Offset(p.x.toFloat() * scale + offset.x, p.y.toFloat() * scale + offset.y)
@@ -214,7 +222,7 @@ class MapViewport(
 
     fun zoomBy(factor: Float, focus: Offset) {
         fitted = false
-        val newScale = (scale * factor).coerceIn(minScale, maxScale)
+        val newScale = (scale * factor).coerceIn(minScale, max(maxScaleAt(center), scale))
         val f = newScale / scale
         offset = focus - (focus - offset) * f
         scale = newScale
@@ -256,7 +264,7 @@ class MapViewport(
     }
 
     fun centerOn(p: PagePoint, newScale: Float = scale, userMove: Boolean = true) {
-        scale = newScale.coerceIn(minScale, maxScale)
+        scale = newScale.coerceIn(minScale, maxScaleAt(p))
         offset = Offset(size.width / 2f - p.x.toFloat() * scale, insetTop + visibleHeight / 2f - p.y.toFloat() * scale)
         if (userMove) fitted = false
         keepNorth()
@@ -363,6 +371,9 @@ private fun PointerEvent.pressedCentroid(): Offset {
 
 /** A map turned by hand to within this of north goes the rest of the way when the fingers lift. */
 private const val SNAP_TO_NORTH_DEGREES = 7f
+
+/** Floats hold positions this far out to within a pixel. */
+private const val MAX_PIXELS_OUT = 8_000_000f
 
 /** How near (dp) the second tap of a double tap is to the first (Android's double-tap slop). */
 private const val DOUBLE_TAP_SLOP = 100

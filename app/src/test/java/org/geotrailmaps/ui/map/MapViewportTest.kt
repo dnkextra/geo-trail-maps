@@ -97,6 +97,22 @@ class MapViewportTest {
         assertEquals(0.01f, v.scale, 1e-6f) // 100,000 points across 1000 pixels
     }
 
+    /** However large its area, a map zooms in to the same ground distance, unless too far out to draw steadily. */
+    @Test
+    fun largeMapsZoomInAsFarAsSmallOnes() {
+        val v = MapViewport(6700f, 4200f, freeReach = 250_000f, closeScale = 300f).apply { onSizeChanged(IntSize(1080, 2200)) }
+        v.centerOn(PagePoint(3000.0, 2000.0))
+        v.zoomBy(1e6f, v.pivot)
+        assertEquals(300f, v.scale, 0f)
+        assertEquals(3000.0, v.center.x, 0.01)
+        v.centerOn(PagePoint(-1_000_000.0, 0.0))
+        assertEquals(16f, v.scale, 0f)
+        // Small maps already went closer.
+        val small = MapViewport(100f, 100f, closeScale = 2f).apply { onSizeChanged(IntSize(1000, 1000)) }
+        small.zoomBy(1e6f, small.pivot)
+        assertEquals(640f, small.scale, 0f)
+    }
+
     @Test
     fun turningKeepsWhatIsUnderTheFocusInPlace() {
         val v = viewport()

@@ -50,13 +50,20 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     private val renderer = if (entry.hasMapFile) library.pdfRenderer(entry.id) else null
     private val pageWidth = renderer?.width?.toFloat() ?: entry.pageWidth.toFloat()
     private val pageHeight = renderer?.height?.toFloat() ?: entry.pageHeight.toFloat()
-    /** How far the view can go from the page's centre (see [MapViewport.freeReach]); null without georeferencing. */
-    private val reachPoints: Float? = entry.geo?.let { g ->
+    /** At the middle of the page; null without georeferencing. */
+    private val metersPerPoint: Double? = entry.geo?.let { g ->
         val c = PagePoint(pageWidth / 2.0, pageHeight / 2.0)
         val metersPer100 = runCatching { Geodesy.distance(g.toLatLon(c), g.toLatLon(PagePoint(c.x + 100, c.y))) }.getOrNull()
-        metersPer100?.takeIf { it.isFinite() && it > 0 }?.let { (FREE_REACH_METERS / metersPer100 * 100).toFloat() }
+        metersPer100?.takeIf { it.isFinite() && it > 0 }?.let { it / 100 }
     }
-    val viewport = MapViewport(pageWidth, pageHeight, freeReach = reachPoints, northUpTurn = { entry.geo?.northUpTurn(it) ?: 0f })
+    /** How far the view can go from the page's centre (see [MapViewport.freeReach]); null without georeferencing. */
+    private val reachPoints: Float? = metersPerPoint?.let { (FREE_REACH_METERS / it).toFloat() }
+    val viewport = MapViewport(
+        pageWidth, pageHeight,
+        freeReach = reachPoints,
+        northUpTurn = { entry.geo?.northUpTurn(it) ?: 0f },
+        closeScale = metersPerPoint?.let { (it / CLOSEST_METERS_PER_PIXEL).toFloat() } ?: 0f,
+    )
 
     var base by mutableStateOf<RenderedRegion?>(null)
         private set
@@ -525,6 +532,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
  * fitted to it, and at continent scale it stops making sense.
  */
 private const val FREE_REACH_METERS = 1_500_000.0
+/** Every map zooms in at least this far: some 20 m across a phone's screen. */
+private const val CLOSEST_METERS_PER_PIXEL = 0.02
 
 /** The points so far of the track being recorded into the stored track [id]. */
 data class LiveTrack(val id: String, val points: List<org.geotrailmaps.geo.LatLon>, val track: org.geotrailmaps.data.TrackData)
