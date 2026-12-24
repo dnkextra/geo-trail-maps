@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import org.geotrailmaps.geo.Geodesy
+import org.geotrailmaps.geo.lonDelta
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.render.Tile
@@ -33,14 +34,16 @@ fun visibleTiles(proj: MapProjection, viewport: MapViewport, density: Float, max
     val samples = listOf(0f to 0f, w / 2 to 0f, w to 0f, w to h / 2, w to h, w / 2 to h, 0f to h, 0f to h / 2, w / 2 to h / 2)
         .map { (x, y) -> proj.toLatLon(Offset(bounds.left + x, bounds.top + y)) }
         .filter { it.lat.isFinite() && it.lon.isFinite() }
+        .map { it.copy(lon = center.lon + lonDelta(it.lon, center.lon)) } // running on past the date line
 
     // Tiles drawn at roughly 1.6x their pixel size on a typical phone: sharp enough, few requests.
     var z = Tile.zoomFor(metersPerPx, center.lat, 256.0 * density / 1.6).coerceAtMost(maxZoom)
     while (true) {
         val xy = samples.map { Tile.at(it, z) }
         val n = 1 shl z
-        val x0 = floor(xy.minOf { it.first }).toInt().coerceIn(0, n - 1)
-        val x1 = floor(xy.maxOf { it.first }).toInt().coerceIn(0, n - 1)
+        // Columns past the date line are those at the other end; at most once around.
+        val x0 = floor(xy.minOf { it.first }).toInt()
+        val x1 = floor(xy.maxOf { it.first }).toInt().coerceAtMost(x0 + n - 1)
         val y0 = floor(xy.minOf { it.second }).toInt().coerceIn(0, n - 1)
         val y1 = floor(xy.maxOf { it.second }).toInt().coerceIn(0, n - 1)
         if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_TILES && z > 0) {
@@ -48,8 +51,9 @@ fun visibleTiles(proj: MapProjection, viewport: MapViewport, density: Float, max
             continue
         }
         val (cx, cy) = Tile.at(center, z)
-        return (x0..x1).flatMap { x -> (y0..y1).map { y -> Tile(z, x, y) } }
-            .sortedBy { hypot(it.x + 0.5 - cx, it.y + 0.5 - cy) }
+        return (x0..x1).flatMap { x -> (y0..y1).map { y -> x to y } }
+            .sortedBy { (x, y) -> hypot(x + 0.5 - cx, y + 0.5 - cy) }
+            .map { (x, y) -> Tile(z, x.mod(n), y) }
     }
 }
 

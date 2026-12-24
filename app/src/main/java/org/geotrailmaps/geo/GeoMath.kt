@@ -99,12 +99,15 @@ object Geodesy {
 interface Projection {
     fun forward(p: LatLon): PagePoint
 
-    /** Longitude runs on past 180 rather than wrapping, so boxes of points across the date line stay whole. */
+    /** Longitude can run on past 180. */
     fun inverse(p: PagePoint): LatLon
 }
 
 /** Longitude difference wrapped into -180..180 degrees, so maps can cross the date line. */
-internal fun lonDelta(lon: Double, from: Double) = (lon - from + 540).mod(360.0) - 180
+fun lonDelta(lon: Double, from: Double): Double {
+    val d = lon - from
+    return if (d in -180.0..180.0) d else (d + 540).mod(360.0) - 180
+}
 
 /** Mercator, as web maps use it: spherical, on WGS84 latitudes. */
 class MercatorProjection(private val center: LatLon) : Projection {

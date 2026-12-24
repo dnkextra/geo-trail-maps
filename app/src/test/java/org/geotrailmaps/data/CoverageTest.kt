@@ -58,4 +58,24 @@ class CoverageTest {
     }
 
     @Test fun stepThroughTheMapWithEndsOutside() = assertTrue(crosses(LatLon(48.0, -123.5), LatLon(50.0, -123.4), map))
+
+    /** Maps on, and either side of, the date line, with tracks either side and across. */
+    @Test fun dateLine() {
+        val across = LatLonBox.of(listOf(LatLon(-18.0, 179.0), LatLon(-16.0, -179.0)))!!
+        assertEquals(LatLonBox(-18.0, 179.0, -16.0, 181.0), across)
+        assertEquals(LatLonBox(-18.0, -181.0, -16.0, -179.0), LatLonBox.of(listOf(LatLon(-18.0, -179.0), LatLon(-16.0, 179.0))))
+        val westOfIt = LatLonBox(-18.0, 178.0, -16.0, 179.5)
+        val eastOfIt = LatLonBox(-18.0, -179.5, -16.0, -178.0)
+        val west = line(-17.0 to 179.2, -17.1 to 179.3)
+        val east = line(-17.0 to -179.3, -17.1 to -179.2)
+        val crossing = line(-17.0 to 179.9, -17.1 to -179.9)
+        for (area in listOf(across, across.shifted(-360.0))) for (f in listOf(west, east, crossing)) assertTrue(overlaps(f, area))
+        assertTrue(overlaps(west, westOfIt))
+        assertFalse(overlaps(east, westOfIt))
+        assertTrue(overlaps(east, eastOfIt))
+        assertFalse(overlaps(west, eastOfIt))
+        // A step across the line doesn't go the long way round the world.
+        assertFalse(overlaps(crossing, LatLonBox(-18.0, 20.0, -16.0, 21.0)))
+        assertEquals(LatLonBox(-18.0, 178.0, -16.0, 182.0), westOfIt.union(eastOfIt))
+    }
 }

@@ -34,7 +34,8 @@ class GeoReference(
 
     fun toPage(p: LatLon): PagePoint = projection.forward(p).let { toPageTransform.map(it.x, it.y) }
 
-    fun toLatLon(p: PagePoint): LatLon = toGroundTransform.map(p.x, p.y).let { projection.inverse(it) }
+    /** Longitude in -180..180, also for maps that cross the date line: positions get saved, shown and shared. */
+    fun toLatLon(p: PagePoint): LatLon = toGroundTransform.map(p.x, p.y).let { projection.inverse(it) }.let { it.copy(lon = lonDelta(it.lon, 0.0)) }
 
     fun contains(p: PagePoint): Boolean = pointInPolygon(p.x, p.y, neatline.size, { neatline[it].x }, { neatline[it].y })
 

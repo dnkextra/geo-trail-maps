@@ -129,19 +129,9 @@ class GeoMathTest {
                 val p = LatLon(-16.93, lon)
                 assertEquals(page(p).x, geo.toPage(p).x, 1e-6)
                 assertEquals(page(p).y, geo.toPage(p).y, 1e-6)
-                assertEquals(0.0, Geodesy.distance(p, geo.toLatLon(page(p))), 1e-3)
+                assertEquals(lon, geo.toLatLon(page(p)).lon, 1e-9)
+                assertEquals(p.lat, geo.toLatLon(page(p)).lat, 1e-9)
             }
-        }
-    }
-
-    /** Longitudes run on past 180, so the box of what's in view near the date line stays whole. */
-    @Test
-    fun longitudesDoNotWrapOffTheMap() {
-        for ((name, toXy) in listOf("EPSG:3857" to webMercator, "EPSG:4326" to plain)) {
-            val (geo, page) = cornerMap(name, LatLon(-41.4, 174.8), LatLon(-41.2, 175.2), toXy)
-            val farEast = page(LatLon(-41.3, 190.0))
-            assertEquals(190.0, geo.toLatLon(farEast).lon, 1e-6)
-            assertEquals(farEast.x, geo.toPage(LatLon(-41.3, -170.0)).x, 1e-3)
         }
     }
 

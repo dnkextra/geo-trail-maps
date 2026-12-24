@@ -2,6 +2,8 @@ package org.geotrailmaps.ui.map
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import org.geotrailmaps.geo.GeoReference
+import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.PagePoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -178,5 +180,17 @@ class MapViewportTest {
             v.turn(angle - v.rotation)
             assertTrue("at $angle", v.shows(820f, 480f) && v.shows(870f, 530f) && v.shows(820f, 530f) && v.shows(870f, 480f))
         }
+    }
+
+    /** A view across the date line gets the tiles on both sides, nearest the centre first. */
+    @Test
+    fun tilesAcrossTheDateLine() {
+        val corners = listOf(LatLon(-16.5, 179.5) to PagePoint(0.0, 0.0), LatLon(-16.5, -179.5) to PagePoint(1000.0, 0.0),
+            LatLon(-17.5, -179.5) to PagePoint(1000.0, 1000.0), LatLon(-17.5, 179.5) to PagePoint(0.0, 1000.0))
+        val tiles = visibleTiles(MapProjection(GeoReference(corners, corners.map { it.second }, null), viewport()), viewport(), 1f)
+        val n = 1 shl tiles.first().z
+        val columns = tiles.map { it.x }.toSet()
+        assertTrue("$columns of $n", 0 in columns && n - 1 in columns && columns.size < n / 2)
+        assertTrue(tiles.take(2).all { it.x == 0 || it.x == n - 1 })
     }
 }
