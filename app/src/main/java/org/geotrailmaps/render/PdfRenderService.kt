@@ -39,9 +39,15 @@ class PdfRenderService : Service() {
         }
     }
 
-    private inner class Page(private val fd: ParcelFileDescriptor) : IPdfPage.Stub() {
-        // The renderer owns fd, and closes it.
-        private val renderer = PdfRenderer(fd)
+    private inner class Page(fd: ParcelFileDescriptor) : IPdfPage.Stub() {
+        // The renderer owns fd, and closes it when it likes, so searching has its own.
+        private val searchFd = fd.dup()
+        private val renderer = try {
+            PdfRenderer(fd)
+        } catch (e: Exception) {
+            searchFd.close()
+            throw e
+        }
         private val page = renderer.openPage(0)
         private var closed = false
 
@@ -70,7 +76,7 @@ class PdfRenderService : Service() {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> found(page.searchText(query), page.textContents, query)
                 // Android 13 and 14 got it in a system update, as a class of its own. It closes the file it's given.
                 SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13 ->
-                    PdfRendererPreV(fd.dup()).use { r -> r.openPage(0).use { p -> found(p.searchText(query), p.textContents, query) } }
+                    PdfRendererPreV(searchFd.dup()).use { r -> r.openPage(0).use { p -> found(p.searchText(query), p.textContents, query) } }
                 else -> null
             }
         }
@@ -89,6 +95,7 @@ class PdfRenderService : Service() {
             closed = true
             page.close()
             renderer.close()
+            searchFd.close()
         }
     }
 
