@@ -108,7 +108,7 @@ class MapViewport(
     }
 
     /** The scale past which the page is enlarged rather than drawn sharper: some PDFs then take minutes, or come out wrong. */
-    val sharpScale: Float get() = max(fitScale * 64f, 64f)
+    val sharpScale: Float get() = max(fitScale * 64f, 16f)
 
     /** The most the map can zoom in with [p] in the middle. */
     private fun maxScaleAt(p: PagePoint): Float {

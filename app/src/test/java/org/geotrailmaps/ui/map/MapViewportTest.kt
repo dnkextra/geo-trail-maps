@@ -106,7 +106,7 @@ class MapViewportTest {
         assertEquals(300f, v.scale, 0f)
         assertEquals(3000.0, v.center.x, 0.01)
         // The page's own tiles stop short of that: the PDF renderer can take minutes over them.
-        assertEquals(6, PageTiles(6700f, 4200f).level(v, 0.4f))
+        assertEquals(4, PageTiles(6700f, 4200f).level(v, 0.4f))
         v.centerOn(PagePoint(-1_000_000.0, 0.0))
         assertEquals(16f, v.scale, 0f)
         // Small maps already went closer.
