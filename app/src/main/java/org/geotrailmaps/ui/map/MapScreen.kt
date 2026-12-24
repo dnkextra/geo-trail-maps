@@ -1,7 +1,6 @@
 package org.geotrailmaps.ui.map
 
 import android.os.SystemClock
-import androidx.compose.animation.core.animate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -539,8 +538,7 @@ private fun MapContent(
     fun exitCompass() {
         compass = false
         northUp[0]?.cancel()
-        val from = viewport.rotation
-        if (from != 0f) northUp[0] = scope.launch { animate(from, 0f) { v, _ -> viewport.rotation = v } }
+        if (viewport.rotation != viewport.northUp) northUp[0] = scope.launch { viewport.turnNorthUp() }
     }
 
     /** Panning or turning by hand: leaves compass mode, if on, with the map left as turned. */
@@ -1345,7 +1343,7 @@ private fun MapContent(
                     basemap = basemapSource,
                     showCredit = showCredit,
                     // Whenever the map isn't north up (in compass mode, or turned by hand).
-                    northAngle = if ((compass || viewport.rotation != 0f) && proj != null) {
+                    northAngle = if ((compass || viewport.rotation != viewport.northUp) && proj != null) {
                         val c = geo.toLatLon(viewport.center)
                         screenAngle(proj, viewport, c, Geodesy.destination(c, 0.0, 100.0))
                     } else null,

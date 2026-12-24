@@ -78,6 +78,8 @@ class MapViewport(
      * least part of the page stays in view, so the map can't get lost.
      */
     val freeReach: Float? = null,
+    /** The rotation that puts north up at a point of the page (see GeoReference.northUpTurn). */
+    private val northUpTurn: (PagePoint) -> Float = { 0f },
 ) {
     var scale by mutableFloatStateOf(1f)
         private set
@@ -110,6 +112,19 @@ class MapViewport(
 
     var rotation by mutableFloatStateOf(0f)
 
+    /** The [rotation] at which the map is north up in the middle of the view: 0 except far off the map. */
+    var northUp by mutableFloatStateOf(0f)
+        private set
+
+    /** After the view moves: turns the map along with north, so it stays as far from north up as it was. */
+    private fun keepNorth() {
+        val turn = northUpTurn(center)
+        if (turn == northUp) return
+        // In compass mode it's turned to the heading instead.
+        if (!headingUp) rotation = normalizeDegrees(rotation + turn - northUp)
+        northUp = turn
+    }
+
     /** Centre of the visible area; the map rotates about it. */
     val pivot: Offset get() = Offset(size.width / 2f, insetTop + visibleHeight / 2f)
 
@@ -132,6 +147,11 @@ class MapViewport(
      * what was framed stays in view as you turn.
      */
     var headingUp = false
+
+    /** Turns back to north up, the short way round. */
+    suspend fun turnNorthUp() {
+        animate(normalizeDegrees(rotation - northUp), 0f) { v, _ -> rotation = normalizeDegrees(northUp + v) }
+    }
 
     /** Turns the map [degrees] clockwise, keeping what's under screen point [focus] where it is. */
     fun turn(degrees: Float, focus: Offset = pivot) {
@@ -186,7 +206,9 @@ class MapViewport(
 
     /** Shows the whole page, as large as fits (turned or not), centred in the visible area. */
     fun fit() {
-        centerOn(PagePoint(pageWidth / 2.0, pageHeight / 2.0), scaleToFit(pageWidth, pageHeight), userMove = false)
+        val c = PagePoint(pageWidth / 2.0, pageHeight / 2.0)
+        centerOn(c, userMove = false) // first, as going there can turn the map
+        centerOn(c, scaleToFit(pageWidth, pageHeight), userMove = false)
         fitted = true
     }
 
@@ -209,6 +231,7 @@ class MapViewport(
                 o.x.coerceIn(p.x - (pageWidth / 2 + reach) * scale, p.x - (pageWidth / 2 - reach) * scale),
                 o.y.coerceIn(p.y - (pageHeight / 2 + reach) * scale, p.y - (pageHeight / 2 - reach) * scale),
             )
+            keepNorth()
             return
         }
         // Keep part of the page in the area between the bars, so the map can't get lost.
@@ -233,6 +256,7 @@ class MapViewport(
         scale = newScale.coerceIn(minScale, maxScale)
         offset = Offset(size.width / 2f - p.x.toFloat() * scale, insetTop + visibleHeight / 2f - p.y.toFloat() * scale)
         if (userMove) fitted = false
+        keepNorth()
     }
 
     /** Centres on [p], zooming in to at least twice the whole-map scale. */
@@ -244,6 +268,7 @@ class MapViewport(
         val w = maxX - minX
         val h = maxY - minY
         if (w < 0.01f && h < 0.01f) return showPoint(c)
+        centerOn(c) // first, as going there can turn the map
         centerOn(c, scaleToFit(w, h) * 0.8f)
     }
 
@@ -592,8 +617,8 @@ fun MapView(
                             viewport.zoomBy(0.5f, viewport.screenToView(zoomFocus(lastCentroid)))
                         // Turned by hand to near north: the rest of the way (never in compass
                         // mode, which a twist has ended).
-                        rotating && viewport.rotation != 0f && abs(viewport.rotation) < SNAP_TO_NORTH_DEGREES ->
-                            settle = scope.launch { animate(viewport.rotation, 0f) { v, _ -> viewport.rotation = v } }
+                        rotating && viewport.rotation != viewport.northUp && abs(normalizeDegrees(viewport.rotation - viewport.northUp)) < SNAP_TO_NORTH_DEGREES ->
+                            settle = scope.launch { viewport.turnNorthUp() }
                         moving && !multiTouch -> {
                             val v = velocity.calculateVelocity()
                             settle = scope.launch {

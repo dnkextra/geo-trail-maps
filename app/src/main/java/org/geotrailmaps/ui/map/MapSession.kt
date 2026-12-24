@@ -56,7 +56,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         val metersPer100 = runCatching { Geodesy.distance(g.toLatLon(c), g.toLatLon(PagePoint(c.x + 100, c.y))) }.getOrNull()
         metersPer100?.takeIf { it.isFinite() && it > 0 }?.let { (FREE_REACH_METERS / metersPer100 * 100).toFloat() }
     }
-    val viewport = MapViewport(pageWidth, pageHeight, freeReach = reachPoints)
+    val viewport = MapViewport(pageWidth, pageHeight, freeReach = reachPoints, northUpTurn = { entry.geo?.northUpTurn(it) ?: 0f })
 
     var base by mutableStateOf<RenderedRegion?>(null)
         private set

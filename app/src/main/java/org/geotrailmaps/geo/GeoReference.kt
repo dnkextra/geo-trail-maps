@@ -1,5 +1,7 @@
 package org.geotrailmaps.geo
 
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
@@ -77,9 +79,31 @@ class GeoReference(
     /** Ground distance from [p] to the map area, 0 when on the map. */
     fun distanceFromMap(p: LatLon): Double = Geodesy.distance(p, nearestPointOnMap(p))
 
+    /**
+     * Degrees to turn the page for north to be up at [p]; 0 where the map's own layout is north
+     * up, give or take what's usual on a map. Far away (another continent) its projection
+     * leans, and can even be upside down.
+     */
+    fun northUpTurn(p: PagePoint): Float {
+        val north = northAngle(p)
+        val lean = normalizeDegrees(north - northAngle(toPage(center)))
+        return if (lean.isFinite() && abs(lean) > MAX_LEAN_DEGREES) normalizeDegrees(-north) else 0f
+    }
+
+    /** Which way north is at [p], degrees clockwise from the top of the page. */
+    private fun northAngle(p: PagePoint): Float {
+        val at = toLatLon(p)
+        val from = toPage(at)
+        val to = toPage(Geodesy.destination(at, 0.0, 50.0))
+        return Math.toDegrees(atan2(to.x - from.x, from.y - to.y)).toFloat()
+    }
+
     val center: LatLon
         get() = toLatLon(PagePoint(neatline.map { it.x }.average(), neatline.map { it.y }.average()))
 }
+
+/** More than maps lean near their own area, less than anyone would call north up. */
+private const val MAX_LEAN_DEGREES = 5f
 
 private val OLD_DATUMS = listOf("NAD27", "NAD 27", "NAD 1927", "North American 1927", "ED50", "European 1950", "OSGB", "Tokyo", "Pulkovo")
 

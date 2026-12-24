@@ -2,6 +2,7 @@ package org.geotrailmaps.ui.map
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.GeoReference
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.PagePoint
@@ -180,6 +181,33 @@ class MapViewportTest {
             v.turn(angle - v.rotation)
             assertTrue("at $angle", v.shows(820f, 480f) && v.shows(870f, 530f) && v.shows(820f, 530f) && v.shows(870f, 480f))
         }
+    }
+
+    /** Far away a map's projection leans; the view turns so north is up there, and back again on the map. */
+    @Test
+    fun northStaysUpFarFromTheMap() {
+        // Costa Rica.
+        val corners = listOf(LatLon(10.4, -84.1) to PagePoint(0.0, 0.0), LatLon(10.4, -84.0) to PagePoint(1000.0, 0.0), LatLon(10.3, -84.0) to PagePoint(1000.0, 1000.0), LatLon(10.3, -84.1) to PagePoint(0.0, 1000.0))
+        val geo = GeoReference(corners, corners.map { it.second }, null)
+        val v = MapViewport(1000f, 1000f, freeReach = 150_000f, northUpTurn = geo::northUpTurn).apply { onSizeChanged(IntSize(1000, 1500)) }
+        val fitted = v.scale
+        fun north(at: LatLon) = screenAngle(MapProjection(geo, v), v, at, Geodesy.destination(at, 0.0, 50.0))
+
+        v.centerOn(geo.toPage(LatLon(10.0, -83.5)))
+        assertEquals(0f, v.rotation, 0f)
+        for (at in listOf(LatLon(-32.8, 117.0), LatLon(-33.9, 151.2), LatLon(47.0, 8.0))) {
+            v.centerOn(geo.toPage(at))
+            assertEquals("$at", -90f, north(at), 1.5f)
+        }
+        // Turned by hand, it keeps that angle to north.
+        v.turn(30f)
+        v.fit()
+        assertEquals(30f, v.rotation, 0.01f)
+        v.turn(-30f)
+        v.centerOn(geo.toPage(LatLon(-32.8, 117.0)))
+        v.fit()
+        assertEquals(0f, v.rotation, 0.01f)
+        assertEquals(fitted, v.scale, 0.001f)
     }
 
     /** A view across the date line gets the tiles on both sides, nearest the centre first. */
