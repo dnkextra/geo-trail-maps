@@ -2,11 +2,13 @@ package org.geotrailmaps.render
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.os.DeadObjectException
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.geo.PagePoint
@@ -33,6 +35,8 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
     private var worker: Worker? = Worker()
     /** True once this PDF has rendered in [worker]. */
     private var proven = false
+    /** False once a search has killed the worker: trying again could, and hold up drawing meanwhile. */
+    private var searchable = true
 
     /** Page size in points. */
     val width: Int = worker!!.width
@@ -47,7 +51,8 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
     /** Text on the page containing [typed], or a shorter or longer form of it. Null if it can't be searched. */
     suspend fun findText(typed: String): List<MapLabel>? = withContext(dispatcher) {
         for (query in MapLabels.queries(typed)) {
-            val found = (if (closed) null else ask { it.findText(query) }) ?: return@withContext null
+            ensureActive() // typing on cancels this
+            val found = search(query) ?: return@withContext null
             val labels = found.getStringArray("labels").orEmpty()
             val places = found.getFloatArray("places") ?: FloatArray(0)
             if (labels.isEmpty() || places.size != labels.size * 2) continue
@@ -62,26 +67,45 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
             ?: throw IOException("The PDF renderer stopped")
     }
 
-    private fun renderNow(left: Float, top: Float, scale: Float, widthPx: Int, heightPx: Int): Bitmap? =
-        ask { it.render(left, top, scale, widthPx, heightPx) }
-
-    private fun <T> ask(job: (IPdfPage) -> T): T? {
+    private fun renderNow(left: Float, top: Float, scale: Float, widthPx: Int, heightPx: Int): Bitmap? {
         val w = worker ?: return null
         return try {
-            job(w.page).also { proven = true }
+            w.page.render(left, top, scale, widthPx, heightPx).also { proven = true }
         } catch (e: DeadObjectException) {
-            w.died()
-            w.close()
-            worker = null
-            if (!proven) return null
-            Log.w(TAG, "PDF renderer died; restarting it", e)
-            worker = runCatching { Worker() }.getOrNull()
-            proven = false
-            ask(job)
+            val again = proven
+            replace(w, restart = again)
+            if (again) renderNow(left, top, scale, widthPx, heightPx) else null
         } catch (e: Exception) {
-            Log.w(TAG, "PDF render or search failed", e)
+            Log.w(TAG, "PDF render failed", e)
             null
         }
+    }
+
+    /** A search that kills the worker isn't tried again, and leaves a new one to render with. */
+    private fun search(query: String): Bundle? {
+        if (closed || !searchable) return null
+        // One the system stopped since the last job isn't the search's doing.
+        worker?.let { if (!it.page.asBinder().pingBinder()) replace(it, restart = true) }
+        val w = worker ?: return null
+        return try {
+            w.page.findText(query)
+        } catch (e: DeadObjectException) {
+            searchable = false
+            replace(w, restart = true)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "PDF search failed", e)
+            null
+        }
+    }
+
+    /** Lets go of [dead], whose process has gone, and if [restart] starts another. */
+    private fun replace(dead: Worker, restart: Boolean) {
+        Log.w(TAG, "PDF renderer died" + if (restart) "; restarting it" else "")
+        dead.died()
+        dead.close()
+        proven = false
+        worker = if (restart) runCatching { Worker() }.getOrNull() else null
     }
 
     override fun close() {

@@ -18,6 +18,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.ext.SdkExtensions
 import androidx.core.graphics.createBitmap
+import java.io.Closeable
 
 /**
  * Renders PDFs in an isolated process (see the manifest): it has no permissions and can't
@@ -48,7 +49,15 @@ class PdfRenderService : Service() {
             searchFd.close()
             throw e
         }
-        private val page = renderer.openPage(0)
+        private val page = try {
+            renderer.openPage(0)
+        } catch (e: Exception) {
+            renderer.close()
+            searchFd.close()
+            throw e
+        }
+        /** Kept open between searches: opening a large PDF is the slow part. */
+        private var search: PreVSearch? = null
         private var closed = false
 
         override fun getWidth() = page.width
@@ -74,9 +83,9 @@ class PdfRenderService : Service() {
             check(!closed) { "Closed" }
             when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> found(page.searchText(query), page.textContents, query)
-                // Android 13 and 14 got it in a system update, as a class of its own. It closes the file it's given.
+                // Android 13 and 14 got it in a system update, as a class of its own.
                 SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13 ->
-                    PdfRendererPreV(searchFd.dup()).use { r -> r.openPage(0).use { p -> found(p.searchText(query), p.textContents, query) } }
+                    (search ?: PreVSearch(searchFd.dup()).also { search = it }).page.let { found(it.searchText(query), it.textContents, query) }
                 else -> null
             }
         }
@@ -93,9 +102,21 @@ class PdfRenderService : Service() {
         override fun close() = job {
             if (closed) return@job
             closed = true
+            search?.close()
             page.close()
             renderer.close()
             searchFd.close()
+        }
+    }
+
+    /** Apart from [Page], so phones without these classes never load it. The renderer closes [fd]. */
+    private class PreVSearch(fd: ParcelFileDescriptor) : Closeable {
+        private val renderer = PdfRendererPreV(fd)
+        val page: PdfRendererPreV.Page = renderer.openPage(0)
+
+        override fun close() {
+            page.close()
+            renderer.close()
         }
     }
 
