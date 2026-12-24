@@ -236,6 +236,21 @@ class MapViewportTest {
         assertEquals(fitted, v.scale, 0.001f)
     }
 
+    /** A map of a whole country leans on the page itself, by more towards its sides: it's left as printed. */
+    @Test
+    fun aWideMapDoesNotTurnOnItsOwnPage() {
+        // A cone's fan, as Albers and Lambert maps are: north leans up to 18 degrees either way.
+        fun at(lat: Double, lon: Double): PagePoint {
+            val r = (100 - lat) * 20
+            val a = Math.toRadians((lon + 96) * 0.6)
+            return PagePoint(1000 + r * kotlin.math.sin(a), r * kotlin.math.cos(a) - 900)
+        }
+        val points = listOf(50.0 to -126.0, 50.0 to -96.0, 50.0 to -66.0, 25.0 to -66.0, 25.0 to -96.0, 25.0 to -126.0).map { (lat, lon) -> LatLon(lat, lon) to at(lat, lon) }
+        val page = listOf(PagePoint(300.0, 100.0), PagePoint(1700.0, 100.0), PagePoint(1700.0, 600.0), PagePoint(300.0, 600.0))
+        val geo = GeoReference(points, page, null)
+        for (x in 300..1700 step 100) for (y in 100..600 step 100) assertEquals("$x $y", 0f, geo.northUpTurn(PagePoint(x.toDouble(), y.toDouble())), 0f)
+    }
+
     /** A view across the date line gets the tiles on both sides, nearest the centre first. */
     @Test
     fun tilesAcrossTheDateLine() {

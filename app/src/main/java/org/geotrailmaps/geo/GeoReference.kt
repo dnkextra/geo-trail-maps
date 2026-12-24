@@ -3,6 +3,7 @@ package org.geotrailmaps.geo
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 
 /**
  * Links positions on the map page to positions on the earth.
@@ -86,8 +87,15 @@ class GeoReference(
      */
     fun northUpTurn(p: PagePoint): Float {
         val north = northAngle(p)
-        val lean = normalizeDegrees(north - northAngle(toPage(center)))
-        return if (lean.isFinite() && abs(lean) > MAX_LEAN_DEGREES) normalizeDegrees(-north) else 0f
+        val lean = normalizeDegrees(north - northAtCenter)
+        return if (lean.isFinite() && abs(lean) > usualLean) normalizeDegrees(-north) else 0f
+    }
+
+    private val northAtCenter by lazy { northAngle(toPage(center)) }
+
+    /** How far north leans on the map itself: across a country it can be tens of degrees. */
+    private val usualLean by lazy {
+        neatline.map { abs(normalizeDegrees(northAngle(it) - northAtCenter)) }.filter { it.isFinite() }.maxOrNull().let { max(it ?: 0f, MIN_LEAN_DEGREES) }
     }
 
     /** Which way north is at [p], degrees clockwise from the top of the page. */
@@ -102,8 +110,8 @@ class GeoReference(
         get() = toLatLon(PagePoint(neatline.map { it.x }.average(), neatline.map { it.y }.average()))
 }
 
-/** More than maps lean near their own area, less than anyone would call north up. */
-private const val MAX_LEAN_DEGREES = 5f
+/** Lean that's let be anywhere: less than anyone would notice. */
+private const val MIN_LEAN_DEGREES = 5f
 
 private val OLD_DATUMS = listOf("NAD27", "NAD 27", "NAD 1927", "North American 1927", "ED50", "European 1950", "OSGB", "Tokyo", "Pulkovo")
 
