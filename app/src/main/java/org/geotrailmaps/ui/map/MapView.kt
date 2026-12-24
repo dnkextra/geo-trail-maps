@@ -107,6 +107,9 @@ class MapViewport(
         freeReach?.let { min(bounded, size.width / (2 * it)) } ?: bounded
     }
 
+    /** The scale past which the page is enlarged rather than drawn sharper: some PDFs then take minutes, or come out wrong. */
+    val sharpScale: Float get() = max(fitScale * 64f, 64f)
+
     /** The most the map can zoom in with [p] in the middle. */
     private fun maxScaleAt(p: PagePoint): Float {
         // So far out in pixels, positions (floats) get too coarse to draw smoothly.
@@ -237,7 +240,8 @@ class MapViewport(
             // The view's centre stays within reach of the page's centre, unless it was taken
             // further (to where you are): there it moves freely, rather than jump back.
             val c = center
-            val further = abs(c.x - pageWidth / 2) > reach * 1.01 || abs(c.y - pageHeight / 2) > reach * 1.01
+            val slack = max(2 / scale, reach * 1e-6f) // for rounding, when held at the limit
+            val further = abs(c.x - pageWidth / 2) > reach + slack || abs(c.y - pageHeight / 2) > reach + slack
             offset = if (further) o else Offset(
                 o.x.coerceIn(p.x - (pageWidth / 2 + reach) * scale, p.x - (pageWidth / 2 - reach) * scale),
                 o.y.coerceIn(p.y - (pageHeight / 2 + reach) * scale, p.y - (pageHeight / 2 - reach) * scale),

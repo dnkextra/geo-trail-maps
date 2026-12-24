@@ -80,7 +80,7 @@ class PageTiles(private val pageWidth: Float, private val pageHeight: Float) {
      */
     fun level(viewport: MapViewport, baseScale: Float): Int? {
         fun useful(level: Int) = Math.scalb(1f, level) > baseScale * 1.1f
-        var level = PageTile.levelFor(viewport.scale)
+        var level = PageTile.levelFor(min(viewport.scale, viewport.sharpScale))
         while (useful(level) && covering(viewport, level).size > MAX_REQUEST) level--
         return level.takeIf { useful(it) }
     }

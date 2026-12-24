@@ -85,7 +85,12 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
     private fun search(query: String): Bundle? {
         if (closed || !searchable) return null
         // One the system stopped since the last job isn't the search's doing.
-        worker?.let { if (!it.page.asBinder().pingBinder()) replace(it, restart = true) }
+        worker?.let {
+            if (it.page.asBinder().pingBinder()) return@let
+            val rendered = proven
+            replace(it, restart = true)
+            proven = rendered
+        }
         val w = worker ?: return null
         return try {
             w.page.findText(query)
