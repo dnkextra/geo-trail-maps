@@ -93,11 +93,11 @@ class GeoMathTest {
 
     @Test
     fun mercatorAndLatLonMapsUseTheirOwnProjection() {
-        for (name in listOf("WGS_1984_Web_Mercator", "WGS_1984_Web_Mercator_Auxiliary_Sphere (EPSG:3857)", "WGS 84 / Pseudo-Mercator", "EPSG:3857")) {
+        for (name in listOf("WGS_1984_Web_Mercator", "WGS_1984_Web_Mercator_Auxiliary_Sphere (EPSG:3857)", "WGS 84 / Pseudo-Mercator", "EPSG:3857", "EPSG:102100")) {
             val e = worst(cornerMap(name, sw, ne, webMercator))
             assertTrue("$name: $e m", e < 0.01)
         }
-        for (name in listOf("GCS_WGS_1984", "WGS 84", "WGS 84 (EPSG:4326)", "EPSG:4326")) {
+        for (name in listOf("GCS_WGS_1984", "WGS 84", "WGS 84 (EPSG:4326)", "EPSG:4326", "NAD83(2011) (EPSG:6318)", "NZGD2000")) {
             val e = worst(cornerMap(name, sw, ne, plain))
             assertTrue("$name: $e m", e < 0.01)
         }
@@ -119,14 +119,30 @@ class GeoMathTest {
         }
     }
 
+    /** Corners either side of the date line, written as 180.1 or -179.9. */
     @Test
-    fun mercatorMapAcrossTheDateLine() {
-        val a = LatLon(-17.0, 179.9)
-        val b = LatLon(-16.8, 180.1)
-        val (geo, page) = cornerMap("EPSG:3857", a, b, webMercator)
-        val p = geo.toPage(LatLon(-16.9, -179.95))
-        assertEquals(page(LatLon(-16.9, 180.05)).x, p.x, 1e-6)
-        assertEquals(-179.95, geo.toLatLon(p).lon, 1e-9)
+    fun mapsAcrossTheDateLine() {
+        val east = { p: LatLon -> LatLon(p.lat, p.lon.mod(360.0)) }
+        for ((name, toXy) in listOf("EPSG:3857" to webMercator, "EPSG:4326" to plain)) for (right in listOf(180.1, -179.9)) {
+            val (geo, page) = cornerMap(name, LatLon(-17.0, 179.9), LatLon(-16.8, right)) { toXy(east(it)) }
+            for (lon in listOf(179.95, -179.95)) {
+                val p = LatLon(-16.93, lon)
+                assertEquals(page(p).x, geo.toPage(p).x, 1e-6)
+                assertEquals(page(p).y, geo.toPage(p).y, 1e-6)
+                assertEquals(0.0, Geodesy.distance(p, geo.toLatLon(page(p))), 1e-3)
+            }
+        }
+    }
+
+    /** Longitudes run on past 180, so the box of what's in view near the date line stays whole. */
+    @Test
+    fun longitudesDoNotWrapOffTheMap() {
+        for ((name, toXy) in listOf("EPSG:3857" to webMercator, "EPSG:4326" to plain)) {
+            val (geo, page) = cornerMap(name, LatLon(-41.4, 174.8), LatLon(-41.2, 175.2), toXy)
+            val farEast = page(LatLon(-41.3, 190.0))
+            assertEquals(190.0, geo.toLatLon(farEast).lon, 1e-6)
+            assertEquals(farEast.x, geo.toPage(LatLon(-41.3, -170.0)).x, 1e-3)
+        }
     }
 
     /** The row crossings decide inside/outside the same way [GeoReference.contains] does. */

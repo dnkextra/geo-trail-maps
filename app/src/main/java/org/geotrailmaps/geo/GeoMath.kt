@@ -98,11 +98,13 @@ object Geodesy {
 /** Flattens lat/lon to metres (or something proportional) on a plane, y up. */
 interface Projection {
     fun forward(p: LatLon): PagePoint
+
+    /** Longitude runs on past 180 rather than wrapping, so boxes of points across the date line stay whole. */
     fun inverse(p: PagePoint): LatLon
 }
 
 /** Longitude difference wrapped into -180..180 degrees, so maps can cross the date line. */
-private fun lonDelta(lon: Double, from: Double) = (lon - from + 540).mod(360.0) - 180
+internal fun lonDelta(lon: Double, from: Double) = (lon - from + 540).mod(360.0) - 180
 
 /** Mercator, as web maps use it: spherical, on WGS84 latitudes. */
 class MercatorProjection(private val center: LatLon) : Projection {
@@ -112,7 +114,7 @@ class MercatorProjection(private val center: LatLon) : Projection {
     }
 
     override fun inverse(p: PagePoint) =
-        LatLon(atan(sinh(p.y / EARTH_RADIUS_M)).deg(), lonDelta(center.lon + (p.x / EARTH_RADIUS_M).deg(), 0.0))
+        LatLon(atan(sinh(p.y / EARTH_RADIUS_M)).deg(), center.lon + (p.x / EARTH_RADIUS_M).deg())
 }
 
 /** Lat/lon used directly as y and x. */
@@ -121,7 +123,7 @@ class GeographicProjection(private val center: LatLon) : Projection {
         PagePoint(EARTH_RADIUS_M * lonDelta(p.lon, center.lon).rad(), EARTH_RADIUS_M * (p.lat - center.lat).rad())
 
     override fun inverse(p: PagePoint) =
-        LatLon(center.lat + (p.y / EARTH_RADIUS_M).deg(), lonDelta(center.lon + (p.x / EARTH_RADIUS_M).deg(), 0.0))
+        LatLon(center.lat + (p.y / EARTH_RADIUS_M).deg(), center.lon + (p.x / EARTH_RADIUS_M).deg())
 }
 
 /**

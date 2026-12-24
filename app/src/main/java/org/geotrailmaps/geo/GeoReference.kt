@@ -92,7 +92,9 @@ private val OLD_DATUMS = listOf("NAD27", "NAD 27", "NAD 1927", "North American 1
  * when it puts the control points where the page has them better than the usual one does.
  */
 private fun flattening(controlPoints: List<Pair<LatLon, PagePoint>>, crsName: String?): Projection {
-    val center = LatLon(controlPoints.map { it.first.lat }.average(), controlPoints.map { it.first.lon }.average())
+    // Measured from the first point: across the date line, 179.9 and -179.9 don't average to 0.
+    val lon0 = controlPoints.first().first.lon
+    val center = LatLon(controlPoints.map { it.first.lat }.average(), lon0 + controlPoints.map { lonDelta(it.first.lon, lon0) }.average())
     val local = LocalProjection(center)
     val name = crsName?.replace('_', ' ') ?: return local
     val named = when {
@@ -114,8 +116,8 @@ private fun flattening(controlPoints: List<Pair<LatLon, PagePoint>>, crsName: St
     return if (misfit(named) <= misfit(local)) named else local
 }
 
-private val MERCATOR = Regex("""mercator|EPSG:(3857|900913|3395)\b""", RegexOption.IGNORE_CASE)
+private val MERCATOR = Regex("""mercator|EPSG:(3857|900913|102100|3395)\b""", RegexOption.IGNORE_CASE)
 private val OTHER_MERCATOR = Regex("transverse|oblique|UTM", RegexOption.IGNORE_CASE)
 
 /** Names of plain lat/lon systems: ArcGIS's "GCS_...", and the usual ones by name or number. */
-private val GEOGRAPHIC = Regex("""^(GCS |(WGS ?84|NAD ?83|GDA ?94|GDA ?2020|ETRS ?89)( \(EPSG:\d+\))?$)|EPSG:(4326|4269|4283|7844|4258)\b""", RegexOption.IGNORE_CASE)
+private val GEOGRAPHIC = Regex("""^(GCS |(WGS ?84|NAD ?83|GDA ?94|GDA ?2020|ETRS ?89|NZGD ?2000|SIRGAS ?2000)( ?\([^)]*\))*$)|EPSG:(4326|4269|4283|7844|4258)\b""", RegexOption.IGNORE_CASE)
