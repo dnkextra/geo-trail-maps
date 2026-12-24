@@ -23,6 +23,7 @@ import org.geotrailmaps.data.LatLonBox
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.data.overlaps
 import org.geotrailmaps.data.FeatureType
+import org.geotrailmaps.render.MapLabel
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.ui.theme.MapStyle
 import androidx.compose.ui.graphics.toArgb
@@ -439,6 +440,14 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         if (geo == null || layer == null) emptyList()
         else features.filter { it.layerId == layer.id && it.points.isNotEmpty() }
             .map { f -> Triple(geo.toPage(f.points.first()), geo.toPage(f.points.last()), f.points.size) }
+    }
+
+    /** Text printed on the map (not in its margins) containing [query]; none if it can't be searched. */
+    suspend fun findLabels(query: String): List<MapLabel> {
+        val geo = entry.geo ?: return emptyList()
+        return renderer?.findText(query).orEmpty()
+            .mapNotNull { l -> l.places.filter(geo::contains).ifEmpty { null }?.let { l.copy(places = it) } }
+            .take(50)
     }
 
     private var mapLines: MapLines? = null

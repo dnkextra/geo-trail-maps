@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.geotrailmaps.geo.PagePoint
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -43,16 +44,31 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
     suspend fun render(left: Float, top: Float, scale: Float, widthPx: Int, heightPx: Int): Bitmap? =
         withContext(dispatcher) { if (closed) null else renderNow(left, top, scale, widthPx, heightPx) }
 
+    /** Text on the page containing [typed], or a shorter or longer form of it. Null if it can't be searched. */
+    suspend fun findText(typed: String): List<MapLabel>? = withContext(dispatcher) {
+        for (query in MapLabels.queries(typed)) {
+            val found = (if (closed) null else ask { it.findText(query) }) ?: return@withContext null
+            val labels = found.getStringArray("labels").orEmpty()
+            val places = found.getFloatArray("places") ?: FloatArray(0)
+            if (labels.isEmpty() || places.size != labels.size * 2) continue
+            return@withContext MapLabels.group(labels.mapIndexed { i, l -> l to PagePoint(places[2 * i].toDouble(), places[2 * i + 1].toDouble()) })
+        }
+        emptyList()
+    }
+
     fun renderThumbnail(maxSize: Int): Bitmap {
         val scale = maxSize.toFloat() / max(width, height)
         return renderNow(0f, 0f, scale, (width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
             ?: throw IOException("The PDF renderer stopped")
     }
 
-    private fun renderNow(left: Float, top: Float, scale: Float, widthPx: Int, heightPx: Int): Bitmap? {
+    private fun renderNow(left: Float, top: Float, scale: Float, widthPx: Int, heightPx: Int): Bitmap? =
+        ask { it.render(left, top, scale, widthPx, heightPx) }
+
+    private fun <T> ask(job: (IPdfPage) -> T): T? {
         val w = worker ?: return null
         return try {
-            w.page.render(left, top, scale, widthPx, heightPx).also { proven = true }
+            job(w.page).also { proven = true }
         } catch (e: DeadObjectException) {
             w.died()
             w.close()
@@ -61,9 +77,9 @@ class PdfPageRenderer(context: Context, private val file: File) : Closeable {
             Log.w(TAG, "PDF renderer died; restarting it", e)
             worker = runCatching { Worker() }.getOrNull()
             proven = false
-            renderNow(left, top, scale, widthPx, heightPx)
+            ask(job)
         } catch (e: Exception) {
-            Log.w(TAG, "PDF render failed", e)
+            Log.w(TAG, "PDF render or search failed", e)
             null
         }
     }

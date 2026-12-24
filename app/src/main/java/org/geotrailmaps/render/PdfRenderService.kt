@@ -6,11 +6,17 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
+import android.graphics.pdf.content.PdfPageTextContent
+import android.graphics.pdf.models.PageMatchBounds
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.ext.SdkExtensions
 import androidx.core.graphics.createBitmap
 
 /**
@@ -33,7 +39,7 @@ class PdfRenderService : Service() {
         }
     }
 
-    private inner class Page(fd: ParcelFileDescriptor) : IPdfPage.Stub() {
+    private inner class Page(private val fd: ParcelFileDescriptor) : IPdfPage.Stub() {
         // The renderer owns fd, and closes it.
         private val renderer = PdfRenderer(fd)
         private val page = renderer.openPage(0)
@@ -56,6 +62,26 @@ class PdfRenderService : Service() {
             page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             // In shared memory, so the app maps it rather than copying it out.
             bitmap.asShared().also { if (it !== bitmap) bitmap.recycle() }
+        }
+
+        override fun findText(query: String): Bundle? = job {
+            check(!closed) { "Closed" }
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> found(page.searchText(query), page.textContents, query)
+                // Android 13 and 14 got it in a system update, as a class of its own. It closes the file it's given.
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13 ->
+                    PdfRendererPreV(fd.dup()).use { r -> r.openPage(0).use { p -> found(p.searchText(query), p.textContents, query) } }
+                else -> null
+            }
+        }
+
+        private fun found(matches: List<PageMatchBounds>, contents: List<PdfPageTextContent>, query: String): Bundle {
+            val text = contents.joinToString("") { it.text }
+            val shown = matches.filter { it.bounds.isNotEmpty() }.take(MapLabels.MAX_MATCHES)
+            return Bundle().apply {
+                putStringArray("labels", shown.map { MapLabels.lineAt(text, it.textStartIndex, query) }.toTypedArray())
+                putFloatArray("places", shown.flatMap { m -> m.bounds.first().let { listOf(it.centerX(), it.centerY()) } }.toFloatArray())
+            }
         }
 
         override fun close() = job {

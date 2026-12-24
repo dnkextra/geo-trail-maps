@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -46,6 +47,7 @@ import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
+import org.geotrailmaps.render.MapLabel
 
 /** Features whose name or notes contain [query] (at least 2 characters). */
 fun searchMatches(query: String, features: List<Feature>): List<Feature> {
@@ -69,12 +71,12 @@ fun SearchPanel(query: String, onQueryChange: (String) -> Unit, onGo: () -> Unit
             singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close search") } },
-            placeholder = { Text("Coordinates or a name") },
+            placeholder = { Text("Coordinates, a name or map text") },
             // Enter goes to the coordinate, or to the only match.
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { onGo() }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus)
-                .semantics { contentDescription = "Search coordinates or feature names" },
+                .semantics { contentDescription = "Search coordinates, feature names or text on the map" },
         )
         Text(
             "e.g. 10.3241, -84.0215 · 10°19'27\"N 84°01'17\"W · 16P 830000 1142500",
@@ -93,12 +95,15 @@ fun SearchResults(
     query: String,
     features: List<Feature>,
     layers: List<FeatureLayer>,
+    /** Text on the map that matches; null while it's being looked for. */
+    labels: List<MapLabel>?,
     myLocation: LatLon?,
     format: CoordinateFormat,
     units: Units,
     onGoTo: (LatLon) -> Unit,
     onAddPoint: (LatLon) -> Unit,
     onShow: (Feature) -> Unit,
+    onShowLabel: (MapLabel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (query.isBlank()) return
@@ -144,10 +149,23 @@ fun SearchResults(
                     modifier = Modifier.clickable(onClickLabel = "Show on map") { onShow(f) },
                 )
             }
-            if (coordinate == null && matches.isEmpty()) {
+            items(labels.orEmpty(), key = { "label " + it.text }) { l ->
+                ListItem(
+                    headlineContent = { Text(l.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text("On the map" + if (l.places.size > 1) " in ${l.places.size} places" else "") },
+                    leadingContent = { Icon(Icons.Filled.TextFields, null) },
+                    colors = transparent,
+                    modifier = Modifier.clickable(onClickLabel = "Show on map") { onShowLabel(l) },
+                )
+            }
+            if (coordinate == null && matches.isEmpty() && labels?.isEmpty() != false) {
                 item {
                     Text(
-                        if (query.trim().length < 2) "Keep typing…" else "No coordinate or feature matches \"${query.trim()}\".",
+                        when {
+                            query.trim().length < 2 -> "Keep typing…"
+                            labels == null -> "Searching…"
+                            else -> "No coordinate, feature or map text matches \"${query.trim()}\"."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )

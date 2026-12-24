@@ -23,6 +23,7 @@ import org.geotrailmaps.live.status
 import org.geotrailmaps.live.toLiveRoute
 import org.geotrailmaps.track.RawPositions
 import org.geotrailmaps.track.TrackRecorder
+import kotlin.math.hypot
 import kotlin.math.atan2
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -203,6 +204,7 @@ import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.geo.TrailRoute
 import org.geotrailmaps.geo.normalizeDegrees
 import org.geotrailmaps.location.LocationTracker
+import org.geotrailmaps.render.MapLabel
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.render.BasemapTiles
 import org.geotrailmaps.ui.SettingsScreen
@@ -326,7 +328,15 @@ private fun MapContent(
     /** The bottom panel shows the search box (results float above it). */
     var searching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var searchPoint by remember { mutableStateOf<LatLon?>(null) }
+    /** Marked on the map: the coordinate gone to, or everywhere the text found is printed. */
+    var searchPoints by remember { mutableStateOf(emptyList<LatLon>()) }
+    /** Text on the map matching the search; null while looking, which starts once typing pauses. */
+    val searchLabels by produceState<List<MapLabel>?>(null, session, searching, searchQuery) {
+        value = null
+        if (!searching || searchQuery.trim().length < 2) return@produceState
+        delay(250)
+        value = session.findLabels(searchQuery)
+    }
     /** After search closes, the panel keeps riding the keyboard until it has slid away. */
     var holdForKeyboard by remember { mutableStateOf(false) }
     var keyboardShownWhileSearching by remember { mutableStateOf(false) }
@@ -843,9 +853,18 @@ private fun MapContent(
     fun goTo(p: LatLon) {
         closeSearch()
         stopFollowing()
-        searchPoint = p
+        searchPoints = listOf(p)
         viewport.showPoint(geo!!.toPage(p))
         if (!entry.offMap && !geo.contains(p)) showMessage("That point is outside this map.")
+    }
+
+    /** Marks everywhere [l] is printed, and goes to the nearest. */
+    fun goTo(l: MapLabel) {
+        closeSearch()
+        stopFollowing()
+        val c = viewport.center
+        searchPoints = l.places.map { geo!!.toLatLon(it) }
+        viewport.showPoint(l.places.minBy { hypot(it.x - c.x, it.y - c.y) })
     }
 
     fun showEvent(e: RecentEvent) {
@@ -1204,7 +1223,7 @@ private fun MapContent(
                         // on the map; this tap only clears it, the next hides the controls.
                         val highlighted = selectedId != null
                         selectedId = null
-                        searchPoint = null
+                        searchPoints = emptyList()
                         if (highlighted) return@MapView
                         chromeHidden = !chromeHidden
                         if (chromeHidden && !settings.fullscreenHintShown) {
@@ -1306,7 +1325,7 @@ private fun MapContent(
                     drawStops(stops, l.progress.next, proj, viewport, highlight = liveDragged ?: newStop)
                 }
                 if (navigationPanelOpen && !addingTrails) drawStops(shownPlan.stops, 0, proj, viewport, highlight = draggedStop)
-                searchPoint?.let { drawSearchMarker(it, proj) }
+                searchPoints.forEach { drawSearchMarker(it, proj) }
                 if (myLatLon != null) drawLocation(myLatLon, location?.accuracy, heading, proj, stale)
                 // Upright on a turned map, like the pins.
                 if (placing) viewport.toScreen(viewport.center).let { c -> rotate(-viewport.rotation, c) { drawCrosshair(c) } }
@@ -1388,6 +1407,7 @@ private fun MapContent(
                     query = searchQuery,
                     features = session.features,
                     layers = session.layers,
+                    labels = searchLabels,
                     myLocation = myLatLon,
                     format = format,
                     units = units,
@@ -1402,6 +1422,7 @@ private fun MapContent(
                         closeSearch()
                         showFeature(f)
                     },
+                    onShowLabel = { goTo(it) },
                     // Gets only the space left after the panel, so many results can't squeeze it.
                     modifier = Modifier.weight(1f, fill = false).windowInsetsPadding(horizontalSafeArea).padding(horizontal = 8.dp, vertical = 6.dp),
                 )
@@ -1535,7 +1556,8 @@ private fun MapContent(
                                     val coordinate = CoordinateParser.parse(searchQuery)
                                     when {
                                         coordinate != null -> goTo(coordinate)
-                                        matches.size == 1 -> {
+                                        matches.isEmpty() && searchLabels?.size == 1 -> goTo(searchLabels!!.single())
+                                        matches.size == 1 && searchLabels.isNullOrEmpty() -> {
                                             val f = matches.single()
                                             closeSearch()
                                             showFeature(f)
