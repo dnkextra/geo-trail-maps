@@ -103,7 +103,7 @@ To restyle the app, start with `ui/theme/Theme.kt`. Screen layouts are plain Com
 
 ## How georeferencing works
 
-The parser reads the control points from the PDF: GPTS lat/lon paired with LPTS page positions. It flattens lat/lon with a transverse Mercator projection centred on the map, then fits a projective transform to the page. This means no projection database (PROJ/GDAL) is needed. In a test, a 60 km UTM map georeferenced only by its corners came out within 5 m.
+The parser reads the control points from the PDF: GPTS lat/lon paired with LPTS page positions. It flattens lat/lon, then fits a projective transform to the page. Maps whose coordinate system is Mercator (as web maps use) or plain lat/lon are flattened the same way; all others with a transverse Mercator projection centred on the map. This means no projection database (PROJ/GDAL) is needed. In a test, a 60 km UTM map georeferenced only by its corners came out within 5 m, and Mercator and lat/lon maps are exact. Continent-wide Albers projections are the weak spot: about 4 m off on a 20 km map and 15 m on a 40 km one.
 
 ## Limitations
 

@@ -67,6 +67,68 @@ class GeoMathTest {
         assert(err < 5.0) { "error $err m" }
     }
 
+    /** A 40 km page ruled in [toXy]'s plane, georeferenced only by its corners. */
+    private fun cornerMap(crs: String?, sw: LatLon, ne: LatLon, toXy: (LatLon) -> Pair<Double, Double>): Pair<GeoReference, (LatLon) -> PagePoint> {
+        val (x0, y0) = toXy(sw)
+        val (x1, y1) = toXy(ne)
+        val page = { p: LatLon -> toXy(p).let { (x, y) -> PagePoint((x - x0) / (x1 - x0) * 6705, (y1 - y) / (y1 - y0) * 4230) } }
+        val corners = listOf(sw, LatLon(ne.lat, sw.lon), ne, LatLon(sw.lat, ne.lon)).map { it to page(it) }
+        return GeoReference(corners, corners.map { it.second }, crs) to page
+    }
+
+    private val sw = LatLon(-32.925, 116.755)
+    private val ne = LatLon(-32.697, 117.185)
+    private val webMercator = { p: LatLon -> p.lon to Math.toDegrees(kotlin.math.asinh(kotlin.math.tan(Math.toRadians(p.lat)))) }
+    private val plain = { p: LatLon -> p.lon to p.lat }
+
+    /** Worst ground distance between where the page draws a place and where we'd put it. */
+    private fun worst(map: Pair<GeoReference, (LatLon) -> PagePoint>): Double = (0..10).flatMap { i -> (0..10).map { j -> i to j } }.maxOf { (i, j) ->
+        val p = LatLon(sw.lat + (ne.lat - sw.lat) * i / 10, sw.lon + (ne.lon - sw.lon) * j / 10)
+        val at = map.second(p)
+        val back = map.first.toPage(map.first.toLatLon(at))
+        assertEquals(at.x, back.x, 1e-6)
+        assertEquals(at.y, back.y, 1e-6)
+        Geodesy.distance(p, map.first.toLatLon(at))
+    }
+
+    @Test
+    fun mercatorAndLatLonMapsUseTheirOwnProjection() {
+        for (name in listOf("WGS_1984_Web_Mercator", "WGS_1984_Web_Mercator_Auxiliary_Sphere (EPSG:3857)", "WGS 84 / Pseudo-Mercator", "EPSG:3857")) {
+            val e = worst(cornerMap(name, sw, ne, webMercator))
+            assertTrue("$name: $e m", e < 0.01)
+        }
+        for (name in listOf("GCS_WGS_1984", "WGS 84", "WGS 84 (EPSG:4326)", "EPSG:4326")) {
+            val e = worst(cornerMap(name, sw, ne, plain))
+            assertTrue("$name: $e m", e < 0.01)
+        }
+        // Without a name there's nothing to go by: this is the error the name saves.
+        assertTrue(worst(cornerMap(null, sw, ne, webMercator)) > 20)
+    }
+
+    /** A UTM page that wrongly names lat/lon or Mercator, and one that names transverse Mercator. */
+    @Test
+    fun wrongCoordinateSystemNameIsNotBelieved() {
+        val size = 40000.0
+        fun page(e: Double, n: Double) = PagePoint((e - 480000) / 6, (6380000 - n) / 6)
+        fun ground(e: Double, n: Double) = Utm.toLatLon(Utm.Coord(50, false, e, n))
+        val corners = listOf(480000.0 to 6380000.0, 480000.0 to 6380000 - size, 480000 + size to 6380000 - size, 480000 + size to 6380000.0)
+        for (name in listOf("GCS_WGS_1984", "WGS_1984_Web_Mercator", "WGS_1984_Transverse_Mercator", "WGS_1984_UTM_Zone_50S")) {
+            val geo = GeoReference(corners.map { (e, n) -> ground(e, n) to page(e, n) }, corners.map { (e, n) -> page(e, n) }, name)
+            val err = Geodesy.distance(geo.toLatLon(page(497000.0, 6363000.0)), ground(497000.0, 6363000.0))
+            assertTrue("$name: $err m", err < 1)
+        }
+    }
+
+    @Test
+    fun mercatorMapAcrossTheDateLine() {
+        val a = LatLon(-17.0, 179.9)
+        val b = LatLon(-16.8, 180.1)
+        val (geo, page) = cornerMap("EPSG:3857", a, b, webMercator)
+        val p = geo.toPage(LatLon(-16.9, -179.95))
+        assertEquals(page(LatLon(-16.9, 180.05)).x, p.x, 1e-6)
+        assertEquals(-179.95, geo.toLatLon(p).lon, 1e-9)
+    }
+
     /** The row crossings decide inside/outside the same way [GeoReference.contains] does. */
     @Test
     fun neatlineCrossingsMatchContains() {

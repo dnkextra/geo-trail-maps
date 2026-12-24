@@ -3,6 +3,7 @@ package org.geotrailmaps.geo
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.cosh
@@ -94,15 +95,44 @@ object Geodesy {
     }
 }
 
+/** Flattens lat/lon to metres (or something proportional) on a plane, y up. */
+interface Projection {
+    fun forward(p: LatLon): PagePoint
+    fun inverse(p: PagePoint): LatLon
+}
+
+/** Longitude difference wrapped into -180..180 degrees, so maps can cross the date line. */
+private fun lonDelta(lon: Double, from: Double) = (lon - from + 540).mod(360.0) - 180
+
+/** Mercator, as web maps use it: spherical, on WGS84 latitudes. */
+class MercatorProjection(private val center: LatLon) : Projection {
+    override fun forward(p: LatLon): PagePoint {
+        val s = sin(p.lat.coerceIn(-89.9, 89.9).rad())
+        return PagePoint(EARTH_RADIUS_M * lonDelta(p.lon, center.lon).rad(), EARTH_RADIUS_M * 0.5 * ln((1 + s) / (1 - s)))
+    }
+
+    override fun inverse(p: PagePoint) =
+        LatLon(atan(sinh(p.y / EARTH_RADIUS_M)).deg(), lonDelta(center.lon + (p.x / EARTH_RADIUS_M).deg(), 0.0))
+}
+
+/** Lat/lon used directly as y and x. */
+class GeographicProjection(private val center: LatLon) : Projection {
+    override fun forward(p: LatLon) =
+        PagePoint(EARTH_RADIUS_M * lonDelta(p.lon, center.lon).rad(), EARTH_RADIUS_M * (p.lat - center.lat).rad())
+
+    override fun inverse(p: PagePoint) =
+        LatLon(center.lat + (p.y / EARTH_RADIUS_M).deg(), lonDelta(center.lon + (p.x / EARTH_RADIUS_M).deg(), 0.0))
+}
+
 /**
  * Spherical transverse Mercator centred on a point. Used to flatten lat/lon before fitting
  * the page transform, so the fit stays accurate on maps that span tens of kilometres.
  */
-class LocalProjection(private val center: LatLon) {
+class LocalProjection(private val center: LatLon) : Projection {
     private val lat0 = center.lat.rad()
     private val lon0 = center.lon.rad()
 
-    fun forward(p: LatLon): PagePoint {
+    override fun forward(p: LatLon): PagePoint {
         val lat = p.lat.rad()
         val dLon = p.lon.rad() - lon0
         val b = (cos(lat) * sin(dLon)).coerceIn(-0.999999, 0.999999)
@@ -111,7 +141,7 @@ class LocalProjection(private val center: LatLon) {
         return PagePoint(x, y)
     }
 
-    fun inverse(p: PagePoint): LatLon {
+    override fun inverse(p: PagePoint): LatLon {
         val d = p.y / EARTH_RADIUS_M + lat0
         val xr = p.x / EARTH_RADIUS_M
         val lat = asin((sin(d) / cosh(xr)).coerceIn(-1.0, 1.0))
@@ -157,13 +187,18 @@ class Homography(private val h: DoubleArray) {
          * Least-squares fit mapping [from] onto [to]. Four or more points give a full
          * projective fit; three give an affine one.
          */
-        fun fit(from: List<PagePoint>, to: List<PagePoint>): Homography {
+        fun fit(from: List<PagePoint>, to: List<PagePoint>): Homography = fit(from, to, projective = from.size >= 4)
+
+        /** Least-squares fit of an affine transform, however many points there are. */
+        fun fitAffine(from: List<PagePoint>, to: List<PagePoint>): Homography = fit(from, to, projective = false)
+
+        private fun fit(from: List<PagePoint>, to: List<PagePoint>, projective: Boolean): Homography {
             require(from.size == to.size && from.size >= 3) { "Need at least 3 control points" }
             val nf = normalizer(from)
             val nt = normalizer(to)
             val src = from.map { nf.map(it.x, it.y) }
             val dst = to.map { nt.map(it.x, it.y) }
-            val unknowns = if (from.size >= 4) 8 else 6
+            val unknowns = if (projective) 8 else 6
             val ata = Array(unknowns) { DoubleArray(unknowns) }
             val atb = DoubleArray(unknowns)
             for (k in src.indices) {

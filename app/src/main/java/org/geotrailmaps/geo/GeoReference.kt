@@ -5,10 +5,8 @@ import kotlin.math.hypot
 /**
  * Links positions on the map page to positions on the earth.
  *
- * Built from control points (lat/lon <-> page position). Lat/lon is first flattened with a
- * transverse Mercator projection centred on the map, then a projective transform is fitted
- * to the page. For the projections maps normally use (UTM, state plane, Lambert) this is
- * accurate to well under the precision of a phone GPS.
+ * Built from control points (lat/lon <-> page position). Lat/lon is first flattened (see
+ * [flattening]), then a projective transform is fitted to the page.
  */
 class GeoReference(
     val controlPoints: List<Pair<LatLon, PagePoint>>,
@@ -24,9 +22,7 @@ class GeoReference(
     val oldDatum: Boolean
         get() = crsName?.replace('_', ' ')?.let { n -> OLD_DATUMS.any { n.contains(it, ignoreCase = true) } } == true
 
-    private val projection = LocalProjection(
-        LatLon(controlPoints.map { it.first.lat }.average(), controlPoints.map { it.first.lon }.average()),
-    )
+    private val projection = flattening(controlPoints, crsName)
     private val toPageTransform = Homography.fit(
         controlPoints.map { projection.forward(it.first) },
         controlPoints.map { it.second },
@@ -85,3 +81,41 @@ class GeoReference(
 }
 
 private val OLD_DATUMS = listOf("NAD27", "NAD 27", "NAD 1927", "North American 1927", "ED50", "European 1950", "OSGB", "Tokyo", "Pulkovo")
+
+/**
+ * How to flatten lat/lon before fitting the page.
+ *
+ * Normally a transverse Mercator centred on the map: for UTM, state plane and Lambert maps it
+ * is accurate to well under the precision of a phone GPS. Mercator (web maps) and plain
+ * lat/lon pages stretch differently from top to bottom, which would put the middle of a 40 km
+ * map tens of metres off, so those use the projection the file names. That's only believed
+ * when it puts the control points where the page has them better than the usual one does.
+ */
+private fun flattening(controlPoints: List<Pair<LatLon, PagePoint>>, crsName: String?): Projection {
+    val center = LatLon(controlPoints.map { it.first.lat }.average(), controlPoints.map { it.first.lon }.average())
+    val local = LocalProjection(center)
+    val name = crsName?.replace('_', ' ') ?: return local
+    val named = when {
+        MERCATOR.containsMatchIn(name) && !OTHER_MERCATOR.containsMatchIn(name) -> MercatorProjection(center)
+        GEOGRAPHIC.containsMatchIn(name) -> GeographicProjection(center)
+        else -> return local
+    }
+    // Three points fit any projection exactly, so they can't tell.
+    if (controlPoints.size < 4) return named
+    fun misfit(p: Projection): Double {
+        val flat = controlPoints.map { p.forward(it.first) }
+        val fit = Homography.fitAffine(flat, controlPoints.map { it.second })
+        return flat.indices.sumOf { i ->
+            val q = fit.map(flat[i].x, flat[i].y)
+            val at = controlPoints[i].second
+            (q.x - at.x) * (q.x - at.x) + (q.y - at.y) * (q.y - at.y)
+        }
+    }
+    return if (misfit(named) <= misfit(local)) named else local
+}
+
+private val MERCATOR = Regex("""mercator|EPSG:(3857|900913|3395)\b""", RegexOption.IGNORE_CASE)
+private val OTHER_MERCATOR = Regex("transverse|oblique|UTM", RegexOption.IGNORE_CASE)
+
+/** Names of plain lat/lon systems: ArcGIS's "GCS_...", and the usual ones by name or number. */
+private val GEOGRAPHIC = Regex("""^(GCS |(WGS ?84|NAD ?83|GDA ?94|GDA ?2020|ETRS ?89)( \(EPSG:\d+\))?$)|EPSG:(4326|4269|4283|7844|4258)\b""", RegexOption.IGNORE_CASE)
