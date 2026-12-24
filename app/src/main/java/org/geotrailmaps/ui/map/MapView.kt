@@ -224,10 +224,13 @@ class MapViewport(
         fitted = false
         val reach = freeReach
         if (reach != null) {
-            // The view's centre stays within reach of the page's centre.
             val o = offset + delta
             val p = pivot
-            offset = Offset(
+            // The view's centre stays within reach of the page's centre, unless it was taken
+            // further (to where you are): there it moves freely, rather than jump back.
+            val c = center
+            val further = abs(c.x - pageWidth / 2) > reach * 1.01 || abs(c.y - pageHeight / 2) > reach * 1.01
+            offset = if (further) o else Offset(
                 o.x.coerceIn(p.x - (pageWidth / 2 + reach) * scale, p.x - (pageWidth / 2 - reach) * scale),
                 o.y.coerceIn(p.y - (pageHeight / 2 + reach) * scale, p.y - (pageHeight / 2 - reach) * scale),
             )

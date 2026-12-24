@@ -80,6 +80,16 @@ class MapViewportTest {
         assertEquals(50_500.0, v.center.x, 0.5)
     }
 
+    /** Beyond its reach (where the locate button can take it), dragging moves the view by the drag, not back to the map. */
+    @Test
+    fun beyondItsReachAFreeViewStillPansFreely() {
+        val v = MapViewport(1000f, 1000f, freeReach = 50_000f).apply { onSizeChanged(IntSize(1000, 1000)) }
+        v.centerOn(PagePoint(200_000.0, 100_000.0))
+        v.panBy(Offset(-100f, 50f))
+        assertEquals(200_100.0, v.center.x, 0.5)
+        assertEquals(99_950.0, v.center.y, 0.5)
+    }
+
     @Test
     fun aFreeViewZoomsOutToShowItsReach() {
         val v = MapViewport(1000f, 1000f, freeReach = 50_000f).apply { onSizeChanged(IntSize(1000, 1000)) }
