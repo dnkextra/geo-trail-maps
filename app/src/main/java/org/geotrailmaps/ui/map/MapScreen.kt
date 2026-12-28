@@ -151,6 +151,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
@@ -1666,7 +1667,7 @@ private fun MapContent(
                             )
                         } else {
                             Column {
-                            StatusLine(geo, location, fixAgeSeconds, hasLocationPermission, locationOn, format, units, onRequestLocationPermission, openLocationSettings)
+                            StatusLine(geo, location, fixAgeSeconds, hasLocationPermission, locationOn, format, units, onRequestLocationPermission, openLocationSettings, onCopy = { copyCoordinates(context, it) })
                             MainToolbar(
                                 georeferenced = geo != null,
                                 shownCount = session.shownFeatures.size,
@@ -1998,12 +1999,15 @@ private fun StatusLine(
     units: Units,
     onRequestPermission: () -> Unit,
     onOpenLocationSettings: () -> Unit,
+    onCopy: (LatLon) -> Unit,
 ) {
     val myLatLon = location?.let { LatLon(it.latitude, it.longitude) }
     val stale = fixAgeSeconds != null && fixAgeSeconds > STALE_FIX_SECONDS
     val text: String
     var action: (() -> Unit)? = null
     var actionLabel = "Allow"
+    // Only while your coordinates show: once GPS is lost, an old position could pass for where you are.
+    var copy: (() -> Unit)? = null
     when {
         geo == null -> text = "This PDF has no location information, so GPS is unavailable."
         !hasPermission -> { text = "Location permission is off."; action = onRequestPermission }
@@ -2017,14 +2021,18 @@ private fun StatusLine(
         else -> {
             val acc = location?.accuracy?.let { " ±" + Formats.distance(it.toDouble(), units) } ?: ""
             text = Formats.coordinate(myLatLon, format) + acc
+            copy = { onCopy(myLatLon) }
         }
     }
     Row(
         Modifier.fillMaxWidth().height(44.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f))
-            .background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .then(copy?.let { Modifier.clickable(onClickLabel = "Copy your coordinates", role = Role.Button, onClick = it) } ?: Modifier)
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = copy == null))
+        if (copy != null) Icon(Icons.Filled.ContentCopy, null, Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         if (action != null) TextButton(onClick = action) { Text(actionLabel) }
     }
 }
