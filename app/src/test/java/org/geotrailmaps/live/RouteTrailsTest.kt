@@ -53,9 +53,9 @@ class RouteTrailsTest {
 
     @Test
     fun theLatestMapWithTrailsForItIsFollowed() {
-        // Another map of the same place, with a shorter trail that starts and ends 20 m away.
-        val both = walking.open("newer", trail(0 to 20, 2000 to 20))
-        assertEquals(2040.0, both.way(me, stop).length, 10.0)
+        // Another map of the same place, with a shorter trail that starts and ends 90 m away.
+        val both = walking.open("newer", trail(0 to 90, 2000 to 90))
+        assertEquals(2180.0, both.way(me, stop).length, 10.0)
         // Back to the first.
         val back = both.open("here", here)
         assertEquals(listOf("here", "newer"), back.from)
@@ -74,7 +74,8 @@ class RouteTrailsTest {
 
     @Test
     fun someoneOnATrailIsntSentOffIt() {
-        // One goes 7 of the 10 km from here; the other starts 2 km away, and reaches the Stop.
+        // One goes 7 of the 10 km from here; the other starts 2 km away, and reaches the Stop,
+        // 588 m from where the first ends.
         val goal = at(10_000.0, 0.0)
         val underfoot = trail(0 to 0, 7000 to 0)
         val away = trail(0 to 2000, 10_000 to 0)
@@ -82,15 +83,70 @@ class RouteTrailsTest {
             for (x in 0..6000 step 1000) {
                 val way = trails.way(at(x.toDouble(), 0.0), goal, fromMe = true)
                 assertTrue("on a trail from $x m", way.pieces.first().onTrail)
-                assertEquals(3000.0, way.offTrail, 5.0)
+                assertEquals(588.0, way.offTrail, 5.0)
             }
-            // Between two Stops nobody's on it yet, so less off trail is better.
-            assertEquals(1961.0, trails.way(me, goal).offTrail, 5.0)
+            assertEquals(588.0, trails.way(me, goal).offTrail, 5.0)
         }
     }
 
     @Test
-    fun aStubUnderfootIsNoReasonToTakeIt() {
+    fun aTrailUnderfootIsKeptToWhenTheOtherIsntReachedFromIt() {
+        // One goes 7 of the 10 km; the other, 1.5 km away, turns away from it before getting there.
+        val goal = at(10_000.0, 0.0)
+        for (trails in bothOrders(trail(0 to 0, 7000 to 0), trail(0 to 1500, 500 to 9000, 10_000 to 9000, 10_000 to 0))) {
+            val way = trails.way(me, goal, fromMe = true)
+            assertTrue(way.pieces.first().onTrail)
+            assertEquals(3000.0, way.offTrail, 5.0)
+        }
+    }
+
+    @Test
+    fun whereOneMapsTrailEndsItGoesOnAlongAnothers() {
+        val goal = at(10_000.0, 0.0)
+        // How long the trail underfoot is, and how far away the one that goes all the way is.
+        for ((length, away) in listOf(400 to 350, 2100 to 150)) {
+            for (trails in bothOrders(trail(0 to 0, length to 0), trail(0 to away, 10_000 to away, 10_000 to 0))) for (fromMe in listOf(true, false)) {
+                val way = trails.way(me, goal, fromMe)
+                assertEquals("$length m, $fromMe", away.toDouble(), way.offTrail, 5.0)
+                assertEquals(10_000.0 + 2 * away, way.length, 10.0) // not back along it
+                if (fromMe) assertTrue(way.pieces.first().onTrail)
+                assertEquals(goal, way.points.last())
+                assertEquals(listOf(way.pieces.size), way.legEnds)
+                way.pieces.zipWithNext { a, b -> assertEquals(0.0, Geodesy.distance(a.points.last(), b.points.first()), 1.0) }
+            }
+        }
+    }
+
+    @Test
+    fun aDeadEndIsntTakenWhenAnotherTrailIsNear() {
+        // It goes 2.1 km off to one side; the other is 1 km away, and goes to the Stop.
+        val goal = at(10_000.0, 0.0)
+        for (trails in bothOrders(trail(0 to 0, 1500 to -1470), trail(0 to 1000, 10_000 to 1000, 10_000 to 0))) {
+            assertEquals(1000.0, trails.way(me, goal, fromMe = true).offTrail, 10.0)
+        }
+    }
+
+    @Test
+    fun aWayCanGoOverThreeMaps() {
+        val goal = at(9000.0, 0.0)
+        val sheets = listOf(trail(0 to 0, 3000 to 0), trail(3200 to 0, 6000 to 0), trail(6200 to 0, 9000 to 0))
+        for (order in listOf(listOf(0, 1, 2), listOf(2, 1, 0), listOf(1, 2, 0))) {
+            val trails = order.fold(RouteTrails.NONE) { t, i -> t.open("sheet $i", sheets[i]) }
+            val way = trails.way(me, goal, fromMe = true)
+            assertEquals(400.0, way.offTrail, 5.0)
+            assertEquals(9000.0, way.length, 10.0)
+        }
+    }
+
+    @Test
+    fun theLatestIsUsedWhenTheyreAboutTheSame() {
+        // The same trail drawn 20 m apart, and someone on the older map's.
+        val trails = RouteTrails.NONE.open("older", trail(0 to 0, 2000 to 0)).open("latest", trail(0 to 20, 2000 to 20))
+        for (fromMe in listOf(true, false)) assertEquals(40.0, trails.way(me, stop, fromMe).offTrail, 2.0)
+    }
+
+    @Test
+    fun aStubUnderfootDoesntHideAnothersTrail() {
         val goal = at(10_000.0, 0.0)
         for (trails in bothOrders(trail(0 to 0, 100 to 0), trail(0 to 300, 10_000 to 300, 10_000 to 0))) {
             assertEquals(300.0, trails.way(me, goal, fromMe = true).offTrail, 5.0)
@@ -131,6 +187,16 @@ class RouteTrailsTest {
     }
 
     @Test
+    fun theMapUnderfootIsKeptDespiteALongTrailOnAllOfThem() {
+        // In every map's network, so the box around each has everything in it.
+        val long = listOf(at(-20_000.0, -20_000.0), at(-20_000.0, 20_000.0), at(20_000.0, 20_000.0))
+        val trails = (0..3).fold(RouteTrails.NONE) { t, i ->
+            t.open("sheet $i", TrailNetwork(trail(i * 1000 to 0, (i + 1) * 1000 to 0).lines + listOf(long)))
+        }
+        assertEquals(listOf("sheet 3", "sheet 1", "sheet 0"), trails.from)
+    }
+
+    @Test
     fun aTrailGoneIsTakenOutOfEveryMap() {
         val shared = listOf(at(0.0, 0.0), at(2000.0, 0.0))
         val a = TrailNetwork(here.lines + listOf(shared))
@@ -138,13 +204,15 @@ class RouteTrailsTest {
         val trails = walking.open("a", a).open("b", b)
         assertEquals(2000.0, trails.way(me, stop).length, 5.0)
         val gone = setOf(shared.toList()) // equal, not the same list
-        val rebuilt = trails.rebuiltWithout(gone, emptyMap())
+        val rebuilt = trails.rebuiltWithout(gone, emptyList(), emptyMap())
         assertEquals(setOf(a, b), rebuilt.keys) // not the one that never had it
         val after = trails.replaced(rebuilt)
         assertEquals(listOf("a", "here"), after.from) // nothing's left of the other
         assertEquals(3000.0, after.way(me, stop).length, 10.0)
         // Still the map's own, as when it's moved there from all maps.
-        assertEquals(setOf(b), trails.rebuiltWithout(gone, mapOf("a" to gone)).keys)
+        assertEquals(setOf(b), trails.rebuiltWithout(gone, emptyList(), mapOf("a" to gone.toList())).keys)
+        // Nor when another copy of it is still a trail on all maps.
+        assertTrue(trails.rebuiltWithout(gone, listOf(shared.toList()), emptyMap()).isEmpty())
         // One its map has replaced meanwhile isn't overwritten.
         val newer = trails.open("a", here).replaced(rebuilt)
         assertSame(newer, newer.open("a", here))

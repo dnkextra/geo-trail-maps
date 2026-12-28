@@ -154,10 +154,12 @@ object LiveChecks {
             before = now
             if (gone.isEmpty()) return@collect
             val kept = trails
-            // A layer or line moved to one map is still a trail there.
-            val own = kept.from.map { it to trailsIn(library.value.loadFeatures(it)) }
+            // A layer or line moved to one map is still a trail there, as are the PDF's own (one picked from it is the same line).
+            val own = kept.from.associateWith { map ->
+                trailsIn(library.value.loadFeatures(map)).flatMap { it.segments } + library.value.trailCache(map).pdfTrails.orEmpty()
+            }
             val rebuilt = withContext(Dispatchers.Default) {
-                kept.rebuiltWithout(gone.toHashSet(), own.associate { (map, list) -> map to list.flatMapTo(HashSet()) { it.segments } })
+                kept.rebuiltWithout(gone.toHashSet(), now.flatMap { it.segments }, own)
             }
             if (rebuilt.isNotEmpty()) trails = trails.replaced(rebuilt)
         }
