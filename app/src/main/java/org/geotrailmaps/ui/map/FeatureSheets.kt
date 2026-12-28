@@ -331,10 +331,13 @@ private fun TrackMapsList(maps: List<TrackMap>, onOpen: (TrackMap) -> Unit) {
 /** What's asked before something is deleted. */
 data class DeleteQuestion(val title: String, val text: String? = null)
 
-/** Asked before deleting [f]; deleting the track being recorded ([recording]) stops it. [otherMap]: the name of the map it's kept with, if that's not the open one. */
-fun deleteQuestion(f: Feature, recording: Boolean, otherMap: String? = null) = when {
+/**
+ * Asked before deleting [f]; deleting the track being recorded ([recording]) stops it. [onAllMaps]: it's
+ * kept with them. [otherMap]: the name of the map it's kept with, if that's not the open one.
+ */
+fun deleteQuestion(f: Feature, recording: Boolean, onAllMaps: Boolean, otherMap: String? = null) = when {
     recording -> DeleteQuestion("Delete \"${f.name}\" and stop recording it?")
-    f.layerId == FeatureLayer.DEFAULT_GLOBAL_ID -> DeleteQuestion("Delete \"${f.name}\" from all maps?")
+    onAllMaps -> DeleteQuestion("Delete \"${f.name}\" from every map?")
     else -> DeleteQuestion("Delete \"${f.name}\"?", otherMap?.let(::goneFrom))
 }
 
@@ -423,6 +426,8 @@ fun FeatureEditSheet(
     keepWith: KeepWith? = null,
     /** The name of the map it's kept with, if that's not the open one. */
     otherMap: String? = null,
+    /** Kept with all maps. */
+    onAllMaps: Boolean = false,
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
     // The names of every feature, imported ones too, less this one's own.
@@ -631,7 +636,7 @@ fun FeatureEditSheet(
         }
     }
     if (confirmingDelete) {
-        val question = deleteQuestion(feature, recording = track?.recording != null, otherMap)
+        val question = deleteQuestion(feature, recording = track?.recording != null, onAllMaps, otherMap)
         ConfirmDeleteDialog(
             question.title, question.text,
             onDelete = { confirmingDelete = false; onDelete(); onDismiss() },
@@ -682,6 +687,8 @@ fun FeatureListSheet(
     layers: List<FeatureLayer>,
     /** Which of [features] are drawn. */
     shownIds: Set<String>,
+    /** Said under them: what of nearby maps couldn't be shown or used. */
+    nearbyNotes: List<String>,
     basemap: BasemapSource?,
     /** Every background map that can be chosen. */
     basemaps: List<BasemapSource>,
@@ -783,7 +790,7 @@ fun FeatureListSheet(
                             DropdownMenuItem(
                                 text = { Text("Delete") },
                                 leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                onClick = { menu = false; deleting = deleteQuestion(f, f.id == recordingId, nearbyMaps.find { it.id == nearbyMapOf(f.layerId) }?.name) to { actions.onDelete(f) } },
+                                onClick = { menu = false; deleting = deleteQuestion(f, f.id == recordingId, onAllMaps = layers.any { it.id == f.layerId && it.global }, nearbyMaps.find { it.id == nearbyMapOf(f.layerId) }?.name) to { actions.onDelete(f) } },
                             )
                         }
                     }
@@ -900,13 +907,14 @@ fun FeatureListSheet(
                     },
                     supportingContent = {
                         Row(Modifier.alpha(if (shown) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
-                            Text((if (layer.visible) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + itemsText(layer.visible, items.count { it.id in shownIds }, items.size))
+                            Text((if (shown) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + itemsText(shown, items.count { it.id in shownIds }, items.size))
                             Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
                         }
                     },
                     leadingContent = {
+                        // Unticked while its map's group is, as it doesn't show: ticking it shows both.
                         Checkbox(
-                            checked = layer.visible,
+                            checked = shown,
                             onCheckedChange = { actions.onLayerVisible(layer, it) },
                             // A default layer has no colour of its own.
                             colors = if (layer.kind == LayerKind.DEFAULT) CheckboxDefaults.colors() else Color(layer.color).let { c ->
@@ -1075,6 +1083,14 @@ fun FeatureListSheet(
                     )
                 }
                 if (open) theirs.forEach { layerItems(it, from = map, mapShown = shown) }
+            }
+            for (note in nearbyNotes) item {
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
         }

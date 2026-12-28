@@ -131,6 +131,17 @@ class CoverageTest {
         assertFalse(overlaps(line(-17.2 to -179.6, -17.2 to -179.5), around))
     }
 
+    @Test fun gapBetweenMaps() {
+        assertEquals(0.0, map.gapTo(map), 0.0)
+        val north = LatLonBox(map.north + 1, map.west, map.north + 2, map.east)
+        assertEquals(111_000.0, map.gapTo(north), 1_000.0)
+        assertEquals(map.gapTo(north), north.gapTo(map), 1.0)
+        // Either side of the date line, whichever way each is written.
+        val fiji = LatLonBox(-17.0, 179.0, -16.0, 179.5)
+        assertEquals(53_000.0, fiji.gapTo(LatLonBox(-17.0, -180.0, -16.0, -179.0)), 1_000.0)
+        assertEquals(0.0, fiji.gapTo(LatLonBox(-17.0, -181.5, -16.0, -180.8)), 0.0)
+    }
+
     /** What shows on a map: tracks on it, near it, or leaving it for far away; not those farther off. */
     @Test fun onlyFeaturesReachingTheSurroundingsShow() {
         val around = map.withSurroundings() // 50 km: about 0.45 degrees north

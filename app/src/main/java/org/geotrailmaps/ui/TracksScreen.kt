@@ -205,7 +205,7 @@ fun TracksScreen(
                         onRename = { renaming = f },
                         onExport = { exportingTrack = f.id },
                         onDelete = {
-                            deleting = deleteQuestion(f, f.id == recording.trackId) to {
+                            deleting = deleteQuestion(f, f.id == recording.trackId, onAllMaps = true) to {
                                 LiveChecks.featuresDeleted(listOf(f.id))
                                 library.updateGlobal { it.removeFeature(f.id) }
                             }
@@ -223,6 +223,7 @@ fun TracksScreen(
         FeatureEditSheet(
             featureNames = library::featureNames,
             feature = f,
+            onAllMaps = true,
             units = units,
             format = format,
             layerName = layer?.name,

@@ -112,8 +112,8 @@ fun MapListScreen(
     onTracks: () -> Unit,
     /** Opens every map's proximity alerts. */
     onAlerts: () -> Unit,
-    /** How many features are kept with a map; null if that can't be read. */
-    countFeatures: suspend (String) -> Int?,
+    /** What to ask before deleting a map (see [deleteMapQuestion]). */
+    deleteQuestion: suspend (MapEntry) -> DeleteMapQuestion,
     /** What's running, recording and navigating, with Pause and Stop: at the top of the list. */
     activity: @Composable () -> Unit = {},
 ) {
@@ -314,7 +314,7 @@ fun MapListScreen(
     }
 
     deleting?.let { map ->
-        val question by produceState<DeleteMapQuestion?>(null, map.id) { value = deleteMapQuestion(map, countFeatures(map.id)) }
+        val question by produceState<DeleteMapQuestion?>(null, map.id) { value = deleteQuestion(map) }
         question?.let { q ->
             DeleteMapDialog(
                 q,
@@ -328,8 +328,14 @@ fun MapListScreen(
 /** What's asked before a map is deleted. [canKeep]: its features can be kept without its file, just the [one] of them or more. */
 data class DeleteMapQuestion(val text: String, val canKeep: Boolean, val one: Boolean = false)
 
-/** [features]: how many are kept with [map]; null if that isn't known. */
-fun deleteMapQuestion(map: MapEntry, features: Int?): DeleteMapQuestion {
+/**
+ * [features]: how many are kept with [map]; null if that isn't known. [setAside]: some couldn't be
+ * read, and are only in the app's storage.
+ */
+fun deleteMapQuestion(map: MapEntry, features: Int?, setAside: Boolean = false): DeleteMapQuestion {
+    if (setAside) return deleteMapQuestion(map, features).let { q ->
+        q.copy(text = q.text + " Features that couldn't be read earlier were kept in the app's storage. They'll be deleted too" + if (q.canKeep) ", unless you keep the others." else ".")
+    }
     val name = "\"${map.name}\""
     val what = when (features) {
         null -> "its features"

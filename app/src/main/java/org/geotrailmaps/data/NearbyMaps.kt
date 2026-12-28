@@ -81,6 +81,27 @@ fun List<Feature>.visibleOrAll(): List<Feature> = filter { it.visible }.ifEmpty 
 fun MapFeatures.trailsOf(layers: List<FeatureLayer>, features: List<Feature>): List<Feature> =
     Trails.features(layers, features.filter { f -> nearbyMapOf(f.layerId)?.let(::showsNearby) != false })
 
+/** Those of [trails] kept with this map, with all maps, or with one of the other [maps]. */
+fun trailsKeptWith(trails: List<Feature>, maps: Set<String>): List<Feature> = trails.filter { f -> nearbyMapOf(f.layerId)?.let { it in maps } != false }
+
+/** Whether [bytes] more fit in memory with [used] of [max] in use: a third is left free, for the map itself and everything else. */
+fun fitsInMemory(bytes: Long, used: Long, max: Long): Boolean = used + bytes <= max / 3 * 2
+
+/** Memory for reading a features file, per byte of its text; what's kept of it is a fifth of that or so. */
+const val READING_BYTES = 8L
+
+/** Memory for joining trails into a network, per point. */
+const val JOINING_BYTES = 300L
+
+/** Said when there wasn't the memory to read the [maps] with these names; they may have nothing near. */
+fun unreadMapsText(maps: List<String>): String {
+    val named = if (maps.size <= 3) maps else maps.take(2)
+    val all = named.map { "\"$it\"" } + listOfNotNull("${maps.size - named.size} other maps".takeIf { named.size < maps.size })
+    val list = if (all.size == 1) all[0] else all.dropLast(1).joinToString(", ") + " and " + all.last()
+    val their = if (maps.size == 1) "its" else "their"
+    return "There isn't enough memory to look for nearby features in $list, so $their features don't show here and routes don't use $their trails."
+}
+
 /**
  * A box around everything in [features], kept so a map with nothing near needn't be read to know
  * it: they can lie far outside the map itself. Null if there are none.

@@ -7,6 +7,7 @@ import org.geotrailmaps.geo.lonDelta
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 
 /**
  * A latitude/longitude box, for finding which maps a feature shows on. One that crosses
@@ -65,6 +66,13 @@ fun LatLonBox.withSurroundings(): LatLonBox {
     // pole they have no width: then it goes all the way round.
     val dLon = minOf(dLat / narrowing(maxOf(abs(s), abs(n))), 180.0)
     return LatLonBox(s, west - dLon, n, east + dLon)
+}
+
+/** Roughly how far apart two boxes are, in metres; 0 if they overlap. */
+fun LatLonBox.gapTo(o: LatLonBox): Double {
+    val dLat = maxOf(o.south - north, south - o.north, 0.0)
+    val dLon = listOf(0.0, -360.0, 360.0).minOf { by -> o.shifted(by).let { maxOf(it.west - east, west - it.east, 0.0) } }
+    return hypot(dLat, dLon * cos((south + north) / 2 * PI / 180)) * EARTH_RADIUS_M * PI / 180
 }
 
 /** The box within which this map shows global features (see [withSurroundings]). */

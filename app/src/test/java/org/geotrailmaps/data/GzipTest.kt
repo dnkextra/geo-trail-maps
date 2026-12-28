@@ -18,5 +18,6 @@ class GzipTest {
         assertFalse(plain.isGzipped())
         assertEquals("{\"a\":1}", String(gz.readUnzipped()))
         assertEquals("{\"a\":1}", String(plain.readUnzipped()))
+        assertEquals(listOf(7L, 7L), listOf(gz, plain).map { it.unzippedSize() })
     }
 }

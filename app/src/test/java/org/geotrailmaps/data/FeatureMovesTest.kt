@@ -143,6 +143,23 @@ class FeatureMovesTest {
         assertEquals(emptyList<String>(), everywhere.ids())
     }
 
+    @Test fun aLayerMovesWithItsFeaturesOrStaysWhereItWas() {
+        val layer = FeatureLayer(id = "hike", name = "Hike", color = 0, visible = false)
+        val f = point().copy(layerId = "hike")
+        val start = MapFeatures(listOf(layer), listOf(f, point("other")))
+        for (written in listOf(true, false)) {
+            val here = Store(start)
+            // Left there by a move that was interrupted: replaced, or tidied away.
+            val everywhere = Store(MapFeatures(listOf(layer.copy(name = "Old")), listOf(f.copy(name = "old"))), write = { CompletableDeferred(written) })
+            val moved = runBlocking { moveLayer("hike", here, everywhere, visible = true, left = { withShown("hike", false) }) }
+            assertEquals(written, moved)
+            assertEquals(if (written) listOf("other") else listOf("Point 1", "other"), here.ids())
+            assertEquals(if (written) mapOf("hike" to false) else emptyMap(), here.data.shownHere)
+            assertEquals(if (written) MapFeatures(listOf(layer.copy(visible = true)), listOf(f)) else MapFeatures(), everywhere.data)
+        }
+        assertFalse(runBlocking { moveLayer("gone", Store(start), Store(), visible = true) })
+    }
+
     @Test fun onlyDrawnFeaturesAlsoOnAllMapsAreLeftovers() {
         val d = MapFeatures(features = listOf(point("a"), point("b"), point("c").copy(layerId = "imported")))
         assertEquals(listOf("b", "c"), d.withoutLeftovers(setOf("a", "c", "elsewhere")).features.map { it.id })

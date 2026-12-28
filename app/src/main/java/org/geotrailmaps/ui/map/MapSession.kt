@@ -1,5 +1,6 @@
 package org.geotrailmaps.ui.map
 
+import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -9,6 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -26,7 +30,11 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.NO_BASEMAP
 import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.canShowOnAllMaps
+import org.geotrailmaps.data.gapTo
+import org.geotrailmaps.data.JOINING_BYTES
 import org.geotrailmaps.data.moveFeature
+import org.geotrailmaps.data.moveLayer
+import org.geotrailmaps.data.trailsKeptWith
 import org.geotrailmaps.data.nearbyBox
 import org.geotrailmaps.data.nearbyMapOf
 import org.geotrailmaps.data.nearbyPart
@@ -147,9 +155,22 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     private class Neighbour(val map: MapEntry, val data: MapFeatures)
     /** By name, archived ones last. They come in one by one after the map has opened: see [followNearby]. */
     private var neighbours by mutableStateOf(emptyList<Neighbour>())
-    /** Whether [neighbours] is all of them by now. */
+    /** Whether [neighbours] is all of them by now, but for [unread]. */
     private var nearbyReady by mutableStateOf(false)
-    suspend fun awaitNearby() { snapshotFlow { nearbyReady }.first { it } }
+    /** Waits until [found], or for every map near this one. */
+    suspend fun awaitNearby(found: () -> Boolean) { snapshotFlow { nearbyReady || found() }.first { it } }
+
+    /** Other maps there wasn't the memory to read: something of theirs may be near. */
+    var unread by mutableStateOf(emptyList<MapEntry>())
+        private set
+    /** There wasn't the memory to use nearby maps' trails (see [trailNetwork]). */
+    var nearbyTrailsLeftOut by mutableStateOf(false)
+        private set
+    /**
+     * The other maps whose trails are used for routes, null until those are ready: only what has
+     * come in after [NEARBY_WAIT_MS] at first, then all at once, so the network isn't built for each.
+     */
+    private var joinedMaps by mutableStateOf<Set<String>?>(null)
 
     /** This map and those near it may also be changed by a move that was under way when the last map closed. */
     suspend fun followFeatures(): Nothing = library.features.collect { takeChanges() }
@@ -164,9 +185,11 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /**
      * Finds the features kept with other maps near this one, while [on], archived maps' too. Each
-     * map is read in the background, one at a time, and shows as soon as it's ready.
+     * map is read in the background, one at a time, and shows as soon as it's ready: the nearest
+     * first, as there may not be the memory for all of them.
      */
-    suspend fun followNearby(on: Flow<Boolean>) =
+    suspend fun followNearby(on: Flow<Boolean>) {
+        val deadline = SystemClock.elapsedRealtime() + NEARBY_WAIT_MS
         combine(on, library.maps.map { all -> all.filter { it.id != entry.id } }, snapshotFlow { globalBox }) { show, maps, box ->
             box to if (show && box != null) maps.sortedWith(compareBy({ it.archived }, { it.name.lowercase() })) else emptyList()
         }.distinctUntilChanged().collectLatest { (box, maps) ->
@@ -174,19 +197,39 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
             val order = maps.withIndex().associate { (i, m) -> m.id to i }
             neighbours = neighbours.filter { it.map.id in order }
             lastParts.keys.retainAll(order.keys)
-            for (m in maps) {
-                if (neighbours.any { it.map.id == m.id }) continue
-                val (data, part) = withContext(Dispatchers.IO) {
-                    library.nearbyFeatures(m.id, box!!)?.let { d -> d to nearbyPart(m.id, d) { overlaps(it, box) } }?.takeIf { it.second.features.isNotEmpty() }
-                        // Projected here too, so a frame doesn't stall on long tracks.
-                        ?.also { (_, near) -> geometry?.let { g -> near.features.forEach { g.shape(it) } } }
-                } ?: continue
-                lastParts[m.id] = Triple(data, box, part)
-                neighbours = (neighbours + Neighbour(m, library.features.value[m.id] ?: data)).sortedBy { order[it.map.id] }
+            val noRoom = ArrayList<MapEntry>()
+            coroutineScope {
+                val early = launch {
+                    delay(deadline - SystemClock.elapsedRealtime())
+                    if (joinedMaps == null) joinedMaps = neighbourIds()
+                }
+                val here = nearbyBox
+                val nearestFirst = withContext(Dispatchers.IO) {
+                    maps.map { m -> m to (if (here == null) null else m.nearbyBox()?.gapTo(here)) }.sortedBy { it.second ?: Double.MAX_VALUE }.map { it.first }
+                }
+                for (m in nearestFirst) {
+                    if (neighbours.any { it.map.id == m.id }) continue
+                    val (data, part) = withContext(Dispatchers.IO) {
+                        val read = library.nearbyFeatures(m.id, box!!)
+                        if (read.noRoom) noRoom += m
+                        read.data?.let { d -> d to nearbyPart(m.id, d) { overlaps(it, box) } }?.takeIf { it.second.features.isNotEmpty() }
+                            // Projected here too, so a frame doesn't stall on long tracks.
+                            ?.also { (_, near) -> geometry?.let { g -> near.features.forEach { g.shape(it) } } }
+                    } ?: continue
+                    lastParts[m.id] = Triple(data, box, part)
+                    neighbours = (neighbours + Neighbour(m, library.features.value[m.id] ?: data)).sortedBy { order[it.map.id] }
+                }
+                early.cancel()
             }
+            unread = noRoom
+            nearbyTrailsLeftOut = false
+            joinedMaps = neighbourIds()
             nearbyReady = true
             withContext(Dispatchers.IO) { library.saveExtents() }
         }
+    }
+
+    private fun neighbourIds() = neighbours.mapTo(HashSet()) { it.map.id }
 
     /** What each of [neighbours] had near this map, to only look through one again when it changes. */
     private val lastParts = HashMap<String, Triple<MapFeatures, LatLonBox?, MapFeatures>>()
@@ -443,9 +486,6 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         override val data get() = library.global.value
         override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeGlobal(notify, change)
     }
-    /** One move at a time, each to the end: a second waits for it. */
-    private val featureMoves = Mutex()
-
     /**
      * Moves drawn feature [id], from whichever map it's kept with, to all maps, or from there to [map]
      * (see [moveFeature]). One that was drawn here still is, so the layer it goes to is shown, unless
@@ -534,53 +574,46 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      */
     suspend fun setLayerGlobal(id: String, toGlobal: Boolean): Boolean {
         // One move of a layer at a time: a second, the other way, would delete both copies.
-        if (!movingLayers.add(id)) return false
+        if (!movingLayers.add(storedLayerId(id))) return false
         try {
-            return moveLayer(id, toGlobal)
+            // To the end, even if the map is closed meanwhile.
+            return withContext(NonCancellable) { moveLayerHere(id, toGlobal) }
         } finally {
-            movingLayers.remove(id)
+            movingLayers.remove(storedLayerId(id))
         }
     }
 
-    private val movingLayers = mutableSetOf<String>()
-
-    private suspend fun moveLayer(id: String, toGlobal: Boolean): Boolean {
+    private suspend fun moveLayerHere(id: String, toGlobal: Boolean): Boolean {
         if (toGlobal == isGlobal(id)) return true
         // Global layers and this map's own have the same id here as where they're kept.
         val stored = storedLayerId(id)
         val owner = nearbyMapOf(id) ?: entry.id
         val shownHere = layers.find { it.id == id }?.let(::shows) ?: return false
         val listedHere = features.filter { it.layerId == id }.map { it.id }
-        val from = if (toGlobal) library.loadFeatures(owner) else library.global.value
+        val map = MapStore(owner)
+        val from = (if (toGlobal) map else everywhere).data
         val layer = from.layers.find { it.id == stored } ?: return false
-        val moving = from.features.filter { it.layerId == stored }
-        val ids = moving.map { it.id }.toSet()
-        // Replacing any copy left in the destination by an earlier, interrupted move.
-        fun MapFeatures.add(l: FeatureLayer) = copy(layers = layers.filter { it.id != stored } + l, features = features.filter { it.id !in ids } + moving)
-        fun MapFeatures.remove() = copy(layers = layers.filter { it.id != stored }, features = features.filter { it.layerId != stored && it.id !in ids })
+        val ids = from.features.filter { it.layerId == stored }.map { it.id }.toSet()
         if (toGlobal) {
             changedHere += listedHere // first, so its far parts don't vanish from this map meanwhile
-            if (!changeGlobal { it.add(layer.copy(visible = true)) }.await()) {
-                changeGlobal(notify = false) { it.remove() }
-                return false
-            }
             // It stays as it was on both this map and its own.
-            changeMap(owner) { d -> d.remove().withShown(stored, layer.visible) }
+            if (!moveLayer(stored, map, everywhere, visible = true, left = { withShown(stored, layer.visible) })) return false
             if (owner != entry.id) changeLocal { it.withShown(stored, shownHere) }
         } else {
-            if (!changeLocal { d -> d.add(layer.copy(visible = shownHere)).let { it.copy(shownHere = it.shownHere - stored) } }.await()) {
-                changeLocal(notify = false) { d -> d.remove().withShown(stored, shownHere) }
-                return false
-            }
-            changeGlobal { it.remove() }
+            val moved = moveLayer(
+                stored, everywhere, map, visible = shownHere,
+                added = { copy(shownHere = this.shownHere - stored) }, undone = { withShown(stored, shownHere) },
+            )
+            if (!moved) return false
         }
         LiveChecks.featuresMoved(ids, if (toGlobal) null else entry.id)
         return true
     }
 
-    /** The lines used for trail distance, those of maps near this one included; a new value only when they change. */
+    /** The lines used for trail distance, those of maps near this one included. */
     val trailFeatures by derivedStateOf { local.trailsOf(layers, features) }
-    val trailLines by derivedStateOf { trailFeatures.flatMap { it.segments } }
+    /** Those the network is built from (see [joinedMaps]); a new value only when they change. */
+    val trailLines by derivedStateOf { trailsKeptWith(trailFeatures, joinedMaps.orEmpty()).flatMap { it.segments } }
 
     /**
      * The layer of trails drawn in the app, or of lines picked from the map: created hidden the
@@ -664,20 +697,33 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /**
      * The trails, joined: lines in the PDF's own trail, path or road layers, plus
      * [trailLines] and any [extra] (trails drawn but not saved yet). Built in the background,
-     * and again only when [trailLines] change (always, with extras). Waits for nearby maps' trails,
-     * so it isn't built, and routes found, again as each one comes in.
+     * and again only when [trailLines] change (always, with extras). Waits a moment for nearby
+     * maps' trails (see [joinedMaps]).
      */
     suspend fun trailNetwork(extra: List<List<LatLon>> = emptyList()): TrailNetwork {
-        awaitNearby()
-        val imported = trailLines
+        snapshotFlow { joinedMaps }.first { it != null }
         if (extra.isNotEmpty()) {
             val pdf = trailCache.lock.withLock { pdfTrails() }
+            val imported = linesThatFit(pdf)
             return withContext(Dispatchers.Default) { TrailNetwork(pdf + imported + extra) }
         }
         return trailCache.lock.withLock {
-            trailCache.network?.takeIf { it.first == imported }?.second
-                ?: withContext(Dispatchers.Default) { TrailNetwork(pdfTrails() + imported) }.also { trailCache.network = imported to it; library.networkBuilt(entry.id) }
+            trailCache.network?.takeIf { it.first == trailLines }?.let { return@withLock it.second }
+            val pdf = pdfTrails()
+            val imported = linesThatFit(pdf)
+            withContext(Dispatchers.Default) { TrailNetwork(pdf + imported) }.also { trailCache.network = imported to it; library.networkBuilt(entry.id) }
         }
+    }
+
+    /** [trailLines], without nearby maps' from now on if there isn't the memory to join them too. */
+    private suspend fun linesThatFit(pdf: List<List<LatLon>>): List<List<LatLon>> {
+        val lines = trailLines
+        if (trailsKeptWith(trailFeatures, joinedMaps.orEmpty()).all { nearbyMapOf(it.layerId) == null }) return lines
+        val points = (pdf + lines).sumOf { it.size.toLong() }
+        if (withContext(Dispatchers.Default) { library.hasRoom(points * JOINING_BYTES) }) return lines
+        joinedMaps = emptySet()
+        nearbyTrailsLeftOut = true
+        return trailLines
     }
 
     /** Only with [trailCache]'s lock held. */
@@ -724,6 +770,14 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
  * continent scale it stops making sense.
  */
 private const val FREE_REACH_METERS = 1_500_000.0
+/** How long routes wait for the trails of maps near the open one: then they use those that are in, and the rest later. */
+private const val NEARBY_WAIT_MS = 3_000L
+
+/** One move at a time, each to the end: a second waits for it, even from the next map opened. */
+private val featureMoves = Mutex()
+/** The layers being moved, by their id where they're kept: any map's, as for [featureMoves]. */
+private val movingLayers = mutableSetOf<String>()
+
 /** Every map zooms in at least this far: some 20 m across a phone's screen. */
 private const val CLOSEST_METERS_PER_PIXEL = 0.02
 

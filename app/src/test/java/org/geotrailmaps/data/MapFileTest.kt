@@ -40,6 +40,15 @@ class MapFileTest {
         assertTrue(deleteMapQuestion(map, null).canKeep)
     }
 
+    @Test fun deletingMentionsFeaturesThatCouldntBeRead() {
+        assertEquals(
+            "\"Dryandra\" will be removed from this device. Features that couldn't be read earlier were kept in the app's storage. They'll be deleted too.",
+            deleteMapQuestion(map, 0, setAside = true).text,
+        )
+        val some = deleteMapQuestion(map, 2, setAside = true)
+        assertTrue(some.canKeep && some.text.endsWith("They'll be deleted too, unless you keep the others."))
+    }
+
     @Test fun whatIsOnlyItsFeaturesIsDeletedWithThem() {
         for (m in listOf(map.copy(offMap = true), map.copy(fileMissing = true, fileRemoved = true))) {
             val q = deleteMapQuestion(m, 3)

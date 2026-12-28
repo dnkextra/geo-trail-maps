@@ -34,7 +34,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.lang.ref.Reference
 import java.lang.ref.SoftReference
+import java.lang.ref.WeakReference
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -484,8 +487,26 @@ class MapLibrary(private val context: Context) {
      * Those of maps only read to show on others near them, just as in their files. Let go of when
      * memory is short, once no open map shows them; changing or opening one keeps it in [_features].
      */
-    private val clean = ConcurrentHashMap<String, SoftReference<MapFeatures>>()
+    private val clean = ConcurrentHashMap<String, Reference<MapFeatures>>()
     private fun loaded(id: String): MapFeatures? = _features.value[id] ?: clean[id]?.get()
+
+    /**
+     * Whether [bytes] more fit in memory (see [fitsInMemory]), once what's only kept to save time is
+     * let go of: other maps' features no open map shows, and trail networks. Off the main thread.
+     */
+    fun hasRoom(bytes: Long): Boolean {
+        val runtime = Runtime.getRuntime()
+        fun fits() = fitsInMemory(bytes, used = runtime.totalMemory() - runtime.freeMemory(), max = runtime.maxMemory())
+        if (fits()) return true
+        clean.replaceAll { _, ref -> WeakReference(ref.get()) }
+        synchronized(networks) {
+            for (id in networks) trailCaches[id]?.network = null
+            networks.clear()
+        }
+        // What's in use counts what nothing refers to any more, until it's collected.
+        runtime.gc()
+        return fits()
+    }
 
     /** Held while a map's file is read, so it's only read once at a time: a damaged one is moved aside, and mustn't be taken for what's saved after. */
     private val reading = ConcurrentHashMap<String, Any>()
@@ -539,6 +560,9 @@ class MapLibrary(private val context: Context) {
     /** How many features are kept with map [id]; null if they can't be read. Off the main thread. */
     fun countFeatures(id: String): Int? = loaded(id)?.features?.size ?: readNames(featuresFile(id))?.size
 
+    /** Whether features kept with map [id] couldn't be read and were kept aside (see [readFeatures]): deleting it deletes those too. */
+    fun hasSetAside(id: String): Boolean = File(root, id).list().orEmpty().any { ".damaged-" in it }
+
     /** Map [id]'s features, to open or change it. Reads its file the first time, so off the main thread then. */
     fun loadFeatures(id: String): MapFeatures = _features.value[id] ?: synchronized(reading.getOrPut(id) { Any() }) {
         loaded(id)?.let { keep(id, it) }
@@ -568,31 +592,34 @@ class MapLibrary(private val context: Context) {
         }
     }
 
+    /** A map's features to show on another near them, null if there are none. [noRoom]: they weren't read, as there isn't the memory. */
+    class NearbyRead(val data: MapFeatures?, val noRoom: Boolean = false)
+
     /**
-     * Map [id]'s features, to show on another map near them: null if none can be within [area], or
-     * there are none. Its file isn't read if it's known from before that nothing in it is. One that
-     * can't be read is left as it is, for the map itself to deal with when it's opened. Reads
-     * storage, so off the main thread.
+     * Map [id]'s features, to show on another map near them: none if none can be within [area]. Its
+     * file isn't read if it's known from before that nothing in it is. One that can't be read is left
+     * as it is, for the map itself to deal with when it's opened. Reads storage, so off the main thread.
      */
-    fun nearbyFeatures(id: String, area: LatLonBox): MapFeatures? {
-        loaded(id)?.let { return it.takeIf { d -> mayReach(extentOf(d.features), area) } }
+    fun nearbyFeatures(id: String, area: LatLonBox): NearbyRead {
+        loaded(id)?.let { return NearbyRead(it.takeIf { d -> mayReach(extentOf(d.features), area) }) }
         val file = featuresFile(id)
         // From before it's read: if it's written meanwhile, the extent isn't taken for the new file's.
         val stamp = "${file.lastModified()} ${file.length()}"
-        if (!file.exists()) return null
-        extents[id]?.takeIf { it.stamp == stamp }?.let { if (!mayReach(it.box, area)) return null }
+        if (!file.exists()) return NearbyRead(null)
+        extents[id]?.takeIf { it.stamp == stamp }?.let { if (!mayReach(it.box, area)) return NearbyRead(null) }
+        if (!hasRoom(file.unzippedSize() * READING_BYTES)) return NearbyRead(null, noRoom = true)
         return synchronized(reading.getOrPut(id) { Any() }) {
-            loaded(id)?.let { return@synchronized it }
+            loaded(id)?.let { return@synchronized NearbyRead(it) }
             val data = try {
                 tidied(id, parseFeatures(file.readUnzippedText()))
             } catch (e: Exception) {
-                return@synchronized null
+                return@synchronized NearbyRead(null)
             } catch (e: OutOfMemoryError) {
-                return@synchronized null // it's only an extra: better without it than closing the app
+                return@synchronized NearbyRead(null, noRoom = true) // it's only an extra: better without it than closing the app
             }
             val box = extentOf(data.features)
             extents[id] = Extent(stamp, box)
-            data.takeIf { mayReach(box, area) }?.also { if (id !in _features.value) clean[id] = SoftReference(it) }
+            NearbyRead(data.takeIf { mayReach(box, area) }?.also { if (id !in _features.value) clean[id] = SoftReference(it) })
         }
     }
 
@@ -954,6 +981,12 @@ internal fun File.isGzipped() = isFile && inputStream().use { it.read() == 0x1f 
 /** What the file holds, unzipped if it's gzipped (files from before are plain). Read once: it may be gzipped meanwhile. */
 internal fun File.readUnzipped(): ByteArray = readBytes().let { b ->
     if (b.size > 1 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()) GZIPInputStream(b.inputStream()).use { it.readBytes() } else b
+}
+
+/** How long what [readUnzipped] gives is, without reading it: a gzipped file ends with that. */
+internal fun File.unzippedSize(): Long = if (!isGzipped()) length() else RandomAccessFile(this, "r").use { f ->
+    f.seek(f.length() - 4)
+    Integer.toUnsignedLong(Integer.reverseBytes(f.readInt()))
 }
 
 private fun File.readUnzippedText() = String(readUnzipped())

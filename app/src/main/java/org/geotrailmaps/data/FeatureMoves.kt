@@ -48,3 +48,34 @@ suspend fun moveFeature(id: String, from: FeatureStore, to: FeatureStore, put: M
     from.change { it.removeFeature(id) }
     return true
 }
+
+/**
+ * Moves layer [id] and everything in it between stores, as [moveFeature] does one feature: after
+ * dying in between, it's in both until the next move. Where it goes, it's [visible]; [added],
+ * [undone] and [left] are what else changes with it: there, there if it couldn't be written, and
+ * where it was. False if it didn't move.
+ */
+suspend fun moveLayer(
+    id: String,
+    from: FeatureStore,
+    to: FeatureStore,
+    visible: Boolean,
+    added: MapFeatures.() -> MapFeatures = { this },
+    undone: MapFeatures.() -> MapFeatures = { this },
+    left: MapFeatures.() -> MapFeatures = { this },
+): Boolean {
+    val layer = from.data.layers.find { it.id == id } ?: return false
+    val moving = from.data.features.filter { it.layerId == id }
+    val ids = moving.mapTo(HashSet()) { it.id }
+    fun MapFeatures.without() = copy(layers = layers.filter { it.id != id }, features = features.filter { it.layerId != id && it.id !in ids })
+    // Replacing any copy left there by an earlier, interrupted move.
+    val written = to.change { d ->
+        d.copy(layers = d.layers.filter { it.id != id } + layer.copy(visible = visible), features = d.features.filter { it.id !in ids } + moving).added()
+    }
+    if (!written.await()) {
+        to.change(notify = false) { it.without().undone() }
+        return false
+    }
+    from.change { it.without().left() }
+    return true
+}

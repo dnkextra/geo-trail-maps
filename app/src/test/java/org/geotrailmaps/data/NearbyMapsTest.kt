@@ -184,14 +184,34 @@ class NearbyMapsTest {
 
     @Test fun deletingSaysWhatElseLosesIt() {
         val f = point("Spring")
-        assertEquals(DeleteQuestion("Delete \"Spring\"?"), deleteQuestion(f, recording = false))
-        assertEquals(DeleteQuestion("Delete \"Spring\"?", "It's kept with \"Old\", and will be gone from there too."), deleteQuestion(f, recording = false, otherMap = "Old"))
+        assertEquals(DeleteQuestion("Delete \"Spring\"?"), deleteQuestion(f, recording = false, onAllMaps = false))
+        assertEquals(DeleteQuestion("Delete \"Spring\"?", "It's kept with \"Old\", and will be gone from there too."), deleteQuestion(f, recording = false, onAllMaps = false, otherMap = "Old"))
         assertEquals(DeleteQuestion("Delete \"Hike\" and its 1 item?", "This can't be undone."), deleteLayerQuestion(hike, 1))
         assertEquals(
             DeleteQuestion("Delete \"Hike\" and its 12 items?", "It's kept with \"Old\", and will be gone from there too. This can't be undone."),
             deleteLayerQuestion(hike, 12, otherMap = "Old"),
         )
         assertEquals("Delete \"Hike\" and its 12 items from every map?", deleteLayerQuestion(hike.copy(global = true), 12).title)
+    }
+
+    @Test fun routesUseOnlyTheTrailsOfMapsThatHaveComeIn() {
+        val b = nearbyPart("b", other, ::near)
+        val trails = listOf(trail("own", "trails"), trail("everywhere", "global")) + b.features.filter { it.id == "ridge" }
+        assertEquals(listOf("own", "everywhere"), trailsKeptWith(trails, emptySet()).map { it.id })
+        assertEquals(listOf("own", "everywhere", "ridge"), trailsKeptWith(trails, setOf("b", "c")).map { it.id })
+    }
+
+    @Test fun aThirdOfMemoryIsLeftFree() {
+        val mb = 1L shl 20
+        // A 100,000-point track on a phone with 256 MB: some 6 MB of text, read ten or so times but not until there's no room.
+        assertTrue(fitsInMemory(6 * mb * READING_BYTES, used = 100 * mb, max = 256 * mb))
+        assertFalse(fitsInMemory(6 * mb * READING_BYTES, used = 130 * mb, max = 256 * mb))
+    }
+
+    @Test fun mapsNotReadAreNamed() {
+        assertEquals("There isn't enough memory to look for nearby features in \"A\", so its features don't show here and routes don't use its trails.", unreadMapsText(listOf("A")))
+        assertTrue(unreadMapsText(listOf("A", "B", "C")).contains(" in \"A\", \"B\" and \"C\", so their "))
+        assertTrue(unreadMapsText(listOf("A", "B", "C", "D")).contains(" in \"A\", \"B\" and 2 other maps, so their "))
     }
 
     @Test fun globalLayersStartAsStoredAndEachMapCanChoose() {

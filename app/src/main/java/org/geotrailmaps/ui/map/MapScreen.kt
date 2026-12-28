@@ -126,6 +126,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -137,6 +138,7 @@ import org.geotrailmaps.data.defaultName
 import org.geotrailmaps.data.exportedByDefault
 import org.geotrailmaps.data.movesAlone
 import org.geotrailmaps.data.nearbyMapOf
+import org.geotrailmaps.data.unreadMapsText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -1040,6 +1042,15 @@ private fun MapContent(
     LaunchedEffect(session) { session.followGlobal() }
     LaunchedEffect(session) { session.followFeatures() }
     LaunchedEffect(session) { session.followNearby(settings.showNearby) }
+    /** What there wasn't the memory for: said once, then in Layers. */
+    val nearbyNotes = remember(session.unread, session.nearbyTrailsLeftOut) {
+        listOfNotNull(
+            session.unread.takeIf { it.isNotEmpty() }?.let { u -> unreadMapsText(u.map { it.name }) },
+            "There isn't enough memory to use nearby maps' trails, so routes only use this map's and those on all maps.".takeIf { session.nearbyTrailsLeftOut },
+        )
+    }
+    val latestNearbyNotes by rememberUpdatedState(nearbyNotes)
+    LaunchedEffect(session) { showMessage(snapshotFlow { latestNearbyNotes }.first { it.isNotEmpty() }.first(), SnackbarDuration.Long) }
     LaunchedEffect(session) { session.pruneGeometry() }
     LaunchedEffect(session) { session.renderTiles() }
     // Built ahead once the map shows, so finding routes along trails is ready when it's first used.
@@ -1150,7 +1161,8 @@ private fun MapContent(
         withFrameNanos {}
         fun find() = session.features.find { it.id == id }
         // One kept with another map shows a moment after this one opens.
-        (find() ?: run { session.awaitNearby(); find() })?.let { showFeature(it) }
+        session.awaitNearby { find() != null }
+        find()?.let { showFeature(it) }
         onFocused()
     }
 
@@ -1753,6 +1765,7 @@ private fun MapContent(
             format = format,
             layerName = layer?.takeUnless { it.kind.drawn }?.name,
             otherMap = otherMap?.name,
+            onAllMaps = itsLayer?.global == true,
             keepWith = if (f.movesAlone) KeepWith(
                 map = (home ?: current).name,
                 allMaps = keptWith == null,
@@ -1804,6 +1817,7 @@ private fun MapContent(
         FeatureListSheet(
             features = session.features,
             layers = session.layers,
+            nearbyNotes = nearbyNotes,
             shownIds = remember(session.shownFeatures) { session.shownFeatures.mapTo(HashSet()) { it.id } },
             nearbyMaps = session.nearbyMaps,
             nearbyShown = { session.showsNearby(it.id) },

@@ -59,6 +59,7 @@ import org.geotrailmaps.track.RecordingActionReceiver
 import org.geotrailmaps.track.StillReminder
 import org.geotrailmaps.track.TrackRecorder
 import org.geotrailmaps.ui.MapListScreen
+import org.geotrailmaps.ui.deleteMapQuestion
 import org.geotrailmaps.ui.SettingsScreen
 import org.geotrailmaps.ui.TracksScreen
 import org.geotrailmaps.ui.map.MapScreen
@@ -398,7 +399,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             },
             onOpen = { openMapId = it },
             onTracks = { showTracks = true },
-            countFeatures = { id -> withContext(Dispatchers.IO) { app.library.countFeatures(id) } },
+            deleteQuestion = { m -> withContext(Dispatchers.IO) { deleteMapQuestion(m, app.library.countFeatures(m.id), app.library.hasSetAside(m.id)) } },
             onRename = app.library::rename,
             onDelete = { id, keepFeatures ->
                 if (keepFeatures) {
