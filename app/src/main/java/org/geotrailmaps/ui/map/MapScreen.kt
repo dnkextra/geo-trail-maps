@@ -1448,6 +1448,11 @@ private fun MapContent(
 
         }
 
+        val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
+        // The Live Route's sheet takes the place of the status row and the panel, and their room.
+        // No tool is open with it: opening one puts it away (closeTools, startAddingTrails, press),
+        // and opening it from the status row closes them (leaveTools).
+        val liveSheet = !planList && live != null && showLive
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 // Only the search box should ride up on the keyboard; nothing else moves for it.
@@ -1490,8 +1495,8 @@ private fun MapContent(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // With the bars hidden, a small chip keeps recording visible.
-                    if (chromeHidden && recordingHere) RecordingChip(recording, units)
+                    // With the bars hidden, or the Live Route's sheet in place of the recording bar, a small chip keeps recording visible.
+                    if ((chromeHidden || liveSheet) && recordingHere) RecordingChip(recording, units)
                     if (chromeHidden) live?.let { LiveChip(it.status(), units) }
                     if (geo != null) ScaleBar(geo, viewport, units)
                 }
@@ -1527,13 +1532,8 @@ private fun MapContent(
                         minOf(PANEL_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 2f), with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.4f),
                     )
                     val l = live
-                    val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
-                    // The Live Route's sheet takes the place of the status row and the panel, and their room.
-                    // No tool is open with it: opening one puts it away (closeTools, startAddingTrails, press),
-                    // and opening it from the status row closes them (leaveTools).
-                    val liveSheet = !planList && l != null && showLive
                     // What's running is on top in every mode, above the panel or stop list. Measured first too, so they
-                    // can't squeeze it out. Not over the sheet, a track's bar included: closing it brings the row back.
+                    // can't squeeze it out. Not over the sheet, a track's bar included (the chip shows it then): closing it brings the row back.
                     if (!liveSheet) ActivityBar(
                         controls = recordingControls,
                         units = units,
