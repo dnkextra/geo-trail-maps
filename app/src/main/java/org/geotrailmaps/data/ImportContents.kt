@@ -18,9 +18,9 @@ data class ImportContents(val file: String, val count: Int, val outside: Int, va
     /** What to know before keeping it with [allMaps], or with this one; null if there's nothing. */
     fun note(allMaps: Boolean): String? = when {
         !allMaps || far == 0 -> null
-        far == count -> "This file is too far from this map to show here. You'll find it in Tracks & features, from My Maps, and on any map it's on or near."
-        far == 1 -> "1 of them is too far from this map to show here. You'll find it in Tracks & features, from My Maps, and on any map it's on or near."
-        else -> "$far of them are too far from this map to show here. You'll find them in Tracks & features, from My Maps, and on any map they're on or near."
+        far == count -> "This file is too far from this map to show here. You'll find it in Tracks & features, from My Maps, and in Layers on any map it's on or near."
+        far == 1 -> "1 of them is too far from this map to show here. You'll find it in Tracks & features, from My Maps, and in Layers on any map it's on or near."
+        else -> "$far of them are too far from this map to show here. You'll find them in Tracks & features, from My Maps, and in Layers on any map they're on or near."
     }
 
     /** Once it's imported, as [layer]. */

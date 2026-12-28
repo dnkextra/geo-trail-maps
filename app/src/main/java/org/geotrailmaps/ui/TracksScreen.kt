@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,6 +62,7 @@ import org.geotrailmaps.ui.map.SwitchTrackDialog
 import org.geotrailmaps.ui.map.FeatureIcon
 import org.geotrailmaps.ui.map.canContinue
 import org.geotrailmaps.ui.map.trackSheetFor
+import org.geotrailmaps.ui.map.ViewOn
 import org.geotrailmaps.ui.map.summary
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.FeatureType
@@ -70,7 +72,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
-import org.geotrailmaps.ui.map.trackMaps
+import org.geotrailmaps.ui.map.featureMaps
 import org.geotrailmaps.data.CoordinateFormat
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -99,8 +101,8 @@ fun TracksScreen(
     settings: Settings,
     maps: List<MapEntry>,
     onRequestLocationPermission: () -> Unit,
-    /** Opens map (first) zoomed to track (second). */
-    onShowTrackOn: (String, String) -> Unit,
+    /** Opens map (first) zoomed to feature (second). */
+    onShowOn: (String, String) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -173,13 +175,21 @@ fun TracksScreen(
                     HorizontalDivider()
                 }
             }
+            item(key = "about") {
+                Text(
+                    "Tracks you record, and what you keep with all maps. Everything else is in its map's Layers.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
             if (layers.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        "Nothing here yet. Tracks you record, and files and features you keep with all maps, are listed here. They show on every map they're on or near.",
+                        "Nothing here yet.",
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(32.dp),
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
                     )
                 }
             }
@@ -198,7 +208,7 @@ fun TracksScreen(
                     }
                 }
                 if (open) items(inLayer, key = { it.id }) { f ->
-                    val count = remember(f.points, maps) { trackMaps(f, maps, null).size }
+                    val count = remember(f.points, maps) { featureMaps(f, maps, null).size }
                     TrackRow(
                         f = f,
                         isTrack = f.isTrack,
@@ -257,13 +267,13 @@ fun TracksScreen(
             onDismiss = { editingId = null },
             track = trackSheetFor(
                 f, layer, recording,
-                maps = remember(f.points, maps) { trackMaps(f, maps, null) },
                 onPauseResume = controls::pauseOrResume,
                 onStop = controls::requestStop,
                 onVisible = { setVisible(f, it) },
                 onDownload = { exportingTrack = f.id },
-                onOpenMap = { m -> onShowTrackOn(m.id, f.id) },
             ),
+            // For everything here, not only tracks: this may be the one place it's listed.
+            viewOn = ViewOn(remember(f.points, maps) { featureMaps(f, maps, null) }) { m -> onShowOn(m.id, f.id) },
         )
     }
 
@@ -361,7 +371,7 @@ private fun TrackRow(
     isTrack: Boolean,
     units: Units,
     format: CoordinateFormat,
-    /** How many maps it crosses. */
+    /** How many maps it's on or near. */
     mapCount: Int,
     /** For the track being recorded: true while recording, false while paused; null otherwise. */
     recording: Boolean?,
@@ -414,9 +424,10 @@ private fun TrackRow(
                 )
                 Text(
                     when (mapCount) {
-                        0 -> "Not on any map"
-                        1 -> "On 1 map"
-                        else -> "On $mapCount maps"
+                        // Where it is, not where it's shown: its layer may be hidden there.
+                        0 -> "Not on or near any map"
+                        1 -> "On or near 1 map"
+                        else -> "On or near $mapCount maps"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

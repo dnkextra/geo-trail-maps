@@ -571,19 +571,21 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      * It's removed from where it was only once it's written where it's going, so a failed write
      * (e.g. storage full; the user is told) leaves it where it was, and dying in between leaves
      * it in both (shown once, and tidied by the next move), never lost. False if it didn't move.
+     * It stays shown or hidden as it was here and on its own map. [shownElsewhere]: whether a layer
+     * going to the global ones starts shown on the other maps, or hidden as an imported file does.
      */
-    suspend fun setLayerGlobal(id: String, toGlobal: Boolean): Boolean {
+    suspend fun setLayerGlobal(id: String, toGlobal: Boolean, shownElsewhere: Boolean = false): Boolean {
         // One move of a layer at a time: a second, the other way, would delete both copies.
         if (!movingLayers.add(storedLayerId(id))) return false
         try {
             // To the end, even if the map is closed meanwhile.
-            return withContext(NonCancellable) { moveLayerHere(id, toGlobal) }
+            return withContext(NonCancellable) { moveLayerHere(id, toGlobal, shownElsewhere) }
         } finally {
             movingLayers.remove(storedLayerId(id))
         }
     }
 
-    private suspend fun moveLayerHere(id: String, toGlobal: Boolean): Boolean {
+    private suspend fun moveLayerHere(id: String, toGlobal: Boolean, shownElsewhere: Boolean): Boolean {
         if (toGlobal == isGlobal(id)) return true
         // Global layers and this map's own have the same id here as where they're kept.
         val stored = storedLayerId(id)
@@ -597,7 +599,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         if (toGlobal) {
             changedHere += listedHere // first, so its far parts don't vanish from this map meanwhile
             // It stays as it was on both this map and its own.
-            if (!moveLayer(stored, map, everywhere, visible = true, left = { withShown(stored, layer.visible) })) return false
+            if (!moveLayer(stored, map, everywhere, visible = shownElsewhere, left = { withShown(stored, layer.visible) })) return false
             if (owner != entry.id) changeLocal { it.withShown(stored, shownHere) }
         } else {
             val moved = moveLayer(

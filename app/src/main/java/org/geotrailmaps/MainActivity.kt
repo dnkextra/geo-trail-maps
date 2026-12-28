@@ -358,7 +358,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             settings = app.settings,
             maps = maps,
             onRequestLocationPermission = requestLocationPermission,
-            onShowTrackOn = { map, track -> showTracks = false; focus = map to track; openMapId = map },
+            onShowOn = { map, track -> showTracks = false; focus = map to track; openMapId = map },
             onBack = { showTracks = false },
         )
         // Keyed, so the map being left isn't shown while the next one opens.
@@ -375,7 +375,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             onRequestLocationPermission = requestLocationPermission,
             // A track to show that never got there is dropped with the map.
             onBack = { focus = null; openMapId = null },
-            onShowTrackOn = { map, track -> focus = map to track; openMapId = map },
+            onShowOn = { map, track -> focus = map to track; openMapId = map },
             // Only for the map it was meant for, should another open first (e.g. a shared PDF).
             focusFeatureId = focus?.takeIf { it.first == openEntry.id }?.second,
             onFocused = { focus = null },

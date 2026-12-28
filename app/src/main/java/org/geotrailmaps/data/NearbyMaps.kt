@@ -40,9 +40,18 @@ fun MapFeatures.withNearbyShown(layers: List<FeatureLayer>): List<FeatureLayer> 
 /** Whether anything from the other map [map] is shown on this one, and its trails used: it can be hidden here as a whole. */
 fun MapFeatures.showsNearby(map: String): Boolean = shownHere[map] != false
 
-/** Global [layers], each shown or not as this map says: as it starts, unless that was chosen here. */
-fun MapFeatures.withGlobalShown(layers: List<FeatureLayer>): List<FeatureLayer> =
-    layers.map { it.copy(global = true, visible = shownHere[it.id] ?: it.visible) }
+/**
+ * Global [layers], each shown or not as this map says: as it starts, unless that was chosen here.
+ * One moved from this map stays as it was while it's still in both places, and one moved from
+ * another map stays shown if it was ticked here before.
+ */
+fun MapFeatures.withGlobalShown(layers: List<FeatureLayer>): List<FeatureLayer> = layers.map { l ->
+    l.copy(global = true, visible = shownHere[l.id] ?: this.layers.find { it.id == l.id }?.visible ?: (l.visible || tickedNearby(l.id)))
+}
+
+/** Whether layer [id], as kept with another map, was chosen to be shown here. */
+private fun MapFeatures.tickedNearby(id: String): Boolean =
+    shownHere.any { (key, shown) -> shown && storedLayerId(key) == id && nearbyMapOf(key)?.let(::showsNearby) == true }
 
 /** This map's own [layers]: each keeps whether it's shown, but for the default layer, which isn't stored. That's shown unless it was hidden. */
 fun MapFeatures.withOwnShown(layers: List<FeatureLayer>): List<FeatureLayer> =

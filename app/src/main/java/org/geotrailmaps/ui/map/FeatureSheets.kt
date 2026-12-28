@@ -206,10 +206,6 @@ class TrackSheet(
     val onVisible: (Boolean) -> Unit,
     /** Save it as a file. */
     val onDownload: () -> Unit,
-    /** The maps it crosses, to view it on. */
-    val maps: List<TrackMap>,
-    /** Opens it on one of [maps] (zoomed to it). */
-    val onOpenMap: (TrackMap) -> Unit,
     /** Its layer, or everything from the map it's kept with, is hidden on the map this was opened from: it isn't drawn there. */
     val layerHiddenHere: Boolean,
 )
@@ -221,18 +217,16 @@ fun canContinue(f: Feature, recordingId: String?) =
 /**
  * The track part of [f]'s sheet, or null if it isn't a track. Built here for the map and the
  * Tracks & features screen alike, so a track's sheet is the same wherever it's opened; only what depends
- * on being on a map ([maps] marked "This map", [layerHiddenHere]) differs.
+ * on being on a map ([layerHiddenHere]) differs.
  */
 fun trackSheetFor(
     f: Feature,
     layer: FeatureLayer?,
     recording: TrackRecorder.State,
-    maps: List<TrackMap>,
     onPauseResume: () -> Unit,
     onStop: () -> Unit,
     onVisible: (Boolean) -> Unit,
     onDownload: () -> Unit,
-    onOpenMap: (TrackMap) -> Unit,
     layerHiddenHere: Boolean = false,
 ): TrackSheet? {
     if (!f.isTrack) return null
@@ -248,14 +242,15 @@ fun trackSheetFor(
         onStop = onStop,
         onVisible = onVisible,
         onDownload = onDownload,
-        maps = maps,
-        onOpenMap = onOpenMap,
         layerHiddenHere = layerHiddenHere,
     )
 }
 
-/** A map a track crosses. [here]: the map the sheet was opened from. */
-data class TrackMap(val id: String, val name: String, val here: Boolean = false, val archived: Boolean = false)
+/** The [maps] a feature can be viewed on; [onOpen] opens one zoomed to it, with its layer shown there. */
+class ViewOn(val maps: List<FeatureMap>, val onOpen: (FeatureMap) -> Unit)
+
+/** A map a feature is on or near. [here]: the map the sheet was opened from. */
+data class FeatureMap(val id: String, val name: String, val here: Boolean = false, val archived: Boolean = false)
 
 /** Distance, time and ascent, and the day it started; the time ticks while it records. */
 @Composable
@@ -295,9 +290,9 @@ private fun TrackStatsHeader(track: TrackSheet, units: Units, modifier: Modifier
     }
 }
 
-/** The maps a track crosses; tapping one shows the track there. */
+/** The maps a feature is on or near; tapping one shows it there. */
 @Composable
-private fun TrackMapsList(maps: List<TrackMap>, onOpen: (TrackMap) -> Unit) {
+private fun ViewOnList(maps: List<FeatureMap>, onOpen: (FeatureMap) -> Unit) {
     Column {
         Text("View on", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (maps.isEmpty()) {
@@ -310,7 +305,7 @@ private fun TrackMapsList(maps: List<TrackMap>, onOpen: (TrackMap) -> Unit) {
         }
         for (m in maps) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Show the track on ${m.name}") { onOpen(m) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Show it on ${m.name}") { onOpen(m) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Map, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -416,6 +411,8 @@ fun FeatureEditSheet(
     onDismiss: () -> Unit,
     /** For tracks: their stats, controls and actions; null for anything else. */
     track: TrackSheet? = null,
+    /** The maps it can be viewed on; null hides them. */
+    viewOn: ViewOn? = null,
     /** Opens its Alert's editor; null hides it. */
     onAlert: (() -> Unit)? = null,
     /** The name of the map it's kept with, if that map's Alerts are off. */
@@ -582,8 +579,8 @@ fun FeatureEditSheet(
                     }
                     Switch(checked = feature.visible, onCheckedChange = null)
                 }
-                TrackMapsList(track.maps) { close(); track.onOpenMap(it) }
             }
+            if (viewOn != null) ViewOnList(viewOn.maps) { close(); viewOn.onOpen(it) }
             if (onTrail != null) {
                 val on = trailByLayer || feature.trail
                 Row(

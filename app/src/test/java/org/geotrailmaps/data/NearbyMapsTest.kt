@@ -223,6 +223,12 @@ class NearbyMapsTest {
         assertEquals(emptyList<String>(), MapFeatures().withShown("old", false).shown())
         assertEquals(listOf("old"), MapFeatures().withShown("old", false).withShown("old", true).shown())
         assertTrue(MapFeatures().withGlobalShown(listOf(old)).all { it.global })
+        // Kept with one map until now: ticked here as another map's, or half-way through moving from this one.
+        val ticked = MapFeatures().withShown(nearbyLayerId("b", "import"), true)
+        assertEquals(listOf("old", "import"), ticked.shown())
+        assertEquals(listOf("old"), ticked.withShown("b", false).shown())
+        assertEquals(listOf("old"), ticked.withShown("import", false).shown())
+        assertEquals(listOf("import"), MapFeatures(listOf(old.copy(visible = false), import.copy(visible = true))).shown())
     }
 
     @Test fun layersHiddenInOlderVersionsStayHiddenAndTheOtherWay() {

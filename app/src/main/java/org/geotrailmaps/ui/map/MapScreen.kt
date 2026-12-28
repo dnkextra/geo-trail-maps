@@ -230,8 +230,8 @@ fun MapScreen(
     hasLocationPermission: Boolean,
     onRequestLocationPermission: () -> Unit,
     onBack: () -> Unit,
-    /** Opens map (first) zoomed to track (second), from a track's list of maps. */
-    onShowTrackOn: (String, String) -> Unit = { m, _ -> onOpenMap(m) },
+    /** Opens map (first) zoomed to feature (second), from its list of maps. */
+    onShowOn: (String, String) -> Unit = { m, _ -> onOpenMap(m) },
     /** A feature to zoom to once the map is open; [onFocused] when done. */
     focusFeatureId: String? = null,
     onFocused: () -> Unit = {},
@@ -263,7 +263,7 @@ fun MapScreen(
             onBack()
         }
         // Its own state for each map: nothing picked, measured or drawn carries over to the next.
-        else -> key(session) { MapContent(session, settings, tracker, basemap, allMaps, onOpenMap, hasLocationPermission, onRequestLocationPermission, onBack, onShowTrackOn, focusFeatureId, onFocused, saveOpenArea) }
+        else -> key(session) { MapContent(session, settings, tracker, basemap, allMaps, onOpenMap, hasLocationPermission, onRequestLocationPermission, onBack, onShowOn, focusFeatureId, onFocused, saveOpenArea) }
     }
 }
 
@@ -279,7 +279,7 @@ private fun MapContent(
     hasLocationPermission: Boolean,
     onRequestLocationPermission: () -> Unit,
     onBack: () -> Unit,
-    onShowTrackOn: (String, String) -> Unit,
+    onShowOn: (String, String) -> Unit,
     focusFeatureId: String?,
     onFocused: () -> Unit,
     saveOpenArea: MutableState<() -> Boolean>,
@@ -604,7 +604,8 @@ private fun MapContent(
         // The layer moves first, so the track is recorded into where it will stay. If it can't
         // move (the library says why), nothing starts.
         scope.launch {
-            if (!session.setLayerGlobal(layer.id, true)) return@launch
+            // Shown on every map, so the track being recorded is.
+            if (!session.setLayerGlobal(layer.id, true, shownElsewhere = true)) return@launch
             val moved = session.library.global.value.features.find { it.id == f.id } ?: return@launch
             // Another track started while the layer moved: ask before stopping it.
             if (TrackRecorder.state.value.status != TrackRecorder.Status.IDLE) return@launch run { switchingTo = TrackSwitch(moved) }
@@ -1796,10 +1797,6 @@ private fun MapContent(
             onDismiss = { editingId = null }, // stays highlighted until the next tap on the map
             track = trackSheetFor(
                 f, layer, recording,
-                // One kept with a map shows on others only if they show what's nearby.
-                maps = remember(f.points, allMaps, layer?.global, keptWith?.id, nearbyShown) {
-                    trackMaps(f, if (layer?.global == true || nearbyShown) allMaps else allMaps.filter { it.id == keptWith?.id }, entry.id)
-                },
                 onPauseResume = recordingControls::pauseOrResume,
                 onStop = recordingControls::requestStop,
                 onVisible = { visible ->
@@ -1807,9 +1804,15 @@ private fun MapContent(
                     session.setFeatureVisible(f.id, visible)
                 },
                 onDownload = { exportingFeature = f.id },
-                onOpenMap = { m -> if (m.here) showFeature(f) else onShowTrackOn(m.id, f.id) },
                 layerHiddenHere = itsLayer?.let(session::shows) == false,
             ),
+            viewOn = if (f.isTrack) ViewOn(
+                // One kept with a map shows on others only if they show what's nearby.
+                maps = remember(f.points, allMaps, layer?.global, keptWith?.id, nearbyShown) {
+                    featureMaps(f, if (layer?.global == true || nearbyShown) allMaps else allMaps.filter { it.id == keptWith?.id }, entry.id)
+                },
+                onOpen = { m -> if (m.here) showFeature(f) else onShowOn(m.id, f.id) },
+            ) else null,
         )
     }
 
@@ -1878,7 +1881,7 @@ private fun MapContent(
                         on && session.features.none { it.layerId == layer.id && session.isNear(it) } ->
                             showMessage("Nothing in \"${layer.name}\" is on or near this map, so it can't be kept with all maps from here.")
                         on -> scope.launch {
-                            if (session.setLayerGlobal(layer.id, true)) showMessage("\"${layer.name}\" is now kept with all maps, and shows on every one it's on or near.")
+                            if (session.setLayerGlobal(layer.id, true)) showMessage("\"${layer.name}\" is now kept with all maps. Tick it in Layers on any other map to show it there.")
                         }
                         recordingInto -> showMessage("A track in \"${layer.name}\" is being recorded. Stop it first.")
                         // Other maps may show it too, so this always asks.
@@ -1984,9 +1987,10 @@ private fun MapContent(
     }
 
     localizing?.let { layer ->
+        val nearbyShown by settings.showNearby.collectAsState()
         LocalizeLayerDialog(
             layer = layer,
-            nearbyShown = settings.showNearby.value,
+            nearbyShown = nearbyShown,
             onConfirm = {
                 localizing = null
                 scope.launch {
@@ -2737,11 +2741,11 @@ private val IMPORT_TYPES = arrayOf(
 /** What to record once the current track is stopped: a new track, or more of [continuing]. */
 private class TrackSwitch(val continuing: Feature?)
 
-/** The maps [f] crosses, [hereId] first, then the rest by name with archived ones last. */
-internal fun trackMaps(f: Feature, maps: List<MapEntry>, hereId: String?): List<TrackMap> =
+/** The maps [f] is on or near, [hereId] first, then the rest by name with archived ones last. */
+internal fun featureMaps(f: Feature, maps: List<MapEntry>, hereId: String?): List<FeatureMap> =
     maps.filter { m -> m.nearbyBox()?.let { overlaps(f, it) } == true }
         .sortedWith(compareBy<MapEntry>({ it.id != hereId }, { it.archived }, { it.name.lowercase() }))
-        .map { TrackMap(it.id, it.name, here = it.id == hereId, archived = it.archived) }
+        .map { FeatureMap(it.id, it.name, here = it.id == hereId, archived = it.archived) }
 internal const val STALE_FIX_SECONDS = 30
 /** A route from you starts again from where you are once you've moved this far (m). */
 private const val ROUTE_START_M = 10.0
