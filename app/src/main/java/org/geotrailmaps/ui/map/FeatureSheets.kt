@@ -637,7 +637,7 @@ class FeatureListActions(
     val onLayerVisible: (FeatureLayer, Boolean) -> Unit,
     /** Turns trail distance on for a layer (for the lines in the given folders, or all) or off. */
     val onLayerTrails: (FeatureLayer, Boolean, Set<String>?) -> Unit,
-    /** Shows a layer on every map it overlaps, or only on this one. */
+    /** Shows a layer on every map it reaches or comes near, or only on this one. */
     val onLayerGlobal: (FeatureLayer, Boolean) -> Unit,
     val onBasemap: (BasemapSource?) -> Unit,
     /** Called while the slider moves; [onSeeThroughDone] when it's let go. */
@@ -669,6 +669,8 @@ fun FeatureListSheet(
     /** Expanded groups by layer id ("mine" for this map's own drawn features), kept by the caller across openings. */
     expanded: SnapshotStateMap<String, Boolean>,
     actions: FeatureListActions,
+    /** How many features a layer has in all, as a global one can have more than are listed here. */
+    layerSize: (FeatureLayer) -> Int,
     onDismiss: () -> Unit,
     /** The track being recorded (labelled so in its layer), and whether it's recording (else paused). */
     recordingId: String? = null,
@@ -987,10 +989,8 @@ fun FeatureListSheet(
                                             leadingIcon = { Icon(Icons.Filled.Delete, null) },
                                             onClick = {
                                                 menu = false
-                                                deleting = (
-                                                    if (layer.global) "Delete \"${layer.name}\" and everything in it from every map? This can't be undone."
-                                                    else "Delete \"${layer.name}\" and its ${countText(items.size)}? This can't be undone."
-                                                    ) to { actions.onDeleteLayer(layer) }
+                                                val from = if (layer.global) " from every map" else ""
+                                                deleting = "Delete \"${layer.name}\" and its ${countText(layerSize(layer))}$from? This can't be undone." to { actions.onDeleteLayer(layer) }
                                             },
                                         )
                                     }

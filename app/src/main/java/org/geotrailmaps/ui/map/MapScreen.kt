@@ -609,7 +609,7 @@ private fun MapContent(
             if (TrackRecorder.state.value.status != TrackRecorder.Status.IDLE) return@launch run { switchingTo = TrackSwitch(moved) }
             beginHere(
                 from = moved,
-                started = "Continuing \"${f.name}\". \"${layer.name}\" now shows on every map it covers, so the track can keep growing.",
+                started = "Continuing \"${f.name}\". \"${layer.name}\" now shows on every map it's on or near, so the track can keep growing.",
                 duration = SnackbarDuration.Long,
             )
         }
@@ -1834,7 +1834,7 @@ private fun MapContent(
                         on && session.features.none { it.layerId == layer.id && overlaps(it, session.nearbyBox) } ->
                             showMessage("Nothing in \"${layer.name}\" is on this map, so it can't be shown on all maps from here.")
                         on -> scope.launch {
-                            if (session.setLayerGlobal(layer.id, true)) showMessage("\"${layer.name}\" now shows on every map it covers.")
+                            if (session.setLayerGlobal(layer.id, true)) showMessage("\"${layer.name}\" now shows on every map it's on or near.")
                         }
                         recordingInto -> showMessage("A track in \"${layer.name}\" is being recorded. Stop it first.")
                         // Other maps may show it too, so this always asks.
@@ -1857,6 +1857,7 @@ private fun MapContent(
                     session.setFeatureVisible(f.id, visible)
                 },
             ),
+            layerSize = { session.layerSize(it.id) },
             onDismiss = { showList = false },
             recordingId = recording.trackId,
             recordingNow = recording.status == TrackRecorder.Status.RECORDING,

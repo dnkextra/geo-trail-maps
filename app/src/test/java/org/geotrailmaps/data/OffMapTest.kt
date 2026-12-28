@@ -78,12 +78,24 @@ class OffMapTest {
         assertTrue(start.copy(geo = oneSide).nearbyBox()!!.north >= oneSide.toLatLon(PagePoint(OFF_MAP_SIZE / 2.0, oneSide.neatline.minOf { it.y })).lat)
     }
 
+    @Test fun showsWhatsAroundItHoweverSmallItIs() {
+        // A map as small would have only the 2 km minimum around it.
+        for (bearing in listOf(0.0, 90.0, 180.0, 270.0)) {
+            fun pin(meters: Double) = Feature(type = FeatureType.POINT, name = "p", points = listOf(Geodesy.destination(center, bearing, meters)), color = 0)
+            val box = area.nearbyBox()!!
+            assertTrue(overlaps(pin(3_000.0), box.withSurroundings(offMap = true)))
+            assertTrue(overlaps(pin(25_000.0), box.withSurroundings(offMap = true)))
+            assertFalse(overlaps(pin(26_500.0), box.withSurroundings(offMap = true)))
+            assertFalse(overlaps(pin(3_000.0), box.withSurroundings(offMap = false)))
+        }
+    }
+
     @Test fun surroundingsFollowItAsItGrows() {
         val near = Feature(type = FeatureType.POINT, name = "p", points = listOf(Geodesy.destination(center, 90.0, 35_000.0)), color = 0)
-        assertFalse(overlaps(near, area.nearbyBox()!!.withSurroundings()))
+        assertFalse(overlaps(near, area.nearbyBox()!!.withSurroundings(offMap = true)))
         val grown = area.copy(geo = geo.withNeatline(grownOutline(geo, listOf(Geodesy.destination(center, 90.0, 30_000.0)))!!))
         assertFalse(overlaps(near, grown.nearbyBox()))
-        assertTrue(overlaps(near, grown.nearbyBox()!!.withSurroundings()))
+        assertTrue(overlaps(near, grown.nearbyBox()!!.withSurroundings(offMap = true)))
     }
 
     @Test fun alreadyInsideDoesntGrow() = assertEquals(null, grownOutline(geo, listOf(Geodesy.destination(center, 0.0, 100.0))))

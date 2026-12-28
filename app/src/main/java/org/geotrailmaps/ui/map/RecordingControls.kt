@@ -30,7 +30,9 @@ import org.geotrailmaps.MainActivity
 import androidx.compose.runtime.collectAsState
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.AlertsWhen
+import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.track.TrackRecorder
 
 /** Recording controls shared by the map and Tracks screens, with the dialogs they open. */
@@ -59,6 +61,20 @@ class RecordingControls(
 
     /** The latest fix, for resuming far from where a track was paused. */
     private fun lastFix(): Location? = (app as App).tracker.location.value
+
+    /**
+     * Saves [route] in Saved routes as [name] and says so once it's written, and where to find
+     * it if the open map won't show it ([showsHere]). Here, as the dialog that named it is gone
+     * by then, and its scope with it.
+     */
+    fun saveRoute(library: MapLibrary, route: LiveRoute, name: String, showsHere: (Feature) -> Boolean) {
+        val (line, saved) = saveAsLine(library, route, name)
+        scope.launch {
+            if (!saved.await()) return@launch // the library says why
+            val text = "Saved \"${line.name}\" in Saved routes."
+            if (showsHere(line)) show(text) else show("$text It isn't near this map: find it in Tracks.", SnackbarDuration.Long)
+        }
+    }
 
     /** Pauses the Live Route, or resumes it (asking for precise location first if it's missing). */
     fun pauseOrResumeRoute() {

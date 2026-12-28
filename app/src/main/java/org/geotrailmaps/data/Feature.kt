@@ -139,7 +139,7 @@ data class FeatureLayer(
     /** With [trails]: only lines in these [Feature.group]s count; null = all its lines. */
     val trailGroups: Set<String>? = null,
     /**
-     * Shown on every map it overlaps, not kept with one map (see [MapLibrary.global]). Not
+     * Shown on every map its features reach or come near, not kept with one map (see [MapLibrary.global]). Not
      * stored: it's set from where the layer is kept when a map's layers are put together.
      */
     val global: Boolean = false,

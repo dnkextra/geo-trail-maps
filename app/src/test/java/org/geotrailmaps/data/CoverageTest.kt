@@ -90,7 +90,7 @@ class CoverageTest {
             Geodesy.destination(at, 180.0, height / 2).lat, Geodesy.destination(at, 270.0, width / 2).lon,
             Geodesy.destination(at, 0.0, height / 2).lat, Geodesy.destination(at, 90.0, width / 2).lon,
         )
-        val around = box.withSurroundings()
+        val around = box.withSurroundings(offMap = false)
         assertEquals(box.south - around.south, around.north - box.north, 1e-9)
         assertEquals(box.west - around.west, around.east - box.east, 1e-9)
         return Geodesy.distance(LatLon(box.north, at.lon), LatLon(around.north, at.lon)) to
@@ -111,20 +111,20 @@ class CoverageTest {
         assertEquals(2_000.0, margins(at, 500.0, 800.0).first, 10.0)
         assertEquals(2_000.0, margins(at, 0.0, 0.0).second, 10.0)
         assertEquals(25_000.0, margins(at, 300_000.0, 200_000.0).first, 50.0)
-        val world = LatLonBox(-85.0, -180.0, 85.0, 180.0).withSurroundings()
+        val world = LatLonBox(-85.0, -180.0, 85.0, 180.0).withSurroundings(offMap = false)
         assertEquals(85.2, world.north, 0.05)
         assertTrue(world.west < -180.0 && world.east > 180.0)
     }
 
     @Test fun surroundingsAtThePoleGoAllTheWayRound() {
-        val around = LatLonBox(89.0, 10.0, 89.95, 20.0).withSurroundings()
+        val around = LatLonBox(89.0, 10.0, 89.95, 20.0).withSurroundings(offMap = false)
         assertEquals(LatLonBox(around.south, -170.0, 90.0, 200.0), around)
         assertTrue(overlaps(line(89.9 to -90.0, 89.9 to -91.0), around))
     }
 
     @Test fun surroundingsAcrossTheDateLine() {
         // Its edge is about 11 km short of the line, its longer side about 55 km.
-        val around = LatLonBox(-17.5, 179.5, -17.0, 179.9).withSurroundings()
+        val around = LatLonBox(-17.5, 179.5, -17.0, 179.9).withSurroundings(offMap = false)
         assertTrue(around.east > 180.0)
         assertTrue(overlaps(line(-17.2 to -179.95, -17.2 to -179.9), around))
         assertFalse(overlaps(line(-17.2 to -179.0, -17.2 to -178.9), around))
@@ -132,7 +132,7 @@ class CoverageTest {
 
     /** What shows on a map: tracks on it, near it, or leaving it for far away; not those farther off. */
     @Test fun onlyFeaturesReachingTheSurroundingsShow() {
-        val around = map.withSurroundings() // 25 km: about 0.22 degrees north
+        val around = map.withSurroundings(offMap = false) // 25 km: about 0.22 degrees north
         assertTrue(overlaps(line(49.6 to -123.5, 49.7 to -123.5), around))
         assertTrue(overlaps(line(49.2 to -123.5, 55.0 to -110.0), around))
         assertFalse(overlaps(line(49.8 to -123.5, 49.9 to -123.5), around))

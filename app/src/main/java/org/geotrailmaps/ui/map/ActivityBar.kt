@@ -2,7 +2,6 @@ package org.geotrailmaps.ui.map
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -11,9 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.MapLibrary
@@ -127,21 +124,13 @@ fun SaveRouteDialog(
     showsHere: (Feature) -> Boolean = { true },
     onDone: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     RenameDialog(
         title = "Save route",
         initial = remember(route) { defaultRouteName() },
         confirm = "Save",
         onRename = { name ->
             onDone()
-            if (!beforeSave()) return@RenameDialog
-            val (line, saved) = saveAsLine(library, route, name)
-            scope.launch {
-                if (!saved.await()) return@launch
-                val text = "Saved \"${line.name}\" in Saved routes."
-                if (showsHere(line)) controls.show(text)
-                else controls.show("$text It isn't near this map: find it in Tracks.", SnackbarDuration.Long)
-            }
+            if (beforeSave()) controls.saveRoute(library, route, name, showsHere)
         },
         onDismiss = onDone,
     )

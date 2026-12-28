@@ -193,7 +193,7 @@ internal fun copyPdf(input: InputStream, out: OutputStream, displayName: String,
 /**
  * Stores imported maps in app storage, one folder per map:
  * maps/<id>/map.pdf, meta.json, thumb.png, features.json
- * and the global layers, shown on every map they overlap, in global-features.json.
+ * and the global layers, shown on every map they reach or come near, in global-features.json.
  */
 class MapLibrary(private val context: Context) {
     private val root = File(context.filesDir, "maps").apply { mkdirs() }
@@ -519,7 +519,7 @@ class MapLibrary(private val context: Context) {
 
     /**
      * Layers kept apart from any one map: recorded tracks, features drawn to show on all maps,
-     * and layers chosen to. Each map shows the features that overlap it.
+     * and layers chosen to. Each map shows the features that reach or come near it.
      */
     val global: StateFlow<MapFeatures> = _global
 

@@ -25,7 +25,7 @@ val Feature.scope: FeatureScope?
  * show global features there ([withSurroundings]) would vanish from it, and couldn't be changed
  * back. An off-map area grows to take it in.
  */
-fun canShowOnAllMaps(f: Feature, nearbyBox: LatLonBox?, offMap: Boolean): Boolean = offMap || overlaps(f, nearbyBox?.withSurroundings())
+fun canShowOnAllMaps(f: Feature, nearbyBox: LatLonBox?, offMap: Boolean): Boolean = offMap || overlaps(f, nearbyBox?.withSurroundings(offMap))
 
 /** The name a new [type] starts with: numbered after those in [features], which can have some twice. */
 fun defaultName(type: FeatureType, features: List<Feature>): String {

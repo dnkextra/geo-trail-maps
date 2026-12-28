@@ -53,14 +53,17 @@ fun MapEntry.nearbyBox(): LatLonBox? {
 /**
  * The box within which a map with this [nearbyBox] shows global features: the map and some way
  * around it, so what's just past its edge is there, without everything in the region on every
- * map. The margin is half the map's longer side, so it suits a park and a district alike.
+ * map. The margin is half the map's longer side, so it suits a park and a district alike. An
+ * off-map area always has the widest: it's only where someone happened to stand, so its size
+ * says nothing about how far around it matters.
  */
-fun LatLonBox.withSurroundings(): LatLonBox {
+fun LatLonBox.withSurroundings(offMap: Boolean): LatLonBox {
     val perDegree = EARTH_RADIUS_M * PI / 180
     fun narrowing(lat: Double) = cos(lat * PI / 180)
     val height = (north - south) * perDegree
     val width = (east - west) * perDegree * narrowing((south + north) / 2)
-    val dLat = (maxOf(height, width) / 2).coerceIn(MIN_SURROUNDINGS_METERS, MAX_SURROUNDINGS_METERS) / perDegree
+    val margin = if (offMap) MAX_SURROUNDINGS_METERS else (maxOf(height, width) / 2).coerceIn(MIN_SURROUNDINGS_METERS, MAX_SURROUNDINGS_METERS)
+    val dLat = margin / perDegree
     val s = maxOf(south - dLat, -90.0)
     val n = minOf(north + dLat, 90.0)
     // By its edge nearest a pole, where degrees are narrowest, so it's no less anywhere. At a

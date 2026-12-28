@@ -118,7 +118,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         private set
 
     /** Global features reaching in here show, whole; it follows an off-map area as that grows. */
-    private val globalBox by derivedStateOf { nearbyBox?.withSurroundings() }
+    private val globalBox by derivedStateOf { nearbyBox?.withSurroundings(entry.offMap) }
 
     suspend fun followGlobal(): Nothing = library.global.collect { global = it }
 
@@ -163,9 +163,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     private var currentLiveTrack by mutableStateOf<LiveTrack?>(null)
 
     /**
-     * Global features recorded or saved from this map while it's open: they stay on it until
-     * it's closed, however far away, so none vanishes (and its sheet with it) just as it's
-     * stopped or added.
+     * Global features recorded, added, edited or switched to all maps here while the map is
+     * open: they stay on it until it's closed, however far away, so none vanishes (and its
+     * sheet with it) because of what was just done to it.
      */
     private var changedHere by mutableStateOf(emptySet<String>())
 
@@ -412,7 +412,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /**
      * Moves a layer and everything in it to the global layers, so it shows on every map it
-     * overlaps, or back to this map only (taking its features beyond this map with it).
+     * reaches or comes near, or back to this map only (taking its features beyond this map with it).
      * It's removed from where it was only once it's written where it's going, so a failed write
      * (e.g. storage full; the user is told) leaves it where it was, and dying in between leaves
      * it in both (shown once, and tidied by the next move), never lost. False if it didn't move.
@@ -439,6 +439,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         fun MapFeatures.add(l: FeatureLayer) = copy(layers = layers.filter { it.id != id } + l, features = features.filter { it.id !in ids } + moving)
         fun MapFeatures.remove() = copy(layers = layers.filter { it.id != id }, features = features.filter { it.layerId != id && it.id !in ids })
         if (toGlobal) {
+            changedHere += ids // first, so its far parts don't vanish from this map meanwhile
             if (!changeGlobal { it.add(layer.copy(visible = true)) }.await()) {
                 changeGlobal(notify = false) { it.remove() }
                 return false
@@ -579,6 +580,9 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         if (hidden.isEmpty() && features.all { it.visible }) features
         else features.filter { it.visible && it.layerId !in hidden }
     }
+
+    /** How many features layer [id] has in all: a global one can have more than show on this map. */
+    fun layerSize(id: String) = (if (isGlobal(id)) library.global.value.features else features).count { it.layerId == id }
 
     /** Removes a layer together with everything imported in it; a global one from every map. */
     fun deleteLayer(id: String) {

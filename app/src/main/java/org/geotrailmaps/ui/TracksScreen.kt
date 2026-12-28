@@ -169,7 +169,7 @@ fun TracksScreen(
             if (layers.none { !it.kind.drawn }) {
                 item(key = "empty") {
                     Text(
-                        "No tracks yet. Tracks you record are kept here, and shown on every map they cross.",
+                        "No tracks yet. Tracks you record are kept here, and shown on every map they're on or near.",
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(32.dp),
