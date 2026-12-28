@@ -133,7 +133,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import org.geotrailmaps.data.nearbyBox
+import org.geotrailmaps.data.FeatureScope
+import org.geotrailmaps.data.defaultName
 import org.geotrailmaps.data.exportedByDefault
+import org.geotrailmaps.data.scope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -492,6 +495,8 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
+    /** The one just added, until its sheet closes: choosing where it shows sets it for the next ones too. */
+    var addingId by remember { mutableStateOf<String?>(null) }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
@@ -628,9 +633,25 @@ private fun MapContent(
         if (from == null) beginHere() else continueTrack(from)
     }
 
+    /** Numbered after those on this map and those on all maps, which are listed together. */
+    fun newName(type: FeatureType) = defaultName(type, session.features + global.features)
+
+    /** Adds [f], showing where the last one was chosen to, and opens it in the editor, where that can be changed. */
+    fun addDrawn(f: Feature) {
+        session.addDrawn(f, allMaps = settings.newFeatureScope.value == FeatureScope.ALL_MAPS)
+        openEditor(f.id)
+        addingId = f.id
+    }
+
+    /** Shows drawn feature [f] on all maps or only here; for one just being added, the next ones will too. */
+    fun changeScope(f: Feature, to: FeatureScope) {
+        if (f.id == addingId) settings.setNewFeatureScope(to)
+        // Kept with this map from now on, so an off-map area not saved yet is saved first.
+        if (saveArea()) scope.launch { session.setFeatureGlobal(f.id, to == FeatureScope.ALL_MAPS) }
+    }
+
     fun addPoint(at: LatLon) {
         if (!saveArea()) return
-        val n = session.features.count { it.type == FeatureType.POINT } + 1
         // Placed where you are (within the fix's accuracy, at least 10 m and at most 50 m so a
         // poor fix doesn't claim taps well away from you): note how good the fix was.
         // Elsewhere it says nothing about the point, so the notes start empty.
@@ -638,9 +659,8 @@ private fun MapContent(
         val notes = if (accuracy != null && myLatLon != null && Geodesy.distance(myLatLon, at) <= accuracy.toDouble().coerceIn(10.0, 50.0)) {
             "GPS accuracy ±${Formats.distance(accuracy.toDouble(), units)}"
         } else ""
-        val f = Feature(type = FeatureType.POINT, name = "Point $n", notes = notes, points = listOf(at), color = MapStyle.pointColor.toArgb())
-        session.upsert(f)
-        openEditor(f.id)
+        val f = Feature(type = FeatureType.POINT, name = newName(FeatureType.POINT), notes = notes, points = listOf(at), color = MapStyle.pointColor.toArgb())
+        addDrawn(f)
     }
 
     /** The Live Route's Stop ahead whose pin is at [pos] (its place in the whole route), if any. */
@@ -695,11 +715,9 @@ private fun MapContent(
     fun saveShape(area: Boolean, points: List<LatLon>) {
         if (!saveArea()) return
         val type = if (area) FeatureType.AREA else FeatureType.LINE
-        val n = session.features.count { it.type == type } + 1
-        val f = Feature(type = type, name = if (area) "Area $n" else "Line $n", points = points, color = MapStyle.lineColor.toArgb())
-        session.upsert(f)
+        val f = Feature(type = type, name = newName(type), points = points, color = MapStyle.lineColor.toArgb())
         closeTools()
-        openEditor(f.id)
+        addDrawn(f)
     }
 
     /** Brings the whole of [path] into view with some room around it: zooms out if it has to (never in), and moves no further than needed. */
@@ -1704,14 +1722,15 @@ private fun MapContent(
     }
 
     session.features.find { it.id == editingId }?.let { f ->
-        // Drawn features (in the default layer) show no layer name, as before it existed.
+        // Drawn features (in the default layers) show where they show, which is their own, not a layer name.
         val layer = session.layers.find { it.id == f.layerId }?.takeUnless { it.kind == LayerKind.DEFAULT }
         FeatureEditSheet(
             featureNames = session.library::featureNames,
             feature = f,
             units = units,
             format = format,
-            layerName = layer?.name,
+            layerName = layer?.takeUnless { it.kind.drawn }?.name,
+            scope = f.scope?.let { s -> ScopeChoice(s, canShowOnAll = session.canShowOnAllMaps(f), adding = f.id == addingId) { changeScope(f, it) } },
             // Tracks (recorded, or imported with times) can be extended by recording more.
             onContinueTrack = if (canContinue(f, recording.trackId)) ({ requestRecording(f) }) else null,
             trailByLayer = Trails.byLayer(f, layer),
@@ -1727,12 +1746,12 @@ private fun MapContent(
             // Not for a track being recorded: it's always where you are.
             onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
             mapAlertsOn = entry.id !in alertsOffMaps || global.features.any { it.id == f.id },
-            onSave = session::upsert,
+            onSave = session::edit,
             onDelete = {
                 if (f.id == selectedId) selectedId = null
                 session.delete(f.id)
             },
-            onDismiss = { editingId = null }, // stays highlighted until the next tap on the map
+            onDismiss = { editingId = null; addingId = null }, // stays highlighted until the next tap on the map
             track = trackSheetFor(
                 f, layer, recording,
                 // A track in a layer kept with this map isn't on any other.
@@ -1957,7 +1976,7 @@ private fun MapContent(
             export(name, chosen, layers, kml, "Couldn't export the features. Storage may be full.")
         },
         onDismiss = { exporting = false },
-        // Tracks shown on every map are listed when nearby, but only those that reach the map are ticked.
+        // Features shown on all maps are listed when nearby, but only those that reach the map are ticked.
         tickedAtFirst = { f -> exportedByDefault(f, session.layers.any { it.id == f.layerId && it.global }, session.nearbyBox) },
     )
 }
@@ -2190,7 +2209,7 @@ private suspend fun readImport(context: Context, uri: Uri, session: MapSession):
         ?: throw FeatureImportException("Couldn't open the file.")
     if (bytes.size > MAX_IMPORT_BYTES) throw FeatureImportException("The file is too large to import.")
     val palette = MapStyle.featureColors.filterKeys { it != "Black" }.values.toList()
-    val color = palette[(session.layers.count { it.kind != LayerKind.DEFAULT } + 3) % palette.size].toArgb()
+    val color = palette[(session.layers.count { !it.kind.drawn } + 3) % palette.size].toArgb()
     // Projected off the main thread, so the first frame doesn't stall on long tracks.
     FeatureImport.parse(name, bytes, color).also { data -> data.features.forEach { session.geometry?.shape(it) } }
 }

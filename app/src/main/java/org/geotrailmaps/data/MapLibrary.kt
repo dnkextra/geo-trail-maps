@@ -514,12 +514,12 @@ class MapLibrary(private val context: Context) {
         }
     }
     private val _global = MutableStateFlow(
-        withUniqueTrackNames(readFeatures(globalFile, "Your recorded tracks and layers shown on all maps couldn't be read.") { startupNotice = it }, MapFeatures()),
+        withUniqueTrackNames(readFeatures(globalFile, "Your recorded tracks and features shown on all maps couldn't be read.") { startupNotice = it }, MapFeatures()),
     )
 
     /**
-     * Layers kept apart from any one map: recorded tracks, and layers chosen to show on all
-     * maps. Each map shows the features that overlap it.
+     * Layers kept apart from any one map: recorded tracks, features drawn to show on all maps,
+     * and layers chosen to. Each map shows the features that overlap it.
      */
     val global: StateFlow<MapFeatures> = _global
 
@@ -532,7 +532,7 @@ class MapLibrary(private val context: Context) {
         _global.value = data
         return writeScope.async {
             writeFeatures(globalFile, data, backUp, global = true).also {
-                if (!it && notify) _messages.tryEmit("Couldn't save your tracks. Storage may be full.")
+                if (!it && notify) _messages.tryEmit("Couldn't save your changes. Storage may be full.")
             }
         }
     }
@@ -724,7 +724,7 @@ class MapLibrary(private val context: Context) {
         color = o.getInt("color"),
         createdAt = o.getLong("createdAt"),
         visible = o.optBoolean("visible", true),
-        kind = LayerKind.entries.firstOrNull { it.name == o.optString("kind") } ?: LayerKind.IMPORTED,
+        kind = LayerKind.of(o.optString("kind")),
         trails = o.optBoolean("trails", false),
         trailGroups = o.optJSONArray("trailFolders")?.let { a -> List(a.length()) { a.getString(it) }.toSet() },
     )

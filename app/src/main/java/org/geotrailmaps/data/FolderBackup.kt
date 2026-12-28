@@ -227,8 +227,8 @@ object FolderBackup {
 
         Tracks/<date>_<track>.gpx          Each track, copied once it's stopped
         Tracks/<date>_<track>_raw_GPS.csv  Every position the GPS reported while it recorded
-        Maps/<map>.kml                     Each map's points, lines and tracks, a folder per layer
-        All_maps.kml                       The other layers shown on all maps
+        Maps/<map>.kml                     The features kept with each map, a folder per layer
+        All_maps.kml                       Everything but tracks that's shown on all maps
         library.json                       Each map's details and placement, alerts and settings
 
         <date> is the day a track was recorded, as 2026-12-11. Names are unique (a repeat gets

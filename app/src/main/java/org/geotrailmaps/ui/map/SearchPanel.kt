@@ -42,7 +42,6 @@ import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.data.CoordinateParser
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
-import org.geotrailmaps.data.LayerKind
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.Geodesy
@@ -109,8 +108,8 @@ fun SearchResults(
     if (query.isBlank()) return
     val coordinate = remember(query) { CoordinateParser.parse(query) }
     val matches = remember(query, features) { searchMatches(query, features) }
-    // Drawn features (in the default layer) show their summary instead of a layer name.
-    val layerNames = layers.filter { it.kind != LayerKind.DEFAULT }.associate { it.id to it.name }
+    // Drawn features (in the default layers) show their summary instead of a layer name.
+    val layerNames = layers.filterNot { it.kind.drawn }.associate { it.id to it.name }
     val transparent = ListItemDefaults.colors(containerColor = Color.Transparent)
     Surface(
         modifier = modifier.fillMaxWidth(),

@@ -6,7 +6,7 @@ import java.time.Instant
 object FeatureExport {
 
     /**
-     * Features in the default layer (drawn in the app) go at the top level; each other layer becomes a Folder.
+     * Features drawn in the app (in the default layers) go at the top level; each other layer becomes a Folder.
      * [data]: the document's own ExtendedData (what the folder backup keeps about the layers).
      */
     fun kml(documentName: String, features: List<Feature>, layers: List<FeatureLayer> = emptyList(), data: List<Pair<String, String>> = emptyList()): String = buildString {
@@ -15,7 +15,7 @@ object FeatureExport {
         appendLine("<Document>")
         appendLine("<name>${esc(documentName)}</name>")
         if (data.isNotEmpty()) appendLine(extendedData(data))
-        val folders = layers.filter { it.kind != LayerKind.DEFAULT }
+        val folders = layers.filterNot { it.kind.drawn }
         val known = folders.map { it.id }.toSet()
         placemarks(features.filter { it.layerId !in known })
         for (layer in folders) {

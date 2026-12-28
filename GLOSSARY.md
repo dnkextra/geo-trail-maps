@@ -70,7 +70,14 @@ A named group of Features that can be shown, hidden, exported or deleted togethe
 _Avoid_: Folder, collection
 
 **Default layer**:
-The Map layer that every Map has, holding the Features drawn on that Map. Shown in the UI as "My features".
+The Map layer that every Map has, holding the Features drawn on that Map that show only there. Shown in the UI as "My features on this map".
+
+**Global default layer**:
+The one Global layer holding the Features, drawn on any Map, that show on all of them. Shown in the UI as "My features on all maps".
+
+**Scope**:
+Whether a drawn Point, Line or Area shows on all Maps or only the one it was drawn on, and so which of the two default layers it's in. Each has its own; a new one gets the last Scope chosen while adding one, at first all Maps. Shown in the UI as "Show on". Tracks, Trails, saved Routes and imported Features have none: their layer decides.
+_Avoid_: Visibility (that's shown or hidden)
 
 **Map layer**:
 A Layer kept with one Map and shown only there.

@@ -97,8 +97,11 @@ data class TrackData(
 }
 
 enum class LayerKind {
-    /** Each map's own layer of the features drawn on it ("My features"); never global. */
+    /** Each map's own layer of the features drawn on it and shown only there ("My features on this map"); never global. */
     DEFAULT,
+
+    /** The one global layer of features drawn on any map and shown on all of them ("My features on all maps"). */
+    DEFAULT_GLOBAL,
 
     /** From a GPX/KML/KMZ file. */
     IMPORTED,
@@ -111,6 +114,15 @@ enum class LayerKind {
 
     /** Lines picked from the PDF to use as trails. */
     MAP_LINES,
+    ;
+
+    /** Whether it holds features drawn in the app, each with its own [FeatureScope]. */
+    val drawn: Boolean get() = this == DEFAULT || this == DEFAULT_GLOBAL
+
+    companion object {
+        /** The kind stored as [name]; one this version doesn't know (or none, from old versions) is treated as an imported file's. */
+        fun of(name: String?): LayerKind = entries.firstOrNull { it.name == name } ?: IMPORTED
+    }
 }
 
 /** A group of features: one imported file, the recorded tracks, or trails added in the app. */
@@ -136,7 +148,12 @@ data class FeatureLayer(
         /** The id of every map's default layer (ids only need to be unique within a map and the global layers). */
         const val DEFAULT_ID = "default"
 
-        fun default() = FeatureLayer(id = DEFAULT_ID, name = "My features", color = 0, createdAt = 0, kind = LayerKind.DEFAULT)
+        /** The id of the global default layer: fixed, so there's only ever one, and hiding it on a map outlasts deleting it. */
+        const val DEFAULT_GLOBAL_ID = "default-global"
+        const val DEFAULT_GLOBAL_NAME = "My features on all maps"
+
+        fun default() = FeatureLayer(id = DEFAULT_ID, name = "My features on this map", color = 0, createdAt = 0, kind = LayerKind.DEFAULT)
+        fun defaultGlobal(color: Int) = FeatureLayer(id = DEFAULT_GLOBAL_ID, name = DEFAULT_GLOBAL_NAME, color = color, kind = LayerKind.DEFAULT_GLOBAL)
     }
 }
 
@@ -163,6 +180,19 @@ data class MapFeatures(
     /** With the default layer first, once. It isn't saved, so it's added on load. */
     fun withDefaultLayer() =
         copy(layers = listOf(FeatureLayer.default()) + layers.filter { it.kind != LayerKind.DEFAULT })
+
+    /** With [feature] in the global default layer, made (in [color]) if this is the first. For the global layers. */
+    fun withDrawnGlobal(feature: Feature, color: Int): MapFeatures {
+        val made = layers.any { it.id == FeatureLayer.DEFAULT_GLOBAL_ID }
+        return (if (made) this else copy(layers = layers + FeatureLayer.defaultGlobal(color)))
+            .upsert(feature.copy(layerId = FeatureLayer.DEFAULT_GLOBAL_ID))
+    }
+
+    /** With [feature] in the default layer. For a map's own. */
+    fun withDrawnHere(feature: Feature) = upsert(feature.copy(layerId = FeatureLayer.DEFAULT_ID))
+
+    /** With [edited]'s changes, in the layer it's in here: it may have moved since [edited] was read. Nothing if it isn't here. */
+    fun withEdited(edited: Feature) = withFeature(edited.id) { edited.copy(layerId = it.layerId) }
 
     /** Removes a layer and its features. */
     fun removeLayer(id: String) = copy(layers = layers.filter { it.id != id }, features = features.filter { it.layerId != id })

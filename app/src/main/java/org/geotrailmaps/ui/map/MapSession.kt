@@ -12,12 +12,15 @@ import kotlinx.coroutines.channels.Channel
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
+import org.geotrailmaps.data.FeatureStore
 import org.geotrailmaps.data.LayerKind
 import org.geotrailmaps.data.MapFeatures
 import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.NO_BASEMAP
 import org.geotrailmaps.data.Trails
+import org.geotrailmaps.data.canShowOnAllMaps
+import org.geotrailmaps.data.moveFeature
 import org.geotrailmaps.data.nearbyBox
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.data.overlaps
@@ -33,6 +36,8 @@ import org.geotrailmaps.geo.PdfLayerLines
 import org.geotrailmaps.geo.TrailNetwork
 import org.geotrailmaps.pdf.PdfFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.render.dominantColor
@@ -131,9 +136,13 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
             .collect { points ->
                 if (points.isEmpty()) return@collect
                 // Only once it's saved: until then it has nothing of its own.
-                if (library.growOffMap(entry.id, points)) nearbyBox = library.get(entry.id)?.nearbyBox() ?: nearbyBox
+                growTo(points)
             }
     }
+
+    /** Grows an off-map area to take in [points]; false if it couldn't be saved, or isn't yet. */
+    private fun growTo(points: List<LatLon>): Boolean =
+        library.growOffMap(entry.id, points).also { if (it) nearbyBox = library.get(entry.id)?.nearbyBox() ?: nearbyBox }
 
     /** Keeps [geometry] to the features on this map, however they leave it. Runs while the map is open. */
     suspend fun pruneGeometry() {
@@ -182,7 +191,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         val g = globalHere.layers.map { it.copy(global = true, visible = it.id !in local.hiddenGlobal) }
         // A layer half-way through moving between the two (the app was killed) is shown once.
         val ids = global.layers.map { it.id }.toSet()
-        g + local.layers.filter { it.id !in ids }
+        // The two layers of drawn features together, first.
+        (g + local.layers.filter { it.id !in ids }).sortedBy { !it.kind.drawn }
     }
     val features: List<Feature> by derivedStateOf {
         val ids = global.features.map { it.id }.toSet()
@@ -298,16 +308,68 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         }
     }
 
-    /** Adds or replaces [feature]; the result completes with true once it's written to disk. */
-    fun upsert(feature: Feature, notify: Boolean = true): Deferred<Boolean> {
-        val global = isGlobal(feature.layerId)
-        if (global) changedHere += feature.id
-        return change(global, notify) { it.upsert(feature) }
+    /** Whether [f], drawn on this map, can show on all maps: see [org.geotrailmaps.data.canShowOnAllMaps]. */
+    fun canShowOnAllMaps(f: Feature) = canShowOnAllMaps(f, nearbyBox, entry.offMap)
+
+    /** Adds [f], just drawn on this map: to show on [allMaps] if it can, else kept with this map. */
+    fun addDrawn(f: Feature, allMaps: Boolean) {
+        if (!allMaps || !canShowOnAllMaps(f) || !makeRoom(f)) return run { changeLocal { it.withDrawnHere(f) } }
+        changedHere += f.id
+        changeGlobal { it.withDrawnGlobal(f, MapStyle.pointColor.toArgb()) }
+        setLayerVisible(FeatureLayer.DEFAULT_GLOBAL_ID, true) // it may be hidden here
+    }
+
+    /**
+     * An off-map area grows from its own features (see [growArea]), so before one here goes to
+     * all maps, the area is grown to take it in. False if that couldn't be saved.
+     */
+    private fun makeRoom(f: Feature) = !entry.offMap || growTo(f.points)
+
+    /** Saves changes made to [feature], wherever it's kept by now. */
+    fun edit(feature: Feature) {
+        if (isGlobalFeature(feature.id)) changedHere += feature.id
+        changeFeatures(setOf(feature.id)) { it.withEdited(feature) }
     }
 
     fun delete(id: String) {
         LiveChecks.featuresDeleted(listOf(id))
-        change(isGlobalFeature(id)) { it.removeFeature(id) }
+        changeFeatures(setOf(id)) { it.removeFeature(id) }
+    }
+
+    /** Changes features [ids] where they're kept: in both places, for one that's moving between them (see [moveFeature]). */
+    private fun changeFeatures(ids: Set<String>, change: (MapFeatures) -> MapFeatures) {
+        if (local.features.any { it.id in ids }) changeLocal(change = change)
+        if (library.global.value.features.any { it.id in ids }) changeGlobal(change = change)
+    }
+
+    private val here = object : FeatureStore {
+        // The library's copy: a move can finish after this map is closed, and opened again.
+        override val data get() = library.loadFeatures(entry.id)
+        override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeLocal(notify) { change(data) }
+    }
+    private val everywhere = object : FeatureStore {
+        override val data get() = library.global.value
+        override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeGlobal(notify, change)
+    }
+    /** One move at a time, each to the end: a second waits for it. */
+    private val featureMoves = Mutex()
+
+    /** Shows drawn feature [id] on all maps, or keeps it with this one (see [moveFeature]). False if it didn't move. */
+    suspend fun setFeatureGlobal(id: String, toGlobal: Boolean): Boolean = withContext(NonCancellable) {
+        featureMoves.withLock {
+            if (toGlobal == isGlobalFeature(id)) return@withLock true
+            val f = features.find { it.id == id } ?: return@withLock false
+            if (toGlobal) {
+                if (!canShowOnAllMaps(f) || !makeRoom(f)) return@withLock false
+                changedHere += id
+                if (!moveFeature(id, here, everywhere) { withDrawnGlobal(it, MapStyle.pointColor.toArgb()) }) return@withLock false
+                setLayerVisible(FeatureLayer.DEFAULT_GLOBAL_ID, true) // it may be hidden here
+            } else if (!moveFeature(id, everywhere, here) { withDrawnHere(it) }) {
+                return@withLock false
+            }
+            LiveChecks.featuresMoved(setOf(id), if (toGlobal) null else entry.id)
+            true
+        }
     }
 
     /** Adds an imported layer and its features, to this map. */
@@ -332,10 +394,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     fun setFeaturesVisible(toChange: List<Feature>, visible: Boolean) {
         val ids = toChange.filter { it.visible != visible }.map { it.id }.toSet()
         if (ids.isEmpty()) return
-        // Global layers' points are stored apart from this map's.
-        val (globalIds, localIds) = ids.partition { isGlobalFeature(it) }
-        if (localIds.isNotEmpty()) changeLocal { it.withVisible(localIds.toSet(), visible) }
-        if (globalIds.isNotEmpty()) changeGlobal { it.withVisible(globalIds.toSet(), visible) }
+        changeFeatures(ids) { it.withVisible(ids, visible) }
     }
 
     /** Uses the layer's lines (only those in [folders], if given) for trail distance, or stops. */
@@ -348,7 +407,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     private fun updateFeature(id: String, unchanged: (Feature) -> Boolean, update: (Feature) -> Feature) {
         if (features.find { it.id == id }?.let(unchanged) == true) return
-        change(isGlobalFeature(id)) { d -> d.withFeature(id, update) }
+        changeFeatures(setOf(id)) { d -> d.withFeature(id, update) }
     }
 
     /**

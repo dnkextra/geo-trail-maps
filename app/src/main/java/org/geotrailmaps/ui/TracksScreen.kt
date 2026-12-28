@@ -81,7 +81,8 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * The recording, and every global layer (recorded tracks, and layers shown on all maps), whether
+ * The recording, and every global layer (recorded tracks, layers shown on all maps, and last,
+ * as there can be many, features drawn to show on all maps), whether
  * or not a map shows them: the one place to find a track whose map was deleted. Each track can be
  * shown or hidden, renamed, downloaded or deleted from its row; tapping it opens the same sheet as
  * on a map, with the maps it can be viewed on.
@@ -125,6 +126,7 @@ fun TracksScreen(
             else f.copy(points = recording.points, track = recording.trackData())
         }
     }
+    val layers = global.layers.filter { l -> !l.kind.drawn || features.any { it.layerId == l.id } }.sortedBy { it.kind.drawn }
     val byLayer = remember(features) { features.groupBy { it.layerId }.mapValues { (_, v) -> v.sortedByDescending { it.createdAt } } }
 
     fun show(text: String, duration: SnackbarDuration = SnackbarDuration.Short) = scope.launch {
@@ -164,7 +166,7 @@ fun TracksScreen(
                     HorizontalDivider()
                 }
             }
-            if (global.layers.isEmpty()) {
+            if (layers.none { !it.kind.drawn }) {
                 item(key = "empty") {
                     Text(
                         "No tracks yet. Tracks you record are kept here, and shown on every map they cross.",
@@ -174,7 +176,7 @@ fun TracksScreen(
                     )
                 }
             }
-            for (layer in global.layers) {
+            for (layer in layers) {
                 val inLayer = byLayer[layer.id].orEmpty()
                 item(key = "layer-${layer.id}") {
                     LayerHeader(layer, inLayer.size) {

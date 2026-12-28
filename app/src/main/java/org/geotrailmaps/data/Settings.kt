@@ -111,6 +111,15 @@ class Settings(context: Context) {
         get() = prefs.getInt("buzzLegendShown", 0)
         set(value) = prefs.edit { putInt("buzzLegendShown", value) }
 
+    private val _newFeatureScope = MutableStateFlow(enumOrDefault(prefs.getString("newFeatureScope", null), FeatureScope.ALL_MAPS))
+    /** Where the next point, line or area added shows: as last chosen while adding one. */
+    val newFeatureScope: StateFlow<FeatureScope> = _newFeatureScope
+
+    fun setNewFeatureScope(value: FeatureScope) {
+        prefs.edit { putString("newFeatureScope", value.name) }
+        _newFeatureScope.value = value
+    }
+
     private val _googleBackup = MutableStateFlow(prefs.getBoolean(GOOGLE_BACKUP, false))
     /** Whether Android may back the app up to the user's Google account (see [AppBackupAgent]). Off unless turned on, for privacy. */
     val googleBackup: StateFlow<Boolean> = _googleBackup

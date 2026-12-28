@@ -94,12 +94,12 @@ fun overlaps(f: Feature, area: LatLonBox?): Boolean {
 }
 
 /**
- * Whether [f] starts ticked when a map's features are downloaded. Tracks shown on every map
+ * Whether [f] starts ticked when a map's features are downloaded. Features shown on every map
  * ([global]) are listed on any map they come near, but only those that reach into [area] (the
- * map) are its own. The map's own features, and everything on a map with no area, are ticked.
+ * map) are ticked. The map's own features, and everything on a map with no area, are too.
  */
 fun exportedByDefault(f: Feature, global: Boolean, area: LatLonBox?): Boolean =
-    !global || !f.isTrack || area == null || overlaps(f, area)
+    !global || area == null || overlaps(f, area)
 
 /** Whether the straight step [a]–[b] touches [area] (Liang–Barsky clipping, in degrees). */
 internal fun crosses(a: LatLon, b: LatLon, area: LatLonBox): Boolean {

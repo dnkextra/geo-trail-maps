@@ -392,8 +392,8 @@ fun AlertsScreen(
                     modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
                 )
             }
-            section("This map", alerts.filter { !it.everywhere }, "No alerts on this map. To add one, tap a feature on the map.", units, onTurnAlert, onEdit)
-            section("Everywhere", alerts.filter { it.everywhere }, "Alerts on features in layers shown on all maps work everywhere. The switch above doesn't change them.", units, onTurnAlert, onEdit)
+            section("This map", alerts.filter { !it.everywhere }, "No alerts on features kept with this map. To add one, tap a feature on the map.", units, onTurnAlert, onEdit)
+            section("Everywhere", alerts.filter { it.everywhere }, "Alerts on features shown on all maps work everywhere. The switch above doesn't change them.", units, onTurnAlert, onEdit)
             item {
                 HorizontalDivider(Modifier.padding(top = 12.dp))
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
