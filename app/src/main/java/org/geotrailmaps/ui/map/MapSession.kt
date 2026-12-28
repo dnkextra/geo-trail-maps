@@ -19,9 +19,9 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.NO_BASEMAP
 import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.nearbyBox
-import org.geotrailmaps.data.LatLonBox
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.data.overlaps
+import org.geotrailmaps.data.withSurroundings
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.render.MapLabel
 import org.geotrailmaps.render.BasemapSource
@@ -112,19 +112,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     var nearbyBox by mutableStateOf(entry.nearbyBox())
         private set
 
-    /**
-     * Everywhere the view can go (see [reachPoints]): global features here are drawn and used
-     * past the map's edge, so the map carries on seamlessly. Null without georeferencing.
-     */
-    private val reachBox: LatLonBox? = entry.geo?.let { g ->
-        val r = reachPoints?.toDouble() ?: return@let null
-        val cx = pageWidth / 2.0
-        val cy = pageHeight / 2.0
-        // Edge midpoints too: the reach is a square on the page, a little curved on the ground.
-        val pts = listOf(-1 to -1, 0 to -1, 1 to -1, 1 to 0, 1 to 1, 0 to 1, -1 to 1, -1 to 0)
-            .map { (dx, dy) -> g.toLatLon(PagePoint(cx + dx * r, cy + dy * r)) }
-        runCatching { LatLonBox.of(pts) }.getOrNull()?.takeIf { b -> listOf(b.south, b.west, b.north, b.east).all(Double::isFinite) }
-    }?.let { it.union(nearbyBox ?: it) }
+    /** Global features reaching in here show, whole; it follows an off-map area as that grows. */
+    private val globalBox by derivedStateOf { nearbyBox?.withSurroundings() }
 
     suspend fun followGlobal(): Nothing = library.global.collect { global = it }
 
@@ -156,11 +145,27 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      * The track being recorded, while it shows on this map: its points so far stand in for the
      * stored ones (written every so often), and it's listed here even before it reaches the map.
      */
-    var liveTrack by mutableStateOf<LiveTrack?>(null)
+    var liveTrack: LiveTrack?
+        get() = currentLiveTrack
+        set(value) {
+            currentLiveTrack = value
+            if (value != null && value.id !in changedHere) changedHere += value.id
+        }
+    private var currentLiveTrack by mutableStateOf<LiveTrack?>(null)
 
-    private val globalOverlapping by derivedStateOf { global.features.filter { overlaps(it, reachBox ?: nearbyBox) } }
+    /**
+     * Global features recorded or saved from this map while it's open: they stay on it until
+     * it's closed, however far away, so none vanishes (and its sheet with it) just as it's
+     * stopped or added.
+     */
+    private var changedHere by mutableStateOf(emptySet<String>())
 
-    /** The global layers and features that overlap this map, and the track being recorded. */
+    /** Whether [f], global, is near enough to show on this map. */
+    fun isNear(f: Feature) = overlaps(f, globalBox)
+
+    private val globalOverlapping by derivedStateOf { global.features.filter { it.id in changedHere || isNear(it) } }
+
+    /** The global layers and features near this map, and the track being recorded. */
     private val globalHere by derivedStateOf {
         val live = liveTrack?.let { l -> global.features.find { it.id == l.id }?.copy(points = l.points, track = l.track) }
         val shown = when {
@@ -172,7 +177,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         MapFeatures(global.layers.filter { it.id in ids }, shown)
     }
 
-    /** What's drawn on this map: the global layers overlapping it first, then its own. */
+    /** What's drawn on this map: the global layers near it first, then its own. */
     val layers: List<FeatureLayer> by derivedStateOf {
         val g = globalHere.layers.map { it.copy(global = true, visible = it.id !in local.hiddenGlobal) }
         // A layer half-way through moving between the two (the app was killed) is shown once.
@@ -294,8 +299,11 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     /** Adds or replaces [feature]; the result completes with true once it's written to disk. */
-    fun upsert(feature: Feature, notify: Boolean = true): Deferred<Boolean> =
-        change(isGlobal(feature.layerId), notify) { it.upsert(feature) }
+    fun upsert(feature: Feature, notify: Boolean = true): Deferred<Boolean> {
+        val global = isGlobal(feature.layerId)
+        if (global) changedHere += feature.id
+        return change(global, notify) { it.upsert(feature) }
+    }
 
     fun delete(id: String) {
         LiveChecks.featuresDeleted(listOf(id))
@@ -528,8 +536,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 }
 
 /**
- * How far past a map the view can go, and global features show: the map's georeferencing is
- * fitted to it, and at continent scale it stops making sense.
+ * How far past a map the view can go: the map's georeferencing is fitted to it, and at
+ * continent scale it stops making sense.
  */
 private const val FREE_REACH_METERS = 1_500_000.0
 /** Every map zooms in at least this far: some 20 m across a phone's screen. */

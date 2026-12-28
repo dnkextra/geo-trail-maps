@@ -591,8 +591,9 @@ private fun MapContent(
 
     /** Records more onto [f]. Its layer becomes global if it isn't, since recordings are saved there. */
     fun continueTrack(f: Feature) {
+        // The library's copy: a track just moved there may be too far away for this map to list its layer.
+        if (session.library.global.value.layers.any { it.id == f.layerId }) return run { beginHere(from = f, started = "Continuing \"${f.name}\".") }
         val layer = session.layers.find { it.id == f.layerId } ?: return
-        if (layer.global) return run { beginHere(from = f, started = "Continuing \"${f.name}\".") }
         if (!recordingControls.hasPreciseLocation()) return recordingControls.askForPreciseLocation()
         // The layer moves first, so the track is recorded into where it will stay. If it can't
         // move (the library says why), nothing starts.
@@ -620,7 +621,10 @@ private fun MapContent(
 
     /** Stops the current track (it's kept), then starts or continues as [to] says. */
     fun switchTrack(to: TrackSwitch) = recordingControls.stopThen {
-        val from = to.continuing?.let { f -> session.features.find { it.id == f.id } }
+        val from = to.continuing?.let { f ->
+            // Its layer may have just become global, and it be too far away to show here.
+            session.features.find { it.id == f.id } ?: session.library.global.value.features.find { it.id == f.id }
+        }
         if (from == null) beginHere() else continueTrack(from)
     }
 
@@ -1853,7 +1857,7 @@ private fun MapContent(
         )
     }
 
-    savingRoute?.let { route -> SaveRouteDialog(route, session.library, recordingControls, ::saveArea) { savingRoute = null } }
+    savingRoute?.let { route -> SaveRouteDialog(route, session.library, recordingControls, ::saveArea, session::isNear) { savingRoute = null } }
     if ((navigationPanelOpen || live != null) && !routeNoticeShown) {
         RouteNoticeDialog(onOk = { settings.routeNoticeShown = true; routeNoticeShown = true })
     }

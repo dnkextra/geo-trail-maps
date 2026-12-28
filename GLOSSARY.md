@@ -76,7 +76,7 @@ The Map layer that every Map has, holding the Features drawn on that Map. Shown 
 A Layer kept with one Map and shown only there.
 
 **Global layer**:
-A Layer kept with no one Map, shown on every Map its Features reach or come near, erring toward showing, and past any Map's edge wherever its Features are.
+A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too.
 _Avoid_: Shared layer, all-maps layer
 
 **Alert**:

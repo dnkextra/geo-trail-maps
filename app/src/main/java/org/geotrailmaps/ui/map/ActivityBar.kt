@@ -2,6 +2,7 @@ package org.geotrailmaps.ui.map
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -14,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import org.geotrailmaps.data.CoordinateFormat
+import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.live.LiveChecks
@@ -115,9 +117,16 @@ fun LiveRouteDetails(
     saving?.let { route -> SaveRouteDialog(route, library, controls, beforeSave) { saving = null } }
 }
 
-/** Names [route], then saves it in Saved routes: before Start or after. Nothing is saved if [beforeSave] is false. */
+/** Names [route], then saves it in Saved routes: before Start or after. Nothing is saved if [beforeSave] is false. [showsHere]: whether the open map will show it; if not, the user is told where it is. */
 @Composable
-fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingControls, beforeSave: () -> Boolean = { true }, onDone: () -> Unit) {
+fun SaveRouteDialog(
+    route: LiveRoute,
+    library: MapLibrary,
+    controls: RecordingControls,
+    beforeSave: () -> Boolean = { true },
+    showsHere: (Feature) -> Boolean = { true },
+    onDone: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     RenameDialog(
         title = "Save route",
@@ -127,7 +136,12 @@ fun SaveRouteDialog(route: LiveRoute, library: MapLibrary, controls: RecordingCo
             onDone()
             if (!beforeSave()) return@RenameDialog
             val (line, saved) = saveAsLine(library, route, name)
-            scope.launch { if (saved.await()) controls.show("Saved \"${line.name}\" in Saved routes.") }
+            scope.launch {
+                if (!saved.await()) return@launch
+                val text = "Saved \"${line.name}\" in Saved routes."
+                if (showsHere(line)) controls.show(text)
+                else controls.show("$text It isn't near this map: find it in Tracks.", SnackbarDuration.Long)
+            }
         },
         onDismiss = onDone,
     )

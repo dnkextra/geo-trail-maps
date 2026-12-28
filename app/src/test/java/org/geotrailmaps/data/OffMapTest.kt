@@ -78,6 +78,14 @@ class OffMapTest {
         assertTrue(start.copy(geo = oneSide).nearbyBox()!!.north >= oneSide.toLatLon(PagePoint(OFF_MAP_SIZE / 2.0, oneSide.neatline.minOf { it.y })).lat)
     }
 
+    @Test fun surroundingsFollowItAsItGrows() {
+        val near = Feature(type = FeatureType.POINT, name = "p", points = listOf(Geodesy.destination(center, 90.0, 35_000.0)), color = 0)
+        assertFalse(overlaps(near, area.nearbyBox()!!.withSurroundings()))
+        val grown = area.copy(geo = geo.withNeatline(grownOutline(geo, listOf(Geodesy.destination(center, 90.0, 30_000.0)))!!))
+        assertFalse(overlaps(near, grown.nearbyBox()))
+        assertTrue(overlaps(near, grown.nearbyBox()!!.withSurroundings()))
+    }
+
     @Test fun alreadyInsideDoesntGrow() = assertEquals(null, grownOutline(geo, listOf(Geodesy.destination(center, 0.0, 100.0))))
 
     @Test fun nameIsDatedAndNotTaken() {

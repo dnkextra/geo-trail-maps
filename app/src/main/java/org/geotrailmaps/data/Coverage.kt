@@ -1,9 +1,12 @@
 package org.geotrailmaps.data
 
+import org.geotrailmaps.geo.EARTH_RADIUS_M
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.PagePoint
 import org.geotrailmaps.geo.lonDelta
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 
 /**
  * A latitude/longitude box, for finding which maps a global feature shows on. One that crosses
@@ -12,10 +15,6 @@ import kotlin.math.abs
 data class LatLonBox(val south: Double, val west: Double, val north: Double, val east: Double) {
     fun intersects(o: LatLonBox) = south <= o.north && o.south <= north && west <= o.east && o.west <= east
     fun shifted(lon: Double) = if (lon == 0.0) this else copy(west = west + lon, east = east + lon)
-    fun union(other: LatLonBox): LatLonBox {
-        val o = other.shifted(west + lonDelta(other.west, west) - other.west)
-        return LatLonBox(minOf(south, o.south), minOf(west, o.west), maxOf(north, o.north), maxOf(east, o.east))
-    }
 
     companion object {
         /** The points must lie within 180 degrees of the first. */
@@ -50,6 +49,30 @@ fun MapEntry.nearbyBox(): LatLonBox? {
     return runCatching { LatLonBox.of(page.map { (x, y) -> g.toLatLon(PagePoint(x, y)) }) }.getOrNull()
         ?.takeIf { listOf(it.south, it.west, it.north, it.east).all(Double::isFinite) }
 }
+
+/**
+ * The box within which a map with this [nearbyBox] shows global features: the map and some way
+ * around it, so what's just past its edge is there, without everything in the region on every
+ * map. The margin is half the map's longer side, so it suits a park and a district alike.
+ */
+fun LatLonBox.withSurroundings(): LatLonBox {
+    val perDegree = EARTH_RADIUS_M * PI / 180
+    fun narrowing(lat: Double) = cos(lat * PI / 180)
+    val height = (north - south) * perDegree
+    val width = (east - west) * perDegree * narrowing((south + north) / 2)
+    val dLat = (maxOf(height, width) / 2).coerceIn(MIN_SURROUNDINGS_METERS, MAX_SURROUNDINGS_METERS) / perDegree
+    val s = maxOf(south - dLat, -90.0)
+    val n = minOf(north + dLat, 90.0)
+    // By its edge nearest a pole, where degrees are narrowest, so it's no less anywhere. At a
+    // pole they have no width: then it goes all the way round.
+    val dLon = minOf(dLat / narrowing(maxOf(abs(s), abs(n))), 180.0)
+    return LatLonBox(s, west - dLon, n, east + dLon)
+}
+
+/** So a map of one small park still shows the trails that lead to it. */
+private const val MIN_SURROUNDINGS_METERS = 2_000.0
+/** About a day's walk past the edge, however wide the map. */
+private const val MAX_SURROUNDINGS_METERS = 25_000.0
 
 /**
  * Whether [f] reaches into [area]. Lines are checked a step at a time, so a long track (or one
