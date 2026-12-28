@@ -612,6 +612,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** The lines used for trail distance, those of maps near this one included. */
     val trailFeatures by derivedStateOf { local.trailsOf(layers, features) }
+    /** Whether [trailLines] has all of them: none are still to come, or left out for want of memory. */
+    val trailsWhole get() = nearbyReady && unread.isEmpty() && !nearbyTrailsLeftOut
     /** Those the network is built from (see [joinedMaps]); a new value only when they change. */
     val trailLines by derivedStateOf { trailsKeptWith(trailFeatures, joinedMaps.orEmpty()).flatMap { it.segments } }
 

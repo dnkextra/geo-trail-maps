@@ -24,9 +24,12 @@ class RouteTrails private constructor(private val maps: List<Entry>) {
      * With [map] opened, or its trails changed to [network]. If that's more than [MAX_MAPS], the
      * one farthest from [me] goes, or of those equally near, from the way [ahead]: looking at
      * several other maps, even of the same route, doesn't push out the one being walked on.
-     * The same object if nothing changed.
+     * The same object if nothing changed. If it isn't [whole], as trails kept with maps near [map]
+     * are still being read or there isn't the memory for them, what there is of it already stays:
+     * they aren't gone.
      */
-    fun opened(map: String, network: TrailNetwork, me: LatLon?, ahead: () -> List<LatLon>): RouteTrails {
+    fun opened(map: String, latest: TrailNetwork, me: LatLon?, whole: Boolean = true, ahead: () -> List<LatLon>): RouteTrails {
+        val network = if (whole) latest else maps.find { it.map == map }?.network ?: latest
         if (maps.firstOrNull()?.let { it.map == map && it.network === network } == true) return this
         if (network.isEmpty) return without(map)
         val others = maps.filter { it.map != map }
@@ -46,10 +49,13 @@ class RouteTrails private constructor(private val maps: List<Entry>) {
     /** Without [map]'s, e.g. once it's deleted. */
     fun without(map: String) = if (maps.none { it.map == map }) this else RouteTrails(maps.filter { it.map != map })
 
+    /** The maps with any of these [lines]. Slow: not for the main thread. */
+    fun having(lines: Set<List<LatLon>>): List<String> = maps.filter { m -> m.network.lines.any { it in lines } }.map { it.map }
+
     /**
      * New networks for those that have any of the lines [gone] (no longer trails), without them.
      * One stays where another copy of it is still a trail: in a [global] layer (the same file
-     * imported twice, say), or one of the map's [own]. Slow: not for the main thread.
+     * imported twice, say), or one of the map's [own], those of maps near it included. Slow: not for the main thread.
      */
     fun rebuiltWithout(gone: Set<List<LatLon>>, global: List<List<LatLon>>, own: Map<String, List<List<LatLon>>>): Map<TrailNetwork, TrailNetwork> {
         val lines = gone - global.toHashSet()

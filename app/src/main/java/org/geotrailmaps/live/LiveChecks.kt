@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.AlertsWhen
 import org.geotrailmaps.data.BuzzSwitch
@@ -21,6 +23,7 @@ import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.FolderBackup
+import org.geotrailmaps.data.globalBox
 import org.geotrailmaps.data.writeTextAtomically
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.TrailNetwork
@@ -103,8 +106,10 @@ object LiveChecks {
      * a map is opened after a restart, new ways are straight.
      */
     private var trails = RouteTrails.NONE
-    /** Keeps [trails] to those that still are, while there are any: see [dropGoneTrails]. */
+    /** Keeps [trails] to those that still are, while there are any: see [watchTrails]. */
     private var watchingTrails: Job? = null
+    /** Held while gone trails are taken out of [trails], so each time starts from what the last one left. */
+    private val droppingTrails = Mutex()
     /** Finding a new way, or one through changed Stops. */
     private var finding: Job? = null
 
@@ -128,41 +133,65 @@ object LiveChecks {
     /** The trails new ways for [route] are found along. */
     fun trailsFor(route: LiveRoute): RouteTrails = if (route.follow == Follow.TRAILS) trails else RouteTrails.NONE
 
-    /** New ways can be found along [network], open map [map]'s trails: see [RouteTrails]. A route being followed stays as it is. */
-    fun useTrails(map: String, network: TrailNetwork) {
+    /**
+     * New ways can be found along [network], open map [map]'s trails: see [RouteTrails], also for
+     * [whole]. A route being followed stays as it is, so having the rest of them later finds no other way.
+     */
+    fun useTrails(map: String, network: TrailNetwork, whole: Boolean) {
         // One arrived where it started can have no line left to be on.
         val live = _live.value?.takeIf { it.route.line.points.isNotEmpty() }
-        val now = trails.opened(map, network, live?.at) { live?.route?.partsFrom(live.progress.along).orEmpty().flatMap { it.points } }
-        if (watchingTrails == null) watchingTrails = mainScope.launch { dropGoneTrails() }
+        val now = trails.opened(map, network, live?.at, whole) { live?.route?.partsFrom(live.progress.along).orEmpty().flatMap { it.points } }
+        if (watchingTrails == null) watchTrails()
         if (now === trails) return
         trails = now
         findWay()
     }
 
     /**
-     * A trail in a global layer can be in several maps' networks, but only the open map's is
-     * built again when it's deleted or no longer a trail: it's taken out of the others here. The
-     * rest of their trails stay, as someone may be on them.
+     * A trail in a global layer, or kept with a map near others, can be in several maps' networks,
+     * but only the open map's is built again when it's deleted or no longer a trail: it's taken out
+     * of the others here. The rest of their trails stay, as someone may be on them. What isn't
+     * shown on a map, or can't be for want of memory, isn't gone.
      */
-    private suspend fun dropGoneTrails() {
-        fun trailsIn(d: MapFeatures) = Trails.features(d.layers, d.features)
-        var before = trailsIn(library.value.global.value)
-        library.value.global.collect { data ->
-            val now = trailsIn(data)
-            val ids = now.mapTo(HashSet()) { it.id }
-            val gone = before.filter { it.id !in ids }.flatMap { it.segments }
-            before = now
-            if (gone.isEmpty()) return@collect
-            val kept = trails
-            // A layer or line moved to one map is still a trail there, as are the PDF's own (one picked from it is the same line).
-            val own = kept.from.associateWith { map ->
-                trailsIn(library.value.loadFeatures(map)).flatMap { it.segments } + library.value.trailCache(map).pdfTrails.orEmpty()
+    private fun watchTrails() {
+        val library = library.value
+        library.onTrailsGone = { gone -> mainScope.launch { dropTrails(gone) } }
+        watchingTrails = mainScope.launch {
+            var before = library.global.value
+            library.global.collect { now ->
+                val gone = Trails.gone(before, now)
+                before = now
+                if (gone.isNotEmpty()) dropTrails(gone)
             }
-            val rebuilt = withContext(Dispatchers.Default) {
-                kept.rebuiltWithout(gone.toHashSet(), now.flatMap { it.segments }, own)
-            }
-            if (rebuilt.isNotEmpty()) trails = trails.replaced(rebuilt)
         }
+    }
+
+    private suspend fun dropTrails(gone: List<List<LatLon>>) = droppingTrails.withLock {
+        val kept = trails
+        val lines = gone.toHashSet()
+        val rebuilt = withContext(Dispatchers.IO) {
+            // All of them stay where that can't be told.
+            val still = kept.having(lines).associateWith { trailsOn(it) ?: gone }
+            kept.rebuiltWithout(lines, trailsIn(library.value.global.value), still)
+        }
+        if (rebuilt.isNotEmpty()) trails = trails.replaced(rebuilt)
+    }
+
+    private fun trailsIn(d: MapFeatures) = Trails.features(d.layers, d.features).flatMap { it.segments }
+
+    /**
+     * The trails kept with map [id] and with those near it, shown there or not, and its PDF's own (a
+     * line picked from it is the same line). Null if they can't all be read. Off the main thread.
+     */
+    private fun trailsOn(id: String): List<List<LatLon>>? {
+        val library = library.value
+        val area = library.get(id)?.globalBox()
+        val nearby = if (area == null) emptyList() else library.maps.value.filter { it.id != id }.flatMap { m ->
+            val read = library.nearbyFeatures(m.id, area)
+            if (read.noRoom) return null
+            read.data?.let(::trailsIn).orEmpty()
+        }
+        return trailsIn(library.loadFeatures(id)) + library.trailCache(id).pdfTrails.orEmpty() + nearby
     }
 
     /** Starts navigating [route], in place of any Live Route there is. Any Stops already reached from [me] are skipped. */
@@ -221,6 +250,7 @@ object LiveChecks {
         trails = RouteTrails.NONE // the open map's are given again for the next one
         watchingTrails?.cancel()
         watchingTrails = null
+        library.value.onTrailsGone = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
         LiveNotifications.cancelRoute(app)
@@ -559,6 +589,8 @@ object LiveChecks {
     fun mapDeleted(id: String) {
         settings.value.setMapAlertsOn(id, true) // forgets it
         trails = trails.without(id)
+        // Read now; by the time they're taken out of the others, the map isn't there to have them still.
+        if (trails.from.isNotEmpty()) trailsIn(library.value.loadFeatures(id)).takeIf { it.isNotEmpty() }?.let { gone -> mainScope.launch { dropTrails(gone) } }
         if (_alerts.value.isNotEmpty()) featuresDeleted(
             library.value.loadFeatures(id).features.map { it.id } - library.value.global.value.features.map { it.id }.toSet(),
         )

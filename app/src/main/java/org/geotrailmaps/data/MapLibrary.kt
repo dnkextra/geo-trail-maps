@@ -748,12 +748,23 @@ class MapLibrary(private val context: Context) {
     }
 
     /**
+     * Told of the lines in a map's features that a change has made no longer trails (see [Trails.gone]),
+     * once it's made. Not of a deleted map's: see [org.geotrailmaps.live.LiveChecks.mapDeleted].
+     */
+    var onTrailsGone: ((List<List<LatLon>>) -> Unit)? = null
+
+    /**
      * Changes map [id]'s features now, open or not, from what they are now, and writes them in the
      * background; completes with true once written. Main thread only. [notify]: tell the user if the
      * write fails (off when the caller explains it itself).
      */
-    fun updateFeatures(id: String, notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> =
-        saveFeatures(id, change(loadFeatures(id)), notify)
+    fun updateFeatures(id: String, notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> {
+        val before = loadFeatures(id)
+        val after = change(before)
+        return saveFeatures(id, after, notify).also {
+            onTrailsGone?.let { tell -> Trails.gone(before, after).takeIf { it.isNotEmpty() }?.let(tell) }
+        }
+    }
 
     private fun saveFeatures(id: String, data: MapFeatures, notify: Boolean = true): Deferred<Boolean> {
         _features.update { it + (id to data) }

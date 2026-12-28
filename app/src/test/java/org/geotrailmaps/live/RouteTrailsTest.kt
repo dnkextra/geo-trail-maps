@@ -274,6 +274,17 @@ class RouteTrailsTest {
     }
 
     @Test
+    fun trailsStillBeingReadOrLeftOutDontReplaceWhatWasKept() {
+        val fuller = trail(0 to 0, 2000 to 0)
+        val kept = walking.open("here", fuller)
+        assertSame(kept, kept.opened("here", here, me, whole = false) { emptyList() })
+        assertSame(kept, kept.opened("here", TrailNetwork(emptyList()), me, whole = false) { emptyList() })
+        // The first there are of a map, and all of them once they're in, are used.
+        assertEquals(listOf("new", "here"), kept.opened("new", here, me, whole = false) { emptyList() }.from)
+        assertEquals(walking.way(me, stop).length, kept.open("here", here).way(me, stop).length, 0.1)
+    }
+
+    @Test
     fun theSameObjectWhenNothingChanged() {
         assertSame(walking, walking.open("here", here))
         assertSame(walking, walking.without("other"))

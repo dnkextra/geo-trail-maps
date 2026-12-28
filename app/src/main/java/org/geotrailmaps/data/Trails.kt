@@ -28,5 +28,14 @@ object Trails {
         return features.filter { f -> f.type == FeatureType.LINE && (f.trail || byLayer(f, byId[f.layerId])) }
     }
 
+    /**
+     * The lines that were trails in [before] and aren't in [after], as they were deleted, moved
+     * somewhere else, or aren't used any more. A hidden one still is, and so is a track that grew.
+     */
+    fun gone(before: MapFeatures, after: MapFeatures): List<List<LatLon>> {
+        val still = features(after.layers, after.features).mapTo(HashSet()) { it.id }
+        return features(before.layers, before.features).filter { it.id !in still }.flatMap { it.segments }
+    }
+
     fun lines(layers: List<FeatureLayer>, features: List<Feature>): List<List<LatLon>> = features(layers, features).map { it.points }
 }

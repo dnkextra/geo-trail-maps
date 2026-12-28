@@ -1141,9 +1141,10 @@ private fun MapContent(
     // With no Stops left (undone), the list isn't opened again by the next one.
     LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty()) planListOpen = false }
     // While navigating, new ways can be found along this map's trails, even with the screen off.
-    LaunchedEffect(live?.id, trailNetwork) {
+    val wholeNetwork = session.trailsWhole && remember(builtTrails, session.trailLines) { builtTrails?.first == session.trailLines }
+    LaunchedEffect(live?.id, trailNetwork, wholeNetwork) {
         val network = trailNetwork
-        if (live != null && network != null) LiveChecks.useTrails(entry.id, network)
+        if (live != null && network != null) LiveChecks.useTrails(entry.id, network, wholeNetwork)
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {

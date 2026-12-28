@@ -23,4 +23,28 @@ class TrailsTest {
         )
         assertEquals(listOf("in folder", "marked", "mine"), Trails.features(listOf(trails, other), features).map { it.name })
     }
+
+    /** A line wrongly taken for gone is lost to someone following it. */
+    @Test
+    fun onlyTrailsDeletedMovedOrNoLongerUsedAreGone() {
+        fun at(lat: Double) = listOf(LatLon(lat, -84.0), LatLon(lat + 0.001, -84.0))
+        val trails = FeatureLayer(id = "t", name = "Trails", color = 0, trails = true)
+        val a = line("a", trails).copy(id = "a", points = at(1.0))
+        val b = line("b", trail = true).copy(id = "b", points = at(2.0))
+        val other = line("other").copy(id = "other", points = at(3.0))
+        val before = MapFeatures(listOf(trails), listOf(a, b, other)).withDefaultLayer()
+        fun gone(change: (MapFeatures) -> MapFeatures) = Trails.gone(before, change(before))
+        assertEquals(listOf(a.points), gone { it.removeFeature("a") })
+        assertEquals(listOf(a.points), gone { it.removeLayer("t") })
+        assertEquals(listOf(a.points), gone { d -> d.withLayer("t") { it.copy(trails = false) } })
+        assertEquals(listOf(b.points), gone { d -> d.withFeature("b") { it.copy(trail = false) } })
+        val stay = listOf<(MapFeatures) -> MapFeatures>(
+            { it.removeFeature("other") },
+            { it.withVisible(setOf("a", "b"), false) },
+            { d -> d.withLayer("t") { it.copy(visible = false, name = "Paths") } },
+            { it.withShown("another map", false) },
+            { d -> d.withFeature("a") { it.copy(points = it.points + LatLon(1.002, -84.0)) } }, // still being recorded
+        )
+        for (change in stay) assertEquals(emptyList<List<LatLon>>(), gone(change))
+    }
 }
