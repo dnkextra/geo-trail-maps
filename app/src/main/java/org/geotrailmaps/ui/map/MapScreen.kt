@@ -1494,20 +1494,18 @@ private fun MapContent(
                     )
                     val l = live
                     val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
-                    // The Live Route's sheet takes the place of its status row and the panel, and their room.
+                    // The Live Route's sheet takes the place of the status row and the panel, and their room.
                     // No tool is open with it: opening one puts it away (closeTools, startAddingTrails, press),
                     // and opening it from the status row closes them (leaveTools).
                     val liveSheet = !planList && l != null && showLive
-                    // What's running is on top in every mode, above the panel, stop list or sheet. Measured first too,
-                    // so they can't squeeze it out. With the sheet open, only a track is left to show here.
-                    ActivityBar(
+                    // What's running is on top in every mode, above the panel or stop list. Measured first too, so they
+                    // can't squeeze it out. Not over the sheet, a track's bar included: closing it brings the row back.
+                    if (!liveSheet) ActivityBar(
                         controls = recordingControls,
                         units = units,
                         onOpenRoute = { if (leaveTools()) showLive = true },
-                        // The sheet stays open under the track's.
-                        onOpenTrack = { if (liveSheet || leaveTools()) recording.trackId?.let { openEditor(it) } },
+                        onOpenTrack = { if (leaveTools()) recording.trackId?.let { openEditor(it) } },
                         showTrack = recordingHere,
-                        showRoute = !liveSheet,
                     )
                     if (planList) {
                         PlanStopsPane(
@@ -1534,9 +1532,8 @@ private fun MapContent(
                             format = format,
                             recent = recent.filter { it.route == l.id },
                             canUndo = liveCanUndo,
-                            // Into the panel's room, less a track's bar: a long list is as tall with it as without,
-                            // so the map keeps its room and the top stays put as recording starts or stops.
-                            maxHeight = paneHeight + panelHeight - if (recordingHere) 48.dp else 0.dp,
+                            // Into the panel's room, as nothing goes under it.
+                            maxHeight = paneHeight + panelHeight,
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
