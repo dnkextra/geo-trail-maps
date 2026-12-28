@@ -24,7 +24,7 @@ import org.geotrailmaps.ui.RenameDialog
 
 /**
  * What's running, with Pause and Stop: the status row of a Live Route (beside the track, while
- * there's one), or the recording bar. The same on My Maps and Tracks as on a map. [showTrack]:
+ * there's one), or the recording bar. The same on My Maps and Tracks & features as on a map. [showTrack]:
  * whether a recording here belongs in it.
  */
 @Composable

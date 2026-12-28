@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +76,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import org.geotrailmaps.ui.map.countText
@@ -82,7 +86,7 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * The recording, and every global layer (recorded tracks, layers shown on all maps, and last,
+ * "Tracks & features": the recording, and every global layer (recorded tracks, layers shown on all maps, and last,
  * as there can be many, features drawn to show on all maps), whether
  * or not a map shows them: the one place to find a track whose map was deleted. Each track can be
  * shown or hidden, renamed, downloaded or deleted from its row; tapping it opens the same sheet as
@@ -118,6 +122,8 @@ fun TracksScreen(
     var alertFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<Feature?>(null) }
     var exportingTrack by remember { mutableStateOf<String?>(null) }
+    /** The sections closed by tapping their headings, so what's under a long one is easy to get to. */
+    val closed = remember { mutableStateMapOf<String, Boolean>() }
     var deleting by remember { mutableStateOf<Pair<DeleteQuestion, () -> Unit>?>(null) }
 
     // The track being recorded with its points so far (the stored copy is brought up to date every so often).
@@ -153,7 +159,7 @@ fun TracksScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Tracks") },
+                title = { Text("Tracks & features") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
@@ -167,10 +173,10 @@ fun TracksScreen(
                     HorizontalDivider()
                 }
             }
-            if (layers.none { !it.kind.drawn }) {
+            if (layers.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        "No tracks yet. Tracks you record are kept here, and shown on every map they're on or near.",
+                        "Nothing here yet. Tracks you record, and files and features you keep with all maps, are listed here. They show on every map they're on or near.",
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(32.dp),
@@ -179,8 +185,9 @@ fun TracksScreen(
             }
             for (layer in layers) {
                 val inLayer = byLayer[layer.id].orEmpty()
+                val open = closed[layer.id] != true
                 item(key = "layer-${layer.id}") {
-                    LayerHeader(layer, inLayer.size) {
+                    LayerHeader(layer, inLayer.size, open, onOpen = { closed[layer.id] = open }) {
                         deleting = DeleteQuestion(
                             "Delete \"${layer.name}\" and its ${countText(inLayer.size)} from every map?",
                             "This can't be undone. Export anything you want to keep first.",
@@ -190,7 +197,7 @@ fun TracksScreen(
                         }
                     }
                 }
-                items(inLayer, key = { it.id }) { f ->
+                if (open) items(inLayer, key = { it.id }) { f ->
                     val count = remember(f.points, maps) { trackMaps(f, maps, null).size }
                     TrackRow(
                         f = f,
@@ -297,7 +304,7 @@ fun TracksScreen(
             defaultName = track.name,
             features = listOf(track),
             layers = listOf(layer),
-            // Tracks lists every global layer, so this can be a point or area too.
+            // This screen lists every global layer, so this can be a point or area too.
             title = if (track.isTrack) "Download track" else "Download feature",
             // GPX suits a track; KML keeps a point's icon and an area's shape.
             defaultKml = !track.isTrack,
@@ -331,11 +338,19 @@ fun TracksScreen(
 }
 
 @Composable
-private fun LayerHeader(layer: FeatureLayer, count: Int, onDelete: () -> Unit) {
+private fun LayerHeader(layer: FeatureLayer, count: Int, open: Boolean, onOpen: () -> Unit, onDelete: () -> Unit) {
     ListItem(
         headlineContent = { Text(layer.name, style = MaterialTheme.typography.titleSmall) },
-        supportingContent = { Text(countText(count)) },
+        supportingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(countText(count))
+                Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
+            }
+        },
         trailingContent = { IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete ${layer.name}") } },
+        modifier = Modifier
+            .clickable(onClickLabel = if (open) "Collapse" else "Expand", onClick = onOpen)
+            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
     )
 }
 

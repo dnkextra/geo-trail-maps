@@ -37,7 +37,7 @@ A Live Route is the way from where it was last found through each Stop still ahe
 - **Mute this route:** the speaker button in the navigation sheet, off for each new route. It stops all the Live Route's buzzes and sounds, including GPS lost. Alerts still buzz.
 - **Pausing:** Pause is in the status row (when no Track is there too), the navigation sheet, and the notification. A paused route's notification has Resume. While paused, there are no buzzes, progress doesn't change, and the route doesn't use GPS. It stays paused after a restart. Resuming is like a break in GPS: if you're off the route, it's found again.
 - **Ending:** **Stop always asks and offers Save and stop**, which asks for a name and saves the current way. Save is also in the navigation sheet. The notification's **Stop navigating** button opens the app to ask.
-- **Status row:** there's one row, which splits in half when you're also recording. It's on My Maps and Tracks as well as the map, so you can see and control recording and navigation without opening a map; there, Navigation opens its navigation sheet without the map. On the map, it (or the recording bar) is always above the bottom panel, and above the stop list when that's open. The navigation sheet takes its place. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, the route's are in the navigation sheet and the Track's in its own. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
+- **Status row:** there's one row, which splits in half when you're also recording. It's on My Maps and Tracks & features as well as the map, so you can see and control recording and navigation without opening a map; there, Navigation opens its navigation sheet without the map. On the map, it (or the recording bar) is always above the bottom panel, and above the stop list when that's open. The navigation sheet takes its place. When either runs alone, it has Pause and Stop (only Stop once arrived); with both, the route's are in the navigation sheet and the Track's in its own. It shows the distance left: along the route, or while off it, straight to the next Stop and on from there, with "~".
 - **Recent** in the navigation sheet lists new ways, Stops reached, arriving and GPS lost or back, newest first, as before.
 - **While one is running:** Navigate on the toolbar opens its navigation sheet. Starting another asks before replacing it.
 
@@ -145,7 +145,7 @@ It normally gets a Position every 2 s, delivered in batches of up to 30 s when t
 
 ## Follow-ups
 
-- Navigate from the Tracks screen. It needs the Live Route's status and Stop there first.
+- Navigate from the Tracks & features screen. It needs the Live Route's status and Stop there first.
 - Recent: open a Map that covers the place, if the open one doesn't.
 - Pausing or stopping a recording with the screen off can lose up to 30 s of Positions still held in the batch. It could before this too.
 - End the service exactly when an Until Alert's time is up.

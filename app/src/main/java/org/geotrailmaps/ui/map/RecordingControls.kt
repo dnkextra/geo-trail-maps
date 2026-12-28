@@ -35,7 +35,7 @@ import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.live.LiveRoute
 import org.geotrailmaps.track.TrackRecorder
 
-/** Recording controls shared by the map and Tracks screens, with the dialogs they open. */
+/** Recording controls shared by the map and Tracks & features screens, with the dialogs they open. */
 @Stable
 class RecordingControls(
     private val context: Context,
@@ -72,7 +72,7 @@ class RecordingControls(
         scope.launch {
             if (!saved.await()) return@launch // the library says why
             val text = "Saved \"${line.name}\" in Saved routes."
-            if (showsHere(line)) show(text) else show("$text It isn't near this map: find it in Tracks.", SnackbarDuration.Long)
+            if (showsHere(line)) show(text) else show("$text It isn't near this map: find it in Tracks & features.", SnackbarDuration.Long)
         }
     }
 

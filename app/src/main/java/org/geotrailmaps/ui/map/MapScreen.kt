@@ -2379,7 +2379,7 @@ private fun MainToolbar(
                 Icons.Filled.Navigation, "Navigate", enabled = georeferenced || navigating,
                 running = navigation, activeLabel = "Navigating", onClick = onNavigate,
             ),
-            // Works on maps without location information too: the track is kept in Tracks. Like Navigate, it opens the details while active.
+            // Works on maps without location information too: the track is kept in Tracks & features. Like Navigate, it opens the details while active.
             ToolbarItem(Icons.Filled.FiberManualRecord, "Track", running = recording, activeLabel = "Recording", onClick = onTrack),
             ToolbarItem(Icons.Filled.Layers, "Layers", badge = shownCount, onClick = onLayers),
         ),
@@ -2393,7 +2393,7 @@ private fun LocalizeLayerDialog(layer: FeatureLayer, nearbyShown: Boolean, onCon
         title = { Text("Keep with this map?") },
         text = {
             Text(
-                "All of \"${layer.name}\" will move to this map, and no longer be in Tracks. " +
+                "All of \"${layer.name}\" will move to this map, and no longer be in Tracks & features. " +
                     if (nearbyShown) "On other maps near it, it will be listed with this map's features, hidden at first." else "It will stop showing on other maps.",
             )
         },

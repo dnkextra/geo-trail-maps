@@ -181,7 +181,7 @@ fun StopTrackDialog(
                     when {
                         state.points.size < 2 && state.isNew -> "No points recorded yet, so stopping removes this track."
                         else -> "${Formats.distance(state.distance, units)} in ${Formats.duration(state.elapsedMillis())}. " +
-                            "It stays in Tracks, and you can carry on with it later."
+                            "It stays in Tracks & features, and you can carry on with it later."
                     },
                 )
                 if (state.isNew && state.points.size >= 2) {
@@ -203,7 +203,7 @@ fun SwitchTrackDialog(current: String, continuing: String?, onConfirm: () -> Uni
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (continuing == null) "Start a new track?" else "Continue \"$continuing\"?") },
-        text = { Text("\"$current\" is still being recorded. It will be stopped and kept in Tracks.") },
+        text = { Text("\"$current\" is still being recorded. It will be stopped and kept in Tracks & features.") },
         confirmButton = { Button(onClick = onConfirm) { Text(if (continuing == null) "Stop and start" else "Stop and continue") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -35,13 +35,13 @@ class ImportContentsTest {
         assertNull(contents(feature(on), feature(near)).note(allMaps = true))
         for (c in listOf(contents(feature(far)), contents(feature(on), feature(far)), contents(feature(on), feature(far), feature(far)))) {
             assertNull(c.note(allMaps = false)) // it's in this map's Layers, however far
-            assertTrue(c.note(allMaps = true)!!.contains("in Tracks"))
+            assertTrue(c.note(allMaps = true)!!.contains("in Tracks & features"))
         }
     }
 
     @Test fun afterwardsSaysWhereItIs() {
         assertEquals("Imported 1 feature into \"Hike\", hidden. Tick it in Layers to show it.", contents(feature(far)).importedMessage("Hike", allMaps = false))
         assertTrue(contents(feature(on), feature(far)).importedMessage("Hike", allMaps = true).contains("Tick it in Layers on each map"))
-        assertTrue(contents(feature(far)).importedMessage("Hike", allMaps = true).contains("find it in Tracks"))
+        assertTrue(contents(feature(far)).importedMessage("Hike", allMaps = true).contains("find it in Tracks & features"))
     }
 }

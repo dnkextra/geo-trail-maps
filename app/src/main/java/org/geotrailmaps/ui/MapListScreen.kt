@@ -108,7 +108,7 @@ fun MapListScreen(
     sort: MapSort,
     onSortChange: (MapSort) -> Unit,
     onSettings: () -> Unit,
-    /** Opens Tracks: the recording, and recorded tracks whatever map they're on. */
+    /** Opens Tracks & features: the recording, and what's kept with all maps, whatever map it's on. */
     onTracks: () -> Unit,
     /** Opens every map's proximity alerts. */
     onAlerts: () -> Unit,
@@ -162,7 +162,7 @@ fun MapListScreen(
                         }
                         IconButton(onClick = onAlerts) { Icon(Icons.Filled.Notifications, "Proximity alerts") }
                         IconButton(onClick = onOffMap) { Icon(Icons.Filled.Public, "New off-map area") }
-                        IconButton(onClick = onTracks) { Icon(Icons.Filled.Timeline, "Tracks") }
+                        IconButton(onClick = onTracks) { Icon(Icons.Filled.Timeline, "Tracks & features") }
                         IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings") }
                     },
                 )

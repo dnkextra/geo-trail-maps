@@ -158,7 +158,7 @@ class RecordingActionReceiver : BroadcastReceiver() {
                     STILL_CONTINUE -> StillReminder.keepGoing(app)
                     STOP -> {
                         val stopped = TrackRecorder.stop(app)
-                        val text = if (stopped is TrackRecorder.Stopped.Saved) "${stopped.message} It's in Tracks." else stopped?.message
+                        val text = if (stopped is TrackRecorder.Stopped.Saved) "${stopped.message} It's in Tracks & features." else stopped?.message
                         if (text != null) Toast.makeText(app, text, Toast.LENGTH_LONG).show()
                     }
                 }

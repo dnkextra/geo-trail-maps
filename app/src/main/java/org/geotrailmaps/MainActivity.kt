@@ -210,7 +210,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     LaunchedEffect(Unit) {
         app.library.takeStartupNotice()?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         if (TrackRecorder.takeRecoveredFlag()) {
-            Toast.makeText(context, "An unfinished track was recovered and paused. It's in Tracks.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "An unfinished track was recovered and paused. It's in Tracks & features.", Toast.LENGTH_LONG).show()
         }
     }
     var importing by remember { mutableStateOf(false) }

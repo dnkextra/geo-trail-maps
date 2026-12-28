@@ -25,7 +25,7 @@ class TrackSheetRulesTest {
         assertTrue(f(FeatureType.LINE, imported, timed = true).isTrack)
         // Being in Recorded tracks doesn't make a line a track: its times do.
         assertFalse(f(FeatureType.LINE, tracks).isTrack)
-        // From a layer shown on all maps, so listed in Tracks: not tracks.
+        // From a layer shown on all maps, so listed in Tracks & features: not tracks.
         assertFalse(f(FeatureType.LINE, imported).isTrack)
         assertFalse(f(FeatureType.POINT, tracks).isTrack)
         assertFalse(f(FeatureType.AREA, imported).isTrack)

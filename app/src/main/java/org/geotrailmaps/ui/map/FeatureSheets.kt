@@ -220,7 +220,7 @@ fun canContinue(f: Feature, recordingId: String?) =
 
 /**
  * The track part of [f]'s sheet, or null if it isn't a track. Built here for the map and the
- * Tracks screen alike, so a track's sheet is the same wherever it's opened; only what depends
+ * Tracks & features screen alike, so a track's sheet is the same wherever it's opened; only what depends
  * on being on a map ([maps] marked "This map", [layerHiddenHere]) differs.
  */
 fun trackSheetFor(

@@ -87,7 +87,7 @@ _Avoid_: Shared features, linked features
 A Layer kept with one Map. On Maps near it, its Features are Nearby features.
 
 **Global layer**:
-A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too. Each Map shows or hides the Layer for itself; an imported file starts hidden on all of them.
+A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too. Each Map shows or hides the Layer for itself; an imported file starts hidden on all of them. All of them are listed on the "Tracks & features" screen, from My Maps.
 _Avoid_: Shared layer, all-maps layer
 
 **Alert**:
