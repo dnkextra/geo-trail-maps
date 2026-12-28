@@ -173,6 +173,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
@@ -182,6 +183,7 @@ import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureImport
 import org.geotrailmaps.data.FeatureImportException
+import org.geotrailmaps.data.ImportContents
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.LayerKind
 import org.geotrailmaps.data.Trails
@@ -942,24 +944,35 @@ private fun MapContent(
         if (!written) showMessage(failed)
     }
 
-    fun importFile(uri: Uri?) {
+    /** Files read and asked about, one at a time; nothing in them is kept until Import. */
+    var importsRead by remember { mutableStateOf(emptyList<ReadFile>()) }
+
+    fun readFile(uri: Uri?) {
         if (uri == null || geo == null) return
         scope.launch {
+            // Layers would cover the message.
+            fun failed(message: String) { showList = false; showMessage(message, SnackbarDuration.Long) }
             try {
-                val imported = readImport(context, uri, session)
-                // Only once there's something to keep, so a failed import leaves nothing behind.
-                if (!saveArea()) return@launch
-                session.addLayer(imported)
-                showList = false
-                expandedGroups[imported.layers.first().id] = true
-                // An off-map area grows to take them in, so none are outside it.
-                showMessage(importedMessage(imported, geo.takeUnless { entry.offMap }), SnackbarDuration.Long)
+                importsRead += readImport(context, uri, session)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: FeatureImportException) {
-                showMessage(e.message ?: "Import failed")
+                failed(e.message ?: "Import failed")
             } catch (e: Exception) {
-                showMessage("Import failed: ${e.message ?: e.javaClass.simpleName}")
+                failed("Import failed: ${e.message ?: e.javaClass.simpleName}")
             }
         }
+    }
+
+    fun import(file: ReadFile, allMaps: Boolean) {
+        // Kept with this map, so an off-map area not saved yet is saved first.
+        if (!allMaps && !saveArea()) return
+        session.addLayer(file.data, allMaps)
+        settings.importToAllMaps = allMaps
+        val layer = file.data.layers.first()
+        showList = false
+        expandedGroups[layer.id] = true
+        showMessage(file.contents.importedMessage(layer.name, allMaps), SnackbarDuration.Long)
     }
 
     fun savePdf(uri: Uri?) {
@@ -968,7 +981,7 @@ private fun MapContent(
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { importFile(it) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { readFile(it) }
     val savePdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { savePdf(it) }
 
     DisposableEffect(tracker) {
@@ -1933,6 +1946,18 @@ private fun MapContent(
         )
     }
 
+    importsRead.firstOrNull()?.let { file ->
+        key(file) {
+            ImportDialog(
+                file.contents,
+                map = title,
+                allMapsAtFirst = settings.importToAllMaps,
+                onImport = { allMaps -> importsRead -= file; import(file, allMaps) },
+                onDismiss = { importsRead -= file },
+            )
+        }
+    }
+
     localizing?.let { layer ->
         LocalizeLayerDialog(
             layer = layer,
@@ -2222,8 +2247,11 @@ private fun BasemapRequests(basemap: BasemapTiles, source: BasemapSource, proj: 
     }
 }
 
+/** A file read but not imported yet: [data] is its layer. */
+private class ReadFile(val data: MapFeatures, val contents: ImportContents)
+
 /** Reads a GPX, KML or KMZ file as a new layer, projected ready to draw. */
-private suspend fun readImport(context: Context, uri: Uri, session: MapSession): MapFeatures = withContext(Dispatchers.IO) {
+private suspend fun readImport(context: Context, uri: Uri, session: MapSession): ReadFile = withContext(Dispatchers.IO) {
     val name = context.displayName(uri) ?: "Imported"
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_IMPORT_BYTES + 1) }
         ?: throw FeatureImportException("Couldn't open the file.")
@@ -2231,19 +2259,11 @@ private suspend fun readImport(context: Context, uri: Uri, session: MapSession):
     val palette = MapStyle.featureColors.filterKeys { it != "Black" }.values.toList()
     val color = palette[(session.layers.count { !it.kind.drawn } + 3) % palette.size].toArgb()
     // Projected off the main thread, so the first frame doesn't stall on long tracks.
-    FeatureImport.parse(name, bytes, color).also { data -> data.features.forEach { session.geometry?.shape(it) } }
-}
-
-/** Without [geo], every feature counts as on the map. */
-private fun importedMessage(imported: MapFeatures, geo: GeoReference?): String {
-    val outside = if (geo == null) 0 else imported.features.count { f -> f.points.none { geo.contains(it) } }
-    val n = imported.features.size
-    val what = "$n ${if (n == 1) "feature" else "features"}"
-    return when (outside) {
-        0 -> "Imported $what into \"${imported.layers.first().name}\", hidden. Tick it in Layers to show it."
-        n -> "Imported $what, but none of them are on this map"
-        else -> "Imported $what ($outside outside this map), hidden. Tick it in Layers to show it."
-    }
+    val data = FeatureImport.parse(name, bytes, color)
+    data.features.forEach { session.geometry?.shape(it) }
+    // An off-map area grows to take in what's kept with it, so nothing is outside it.
+    val geo = session.entry.geo.takeUnless { session.entry.offMap }
+    ReadFile(data, ImportContents.of(name, data.features, onMap = { p -> geo == null || geo.contains(p) }, near = session::isNear))
 }
 
 /** Under the top bar: the background map's credit and the compass. */

@@ -137,7 +137,7 @@ data class FeatureLayer(
     val color: Int,
     val createdAt: Long = System.currentTimeMillis(),
     val kind: LayerKind = LayerKind.IMPORTED,
-    /** Hidden layers aren't drawn or tappable. */
+    /** Hidden layers aren't drawn or tappable. For a global layer, whether it is at first: each map can choose (see [withGlobalShown]). */
     val visible: Boolean = true,
     /** Whether its lines are trails, for routes along trails. */
     val trails: Boolean = false,
@@ -169,15 +169,13 @@ data class FeatureLayer(
 
 /**
  * Everything drawn on one map, or the global layers (see [MapLibrary.global]).
- * [hiddenGlobal]: on a map, the global layers hidden there.
- * [nearby]: on a map, which other maps' features are shown there, where that was chosen: by the
- * other map's id for all of them, or by [nearbyLayerId] for one layer (see [showsNearby]).
+ * [shownHere]: on a map, what isn't its own but was chosen to be shown (true) or hidden there: global
+ * layers by id, everything from another map by that map's id, and one layer of it by [nearbyLayerId].
  */
 data class MapFeatures(
     val layers: List<FeatureLayer> = emptyList(),
     val features: List<Feature> = emptyList(),
-    val hiddenGlobal: Set<String> = emptySet(),
-    val nearby: Map<String, Boolean> = emptyMap(),
+    val shownHere: Map<String, Boolean> = emptyMap(),
 ) {
     fun withFeature(id: String, edit: (Feature) -> Feature) = copy(features = features.map { if (it.id == id) edit(it) else it })
     /** The features with these [ids] shown or hidden; every other one kept as it is. */

@@ -691,9 +691,11 @@ class MapLibrary(private val context: Context) {
         val tracks = data.features.filter { it.isTrack }
         if (tracks.all { old[it.id] == it.name }) return data // as while recording
         val taken = ArrayList<String>()
-        val names = tracks.sortedBy { old[it.id] != it.name }.associate { f ->
-            f.id to uniqueName(f.name, taken).also { taken += it; if (it != f.name && old.isNotEmpty()) toldTaken(f.name, it) }
-        }
+        val names = tracks.sortedBy { old[it.id] != it.name }.associate { f -> f.id to uniqueName(f.name, taken).also { taken += it } }
+        val changed = tracks.filter { names[it.id] != it.name }
+        // Not one message each for a whole file of them.
+        if (old.isNotEmpty() && changed.size == 1) toldTaken(changed[0].name, names.getValue(changed[0].id))
+        else if (old.isNotEmpty() && changed.size > 1) _messages.tryEmit("${changed.size} tracks had names already used, so they now end in a number.")
         return data.copy(features = data.features.map { f -> names[f.id]?.takeIf { it != f.name }?.let { f.copy(name = it) } ?: f })
     }
 
@@ -707,11 +709,14 @@ class MapLibrary(private val context: Context) {
         val layers = o.getJSONArray("layers")
         val list = o.getJSONArray("features")
         val hidden = o.optJSONArray("hiddenGlobal")
+        val shown = o.optJSONObject("shownHere")
         return MapFeatures(
             layers = List(layers.length()) { layerFromJson(layers.getJSONObject(it)) },
             features = List(list.length()) { list.getJSONObject(it) }.mapNotNull { if (it.has(IN_OWN_FILE)) readTrack(it.getString("id")) else featureFromJson(it) },
-            hiddenGlobal = hidden?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty(),
-            nearby = o.optJSONObject("nearby")?.let { n -> n.keys().asSequence().associateWith { n.optBoolean(it) } }.orEmpty(),
+            shownHere = shownHere(
+                hidden?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty(),
+                shown?.let { s -> s.keys().asSequence().associateWith { s.optBoolean(it) } }.orEmpty(),
+            ),
         )
     }
 
@@ -749,8 +754,8 @@ class MapLibrary(private val context: Context) {
             // The default layer isn't saved: it's added on load.
             .put("layers", JSONArray().apply { data.layers.filter { it.kind != LayerKind.DEFAULT }.forEach { put(layerToJson(it)) } })
             .put("features", JSONArray().apply { data.features.forEach { put(json(it)) } })
-            .apply { if (data.hiddenGlobal.isNotEmpty()) put("hiddenGlobal", JSONArray(data.hiddenGlobal.toList())) }
-            .apply { if (data.nearby.isNotEmpty()) put("nearby", JSONObject(data.nearby)) }
+            .apply { if (data.shownHere.isNotEmpty()) put("shownHere", JSONObject(data.shownHere)) }
+            .apply { if (data.hiddenGlobal.isNotEmpty()) put("hiddenGlobal", JSONArray(data.hiddenGlobal)) }
         file.writeBytesAtomically(gzip(json.toString().toByteArray()))
         // Deleted tracks' files. Not while the global file is kept aside as damaged: it may refer to them.
         if (global && context.filesDir.list().orEmpty().none { ".damaged-" in it }) {

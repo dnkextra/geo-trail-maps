@@ -76,7 +76,7 @@ The Map layer that every Map has, holding the Features drawn on that Map, which 
 The one Global layer holding drawn Features that were moved to all Maps. Shown in the UI as "My features on all maps".
 
 **Scope**:
-Whether a Feature or Layer is kept with one Map or with all Maps. A drawn Point, Line or Area has its own, starting with the Map it's drawn on, and shown in the UI as "Keep with". For the rest their Layer decides: an imported one can be switched ("Show on all maps"), Tracks recorded in the app and saved Routes are on all Maps, and Trails stay with their Map.
+Whether a Feature or Layer is kept with one Map or with all Maps. A drawn Point, Line or Area has its own, starting with the Map it's drawn on, and shown in the UI as "Keep with". For the rest their Layer decides: an imported one's is chosen on import ("Keep with"), and can be switched ("Show on all maps"), Tracks recorded in the app and saved Routes are on all Maps, and Trails stay with their Map.
 _Avoid_: Visibility (that's shown or hidden)
 
 **Nearby features**:
@@ -87,7 +87,7 @@ _Avoid_: Shared features, linked features
 A Layer kept with one Map. On Maps near it, its Features are Nearby features.
 
 **Global layer**:
-A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too.
+A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too. Each Map shows or hides the Layer for itself; an imported file starts hidden on all of them.
 _Avoid_: Shared layer, all-maps layer
 
 **Alert**:

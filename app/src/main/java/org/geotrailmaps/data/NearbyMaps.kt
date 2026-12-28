@@ -5,7 +5,7 @@ import kotlin.math.abs
 /*
  * Features kept with other maps that come near the open one show on it too (see
  * [Settings.showNearby]). They stay where they are: the open map only keeps which of them are
- * shown on it ([MapFeatures.nearby]).
+ * shown on it ([MapFeatures.shownHere]).
  */
 
 /** How [layer] of another map, [map], is known on the open one: by both, as every map's default layer has the same id. */
@@ -35,13 +35,23 @@ fun nearbyPart(map: String, data: MapFeatures, near: (Feature) -> Boolean): MapF
 
 /** Another map's [layers], each shown or not as this map says: what was drawn on it at first, its imported files and trails not. */
 fun MapFeatures.withNearbyShown(layers: List<FeatureLayer>): List<FeatureLayer> =
-    layers.map { it.copy(visible = nearby[it.id] ?: (it.kind == LayerKind.DEFAULT)) }
+    layers.map { it.copy(visible = shownHere[it.id] ?: (it.kind == LayerKind.DEFAULT)) }
 
 /** Whether anything from the other map [map] is shown on this one, and its trails used: it can be hidden here as a whole. */
-fun MapFeatures.showsNearby(map: String): Boolean = nearby[map] != false
+fun MapFeatures.showsNearby(map: String): Boolean = shownHere[map] != false
 
-/** Shows or hides another map ([key]: its id) or a layer of it (its [nearbyLayerId]) on this map only. */
-fun MapFeatures.withNearby(key: String, shown: Boolean) = copy(nearby = nearby + (key to shown))
+/** Global [layers], each shown or not as this map says: as it starts, unless that was chosen here. */
+fun MapFeatures.withGlobalShown(layers: List<FeatureLayer>): List<FeatureLayer> =
+    layers.map { it.copy(global = true, visible = shownHere[it.id] ?: it.visible) }
+
+/** Shows or hides a global layer, another map ([key]: its id) or a layer of it (its [nearbyLayerId]) on this map only. */
+fun MapFeatures.withShown(key: String, shown: Boolean) = copy(shownHere = shownHere + (key to shown))
+
+/** [MapFeatures.shownHere] from a map's file: [hiddenGlobal] is all that older versions wrote. */
+fun shownHere(hiddenGlobal: Collection<String>, shown: Map<String, Boolean>): Map<String, Boolean> = hiddenGlobal.associateWith { false } + shown
+
+/** What older versions read to hide global layers on a map. They skip any other map's id in it. */
+val MapFeatures.hiddenGlobal: List<String> get() = shownHere.filter { (id, shown) -> !shown && nearbyMapOf(id) == null }.keys.sorted()
 
 /** Whether [layer] is drawn on this map: shown, and if it's another map's, that map too. */
 fun MapFeatures.shows(layer: FeatureLayer): Boolean = layer.visible && (layer.map == null || showsNearby(layer.map))

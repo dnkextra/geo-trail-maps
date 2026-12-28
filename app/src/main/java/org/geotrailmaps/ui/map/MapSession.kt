@@ -35,7 +35,8 @@ import org.geotrailmaps.data.shows
 import org.geotrailmaps.data.showsNearby
 import org.geotrailmaps.data.storedLayerId
 import org.geotrailmaps.data.trailsOf
-import org.geotrailmaps.data.withNearby
+import org.geotrailmaps.data.withGlobalShown
+import org.geotrailmaps.data.withShown
 import org.geotrailmaps.data.withNearbyShown
 import org.geotrailmaps.data.LatLonBox
 import org.geotrailmaps.geo.Geodesy
@@ -201,7 +202,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Whether anything from the other map [id] shows here: see [org.geotrailmaps.data.showsNearby]. */
     fun showsNearby(id: String) = local.showsNearby(id)
-    fun setNearbyShown(id: String, shown: Boolean) { changeLocal { it.withNearby(id, shown) } }
+    fun setNearbyShown(id: String, shown: Boolean) { changeLocal { it.withShown(id, shown) } }
 
     /**
      * An off-map area grows to take in its own features, and the track being recorded while
@@ -275,7 +276,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         // A layer half-way through moving between two places (the app was killed) is shown once.
         val ids = global.layers.mapTo(HashSet()) { it.id }
         // Drawn features first.
-        val g = globalHere.layers.map { it.copy(global = true, visible = it.id !in local.hiddenGlobal) }.sortedBy { !it.kind.drawn }
+        val g = local.withGlobalShown(globalHere.layers).sortedBy { !it.kind.drawn }
         val others = local.withNearbyShown(nearbyParts.flatMap { it.layers }.filter { storedLayerId(it.id) !in ids })
         local.layers.filter { it.id !in ids } + g + others
     }
@@ -460,9 +461,10 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         }
     }
 
-    /** Adds an imported layer and its features, to this map. */
-    fun addLayer(imported: MapFeatures) {
-        changeLocal { d -> d.copy(layers = d.layers + imported.layers, features = d.features + imported.features) }
+    /** Adds an imported layer and its features, to this map or to [allMaps]. */
+    fun addLayer(imported: MapFeatures, allMaps: Boolean) {
+        val add = { d: MapFeatures -> d.copy(layers = d.layers + imported.layers, features = d.features + imported.features) }
+        if (allMaps) changeGlobal(change = add) else changeLocal(change = add)
     }
 
     fun renameLayer(id: String, name: String) {
@@ -473,11 +475,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     fun setLayerVisible(id: String, visible: Boolean) {
         if (layers.find { it.id == id }?.visible == visible) return
         changeLocal { d ->
-            when {
-                isGlobal(id) -> d.copy(hiddenGlobal = if (visible) d.hiddenGlobal - id else d.hiddenGlobal + id)
-                nearbyMapOf(id) != null -> d.withNearby(id, visible)
-                else -> d.withLayer(id) { it.copy(visible = visible) }
-            }
+            if (isGlobal(id) || nearbyMapOf(id) != null) d.withShown(id, visible)
+            else d.withLayer(id) { it.copy(visible = visible) }
         }
     }
 
@@ -545,7 +544,6 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         // Replacing any copy left in the destination by an earlier, interrupted move.
         fun MapFeatures.add(l: FeatureLayer) = copy(layers = layers.filter { it.id != stored } + l, features = features.filter { it.id !in ids } + moving)
         fun MapFeatures.remove() = copy(layers = layers.filter { it.id != stored }, features = features.filter { it.layerId != stored && it.id !in ids })
-        fun MapFeatures.showingGlobal(shown: Boolean) = copy(hiddenGlobal = if (shown) hiddenGlobal - stored else hiddenGlobal + stored)
         if (toGlobal) {
             changedHere += listedHere // first, so its far parts don't vanish from this map meanwhile
             if (!changeGlobal { it.add(layer.copy(visible = true)) }.await()) {
@@ -553,11 +551,11 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
                 return false
             }
             // It stays as it was on both this map and its own.
-            changeMap(owner) { d -> d.remove().showingGlobal(layer.visible) }
-            if (owner != entry.id) changeLocal { it.showingGlobal(shownHere) }
+            changeMap(owner) { d -> d.remove().withShown(stored, layer.visible) }
+            if (owner != entry.id) changeLocal { it.withShown(stored, shownHere) }
         } else {
-            if (!changeLocal { d -> d.add(layer.copy(visible = shownHere)).showingGlobal(true) }.await()) {
-                changeLocal(notify = false) { d -> d.remove().showingGlobal(shownHere) }
+            if (!changeLocal { d -> d.add(layer.copy(visible = shownHere)).let { it.copy(shownHere = it.shownHere - stored) } }.await()) {
+                changeLocal(notify = false) { d -> d.remove().withShown(stored, shownHere) }
                 return false
             }
             changeGlobal { it.remove() }

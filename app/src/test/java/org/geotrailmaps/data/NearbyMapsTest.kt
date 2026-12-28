@@ -61,23 +61,23 @@ class NearbyMapsTest {
         val here = MapFeatures()
         // However they look on their own map.
         assertEquals(listOf("default"), here.shown())
-        assertEquals(listOf("default", "hike"), here.withNearby(nearbyLayerId("b", "hike"), true).shown())
-        assertEquals(emptyList<String>(), here.withNearby(nearbyLayerId("b", "default"), false).shown())
+        assertEquals(listOf("default", "hike"), here.withShown(nearbyLayerId("b", "hike"), true).shown())
+        assertEquals(emptyList<String>(), here.withShown(nearbyLayerId("b", "default"), false).shown())
         // Another map's layer with the same id isn't affected.
-        assertEquals(listOf("default"), here.withNearby(nearbyLayerId("c", "default"), false).shown())
+        assertEquals(listOf("default"), here.withShown(nearbyLayerId("c", "default"), false).shown())
     }
 
     @Test fun aHiddenMapHidesAllOfItAndKeepsWhichLayersWereTicked() {
         val part = nearbyPart("b", other, ::near)
         val own = point("mine")
-        val ticked = MapFeatures().withNearby(nearbyLayerId("b", "hike"), true)
+        val ticked = MapFeatures().withShown(nearbyLayerId("b", "hike"), true)
         fun MapFeatures.shown() = (listOf(FeatureLayer.default()) + withNearbyShown(part.layers)).let { shownOf(it, listOf(own) + part.features) }.map { it.id }
         assertEquals(listOf("mine", "hut", "camp"), ticked.shown())
-        val hidden = ticked.withNearby("b", false)
+        val hidden = ticked.withShown("b", false)
         assertEquals(listOf("mine"), hidden.shown())
         assertFalse(hidden.showsNearby("b"))
         assertTrue(hidden.showsNearby("c"))
-        assertEquals(listOf("mine", "hut", "camp"), hidden.withNearby("b", true).shown())
+        assertEquals(listOf("mine", "hut", "camp"), hidden.withShown("b", true).shown())
     }
 
     @Test fun aHiddenFeatureIsHiddenOnEveryMap() {
@@ -90,8 +90,8 @@ class NearbyMapsTest {
         val own = trail("own", FeatureLayer.DEFAULT_ID).copy(trail = true, visible = false)
         fun MapFeatures.trails() = trailsOf(withNearbyShown(part.layers), part.features + own).map { it.id }
         assertEquals(listOf("ridge", "own"), MapFeatures().trails())
-        assertEquals(listOf("ridge", "own"), MapFeatures().withNearby(nearbyLayerId("b", "trails"), false).trails())
-        assertEquals(listOf("own"), MapFeatures().withNearby("b", false).trails())
+        assertEquals(listOf("ridge", "own"), MapFeatures().withShown(nearbyLayerId("b", "trails"), false).trails())
+        assertEquals(listOf("own"), MapFeatures().withShown("b", false).trails())
     }
 
     @Test fun theExtentCoversFeaturesOutsideTheirMap() {
@@ -115,5 +115,23 @@ class NearbyMapsTest {
         }
         // Either side of the date line, the box is a narrow one.
         assertEquals(0.2, extentOf(listOf(point("a", -16.5, -179.9), point("b", -16.5, 179.9)))!!.let { it.east - it.west }, 1e-6)
+    }
+
+    @Test fun globalLayersStartAsStoredAndEachMapCanChoose() {
+        val old = FeatureLayer(id = "old", name = "Old", color = 0) // every one from before imports could go to all maps
+        val import = FeatureLayer(id = "import", name = "Big file", color = 0, visible = false)
+        fun MapFeatures.shown() = withGlobalShown(listOf(old, import)).filter { it.visible }.map { it.id }
+        assertEquals(listOf("old"), MapFeatures().shown())
+        assertEquals(listOf("old", "import"), MapFeatures().withShown("import", true).shown())
+        assertEquals(emptyList<String>(), MapFeatures().withShown("old", false).shown())
+        assertEquals(listOf("old"), MapFeatures().withShown("old", false).withShown("old", true).shown())
+        assertTrue(MapFeatures().withGlobalShown(listOf(old)).all { it.global })
+    }
+
+    @Test fun layersHiddenInOlderVersionsStayHiddenAndTheOtherWay() {
+        assertEquals(mapOf("a" to false, "b" to false), shownHere(listOf("a", "b"), emptyMap()))
+        val d = MapFeatures().withShown("a", false).withShown("b", true).withShown(nearbyLayerId("m", "c"), false)
+        assertEquals(listOf("a"), d.hiddenGlobal)
+        assertEquals(d.shownHere, shownHere(d.hiddenGlobal, d.shownHere))
     }
 }

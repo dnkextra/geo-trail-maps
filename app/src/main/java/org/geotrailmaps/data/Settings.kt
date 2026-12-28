@@ -113,6 +113,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("buzzLegendShown", 0)
         set(value) = prefs.edit { putInt("buzzLegendShown", value) }
 
+    /** Whether the last file imported was kept with all maps: the next one starts the same way. */
+    var importToAllMaps: Boolean
+        get() = prefs.getBoolean("importToAllMaps", false)
+        set(value) = prefs.edit { putBoolean("importToAllMaps", value) }
+
     private val _showNearby = MutableStateFlow(prefs.getBoolean("showNearby", true))
     /** Whether a map also shows the features kept with other maps that come near it (see [nearbyPart]), and routes there use their trails. */
     val showNearby: StateFlow<Boolean> = _showNearby

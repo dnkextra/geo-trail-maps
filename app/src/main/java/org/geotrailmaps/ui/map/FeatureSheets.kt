@@ -351,7 +351,7 @@ class KeepWith(
 
 /** One tap either way, with no confirmation: it's as easily changed back. */
 @Composable
-private fun KeepWithRow(choice: KeepWith) {
+internal fun KeepWithRow(choice: KeepWith) {
     Column {
         Text("Keep with", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
