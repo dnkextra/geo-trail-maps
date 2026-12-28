@@ -26,7 +26,7 @@ import org.geotrailmaps.ui.RenameDialog
 /**
  * What's running, with Pause and Stop: the status row of a Live Route (beside the track, while
  * there's one), or the recording bar. The same on My Maps and Tracks as on a map. [showTrack]:
- * whether a recording here belongs in it.
+ * whether a recording here belongs in it. [showRoute]: false while the navigation sheet shows it instead.
  */
 @Composable
 fun ActivityBar(
@@ -35,11 +35,12 @@ fun ActivityBar(
     onOpenRoute: () -> Unit,
     onOpenTrack: () -> Unit,
     showTrack: Boolean = true,
+    showRoute: Boolean = true,
 ) {
     val live by LiveChecks.live.collectAsState()
     val recording by TrackRecorder.state.collectAsState()
     val track = recording.takeIf { showTrack && it.status != TrackRecorder.Status.IDLE }
-    val l = live
+    val l = live.takeIf { showRoute }
     when {
         l != null -> LiveStatusRow(
             status = l.status(),

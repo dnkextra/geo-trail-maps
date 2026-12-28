@@ -285,8 +285,9 @@ fun PlanStopsPane(
     /** While a Stop is dragged: where it would go (null when let go). */
     onPreview: (Int?, Int?) -> Unit,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp)) {
+    Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (stops.size == 1) "1 stop" else "${stops.size} stops", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             if (stops.size >= 2) IconButton(onClick = onReverse) { Icon(Icons.Filled.SwapVert, "Reverse the stops") }

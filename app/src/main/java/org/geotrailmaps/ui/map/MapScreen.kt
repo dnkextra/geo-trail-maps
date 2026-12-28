@@ -1461,7 +1461,7 @@ private fun MapContent(
                 },
             ) {
                 Column(Modifier.windowInsetsPadding(barsAndCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
-                    // Above the panel, which stays where it is: the map makes room for them.
+                    // Lists open above the panel, which stays where it is: the map makes room for them.
                     val paneHeight = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
                     // Every mode fits the same fixed height, so the panel never resizes.
                     // Scales with the font size so larger text isn't clipped (still equal across modes),
@@ -1472,10 +1472,21 @@ private fun MapContent(
                     )
                     val l = live
                     val planList = navigationPanelOpen && planListOpen && plan.stops.isNotEmpty() && !addingTrails
-                    // The Live Route's sheet takes the place of the status row and panel below it, and their room.
+                    // The Live Route's sheet takes the place of its status row and the panel, and their room.
                     // No tool is open with it: opening one puts it away (closeTools, startAddingTrails, press),
                     // and opening it from the status row closes them (leaveTools).
                     val liveSheet = !planList && l != null && showLive
+                    // What's running is on top in every mode, above the panel, stop list or sheet. Measured first too,
+                    // so they can't squeeze it out. With the sheet open, only a track is left to show here.
+                    ActivityBar(
+                        controls = recordingControls,
+                        units = units,
+                        onOpenRoute = { if (leaveTools()) showLive = true },
+                        // The sheet stays open under the track's.
+                        onOpenTrack = { if (liveSheet || leaveTools()) recording.trackId?.let { openEditor(it) } },
+                        showTrack = recordingHere,
+                        showRoute = !liveSheet,
+                    )
                     if (planList) {
                         PlanStopsPane(
                             stops = plan.stops,
@@ -1490,6 +1501,8 @@ private fun MapContent(
                                 draggedStop = from?.let { plan.stops.getOrNull(it)?.id }
                             },
                             onClose = { planListOpen = false },
+                            // Gets only the space left after the panel, so many stops can't squeeze it.
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     } else if (l != null && showLive) {
                         LiveRoutePane(
@@ -1499,8 +1512,9 @@ private fun MapContent(
                             format = format,
                             recent = recent.filter { it.route == l.id },
                             canUndo = liveCanUndo,
-                            // Into the panel's room only when nothing goes under it, so a track's row isn't squeezed out.
-                            maxHeight = if (!recordingHere) paneHeight + panelHeight else paneHeight,
+                            // Into the panel's room, less a track's bar: a long list is as tall with it as without,
+                            // so the map keeps its room and the top stays put as recording starts or stops.
+                            maxHeight = paneHeight + panelHeight - if (recordingHere) 48.dp else 0.dp,
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
@@ -1526,22 +1540,6 @@ private fun MapContent(
                             fresh = newStop,
                         )
                     }
-                    // In every mode, so switching modes never changes the panel's height.
-                    // A track recording here stays in sight, with its controls, under the sheet.
-                    if (liveSheet && recordingHere) RecordingBar(
-                        state = recording,
-                        units = units,
-                        onPauseResume = recordingControls::pauseOrResume,
-                        onStop = recordingControls::requestStop,
-                        onOpen = { recording.trackId?.let { openEditor(it) } },
-                    )
-                    if (!liveSheet) ActivityBar(
-                        controls = recordingControls,
-                        units = units,
-                        onOpenRoute = { if (leaveTools()) showLive = true },
-                        onOpenTrack = { if (leaveTools()) recording.trackId?.let { openEditor(it) } },
-                        showTrack = recordingHere,
-                    )
                     if (!liveSheet) Box(Modifier.fillMaxWidth().height(panelHeight)) {
                         val l = live
                         if (l != null && addingLiveStop) {
