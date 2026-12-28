@@ -118,7 +118,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         private set
 
     /** Global features reaching in here show, whole; it follows an off-map area as that grows. */
-    private val globalBox by derivedStateOf { nearbyBox?.withSurroundings(entry.offMap) }
+    private val globalBox by derivedStateOf { nearbyBox?.withSurroundings() }
 
     suspend fun followGlobal(): Nothing = library.global.collect { global = it }
 
@@ -309,7 +309,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     /** Whether [f], drawn on this map, can show on all maps: see [org.geotrailmaps.data.canShowOnAllMaps]. */
-    fun canShowOnAllMaps(f: Feature) = canShowOnAllMaps(f, nearbyBox, entry.offMap)
+    fun canShowOnAllMaps(f: Feature) = canShowOnAllMaps(f, globalBox, entry.offMap)
 
     /** Adds [f], just drawn on this map: to show on [allMaps] if it can, else kept with this map. */
     fun addDrawn(f: Feature, allMaps: Boolean) {

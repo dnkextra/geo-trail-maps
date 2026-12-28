@@ -27,11 +27,12 @@ class FeatureScopeTest {
     }
 
     @Test fun onlyFeaturesTheMapWouldShowCanGoOnAllMaps() {
-        assertTrue(canShowOnAllMaps(point(), map, offMap = false))
-        assertTrue(canShowOnAllMaps(point(lat = 49.55), map, offMap = false)) // just past the edge
-        assertFalse(canShowOnAllMaps(point(lat = 51.0), map, offMap = false))
+        val box = map.withSurroundings()
+        assertTrue(canShowOnAllMaps(point(), box, offMap = false))
+        assertTrue(canShowOnAllMaps(point(lat = 49.9), box, offMap = false)) // some 45 km past the edge
+        assertFalse(canShowOnAllMaps(point(lat = 50.0), box, offMap = false))
         assertFalse(canShowOnAllMaps(point(), null, offMap = false))
-        assertTrue(canShowOnAllMaps(point(lat = 51.0), map, offMap = true)) // it grows to take it in
+        assertTrue(canShowOnAllMaps(point(lat = 50.0), box, offMap = true)) // it grows to take it in
     }
 
     @Test fun namesCountThoseOnThisMapAndOnAllMapsOnce() {

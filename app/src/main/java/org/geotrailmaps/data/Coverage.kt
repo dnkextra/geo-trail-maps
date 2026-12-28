@@ -51,19 +51,14 @@ fun MapEntry.nearbyBox(): LatLonBox? {
 }
 
 /**
- * The box within which a map with this [nearbyBox] shows global features: the map and some way
- * around it, so what's just past its edge is there, without everything in the region on every
- * map. The margin is half the map's longer side, so it suits a park and a district alike. An
- * off-map area always has the widest: it's only where someone happened to stand, so its size
- * says nothing about how far around it matters.
+ * The box within which a map with this [nearbyBox] shows global features: the map and
+ * [SURROUNDINGS_METERS] around it, so whatever can be walked to from it is there, without
+ * everything in the country on every map. The same whatever the map's size, as how far someone
+ * walks doesn't depend on it.
  */
-fun LatLonBox.withSurroundings(offMap: Boolean): LatLonBox {
-    val perDegree = EARTH_RADIUS_M * PI / 180
+fun LatLonBox.withSurroundings(): LatLonBox {
     fun narrowing(lat: Double) = cos(lat * PI / 180)
-    val height = (north - south) * perDegree
-    val width = (east - west) * perDegree * narrowing((south + north) / 2)
-    val margin = if (offMap) MAX_SURROUNDINGS_METERS else (maxOf(height, width) / 2).coerceIn(MIN_SURROUNDINGS_METERS, MAX_SURROUNDINGS_METERS)
-    val dLat = margin / perDegree
+    val dLat = SURROUNDINGS_METERS / (EARTH_RADIUS_M * PI / 180)
     val s = maxOf(south - dLat, -90.0)
     val n = minOf(north + dLat, 90.0)
     // By its edge nearest a pole, where degrees are narrowest, so it's no less anywhere. At a
@@ -73,12 +68,10 @@ fun LatLonBox.withSurroundings(offMap: Boolean): LatLonBox {
 }
 
 /** The box within which this map shows global features (see [withSurroundings]). */
-fun MapEntry.globalBox(): LatLonBox? = nearbyBox()?.withSurroundings(offMap)
+fun MapEntry.globalBox(): LatLonBox? = nearbyBox()?.withSurroundings()
 
-/** So a map of one small park still shows the trails that lead to it. */
-private const val MIN_SURROUNDINGS_METERS = 2_000.0
-/** About a day's walk past the edge, however wide the map. */
-private const val MAX_SURROUNDINGS_METERS = 25_000.0
+/** Farther than a long day's walk past the edge. */
+private const val SURROUNDINGS_METERS = 50_000.0
 
 /**
  * Whether [f] reaches into [area]. Lines are checked a step at a time, so a long track (or one
