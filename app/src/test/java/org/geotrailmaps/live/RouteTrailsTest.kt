@@ -53,9 +53,9 @@ class RouteTrailsTest {
 
     @Test
     fun theLatestMapWithTrailsForItIsFollowed() {
-        // Another map of the same place, with a shorter trail that starts and ends 90 m away.
-        val both = walking.open("newer", trail(0 to 90, 2000 to 90))
-        assertEquals(2180.0, both.way(me, stop).length, 10.0)
+        // Another map of the same place, with a shorter trail that starts and ends 135 m away.
+        val both = walking.open("newer", trail(100 to 90, 1900 to 90))
+        assertEquals(2069.0, both.way(me, stop).length, 10.0)
         // Back to the first.
         val back = both.open("here", here)
         assertEquals(listOf("here", "newer"), back.from)
@@ -114,6 +114,51 @@ class RouteTrailsTest {
                 assertEquals(listOf(way.pieces.size), way.legEnds)
                 way.pieces.zipWithNext { a, b -> assertEquals(0.0, Geodesy.distance(a.points.last(), b.points.first()), 1.0) }
             }
+        }
+    }
+
+    @Test
+    fun itChangesMapsWhereTheirTrailsMeet() {
+        // The trail underfoot runs on to 6 km; the other crosses it at 1 km, and goes to the Stop.
+        val goal = at(8000.0, 0.0)
+        val underfoot = trail(0 to 0, 6000 to 0)
+        for (trails in bothOrders(underfoot, trail(1000 to -500, 1000 to 1800, 8000 to 1800, 8000 to 0))) for (fromMe in listOf(true, false)) {
+            val way = trails.way(me, goal, fromMe)
+            assertEquals(0.0, way.offTrail, 10.0)
+            assertEquals(11_600.0, way.length, 20.0)
+            assertTrue(way.pieces.first().onTrail)
+        }
+        // It comes within 20 m of it from 1 to 3 km, then turns off.
+        for (trails in bothOrders(underfoot, trail(1000 to 900, 1000 to 20, 3000 to 20, 3000 to 1500, 8000 to 1500, 8000 to 0))) {
+            val way = trails.way(me, goal, fromMe = true)
+            assertEquals(20.0, way.offTrail, 5.0)
+            assertEquals(11_000.0, way.length, 30.0)
+        }
+    }
+
+    @Test
+    fun itChangesWhereItGoesOnBestNotWhereTheyFirstMeet() {
+        val goal = at(8000.0, 0.0)
+        val onwards = listOf(at(4000.0, -100.0), at(4000.0, 2000.0), at(8000.0, 2000.0), at(8000.0, 0.0))
+        // At 1 km, one that goes nowhere; or the long way round to the same trail.
+        val nowhere = TrailNetwork(listOf(listOf(at(1000.0, -500.0), at(1000.0, 1000.0)), onwards))
+        val round = TrailNetwork(listOf(listOf(at(1000.0, 0.0), at(1000.0, 5000.0), at(4000.0, 5000.0), at(4000.0, 2000.0)), onwards))
+        for (other in listOf(nowhere, round)) for (trails in bothOrders(trail(0 to 0, 6500 to 0), other)) {
+            val way = trails.way(me, goal, fromMe = true)
+            assertEquals(0.0, way.offTrail, 10.0)
+            assertEquals(12_000.0, way.length, 20.0)
+        }
+    }
+
+    @Test
+    fun anothersTrailCanJoinTwoOfOnes() {
+        // A long loop on one map, which the other's trail cuts off 7 km of.
+        val goal = at(4000.0, 0.0)
+        val loop = trail(0 to 0, 1000 to 0, 1000 to 4000, 2000 to 4000, 2000 to 0, 4000 to 0)
+        for (trails in bothOrders(loop, trail(1000 to 500, 2000 to 500))) {
+            val way = trails.way(me, goal, fromMe = true)
+            assertEquals(5000.0, way.length, 20.0)
+            assertEquals(0.0, way.offTrail, 10.0)
         }
     }
 

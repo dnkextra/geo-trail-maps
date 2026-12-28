@@ -154,4 +154,27 @@ class TrailNetworkTest {
         val net = TrailNetwork(listOf(line(0.0, 0.0, 0.0, 1.0), line(-10.0, 70.0, -10.0, 71.0)) + far)
         assertEquals(80.0, net.snap(at(70.0, 70.0))!!.distance, 0.5)
     }
+
+    @Test
+    fun snapsOnlyWithinADistance() {
+        val net = TrailNetwork(listOf(line(0.0, 0.0, 2000.0, 0.0)))
+        for (within in listOf(30.0, 130.0, 1000.0)) {
+            assertEquals(within - 5, net.snap(at(500.0, within - 5), within)!!.distance, 0.1)
+            assertEquals(null, net.snap(at(500.0, within + 5), within))
+        }
+    }
+
+    @Test
+    fun distancesToAPlaceAreThoseOfTheWaysThere() {
+        // A grid with a loop off it, and a line that isn't connected.
+        val grid = (0..3).flatMap { i -> listOf(line(0.0, i * 300.0, 900.0, i * 300.0 + 100), line(i * 300.0, -50.0, i * 300.0, 1100.0)) }
+        val loop = line(900.0, 1000.0, 1200.0, 1000.0, 1200.0, 1300.0, 900.0, 1000.0)
+        val net = TrailNetwork(grid + listOf(loop, line(5000.0, 0.0, 6000.0, 0.0)))
+        val places = (0..12).map { net.snap(at(it * 100.0, it * 97.0 % 1100))!! }
+        for (to in places) {
+            val left = net.distancesTo(to)
+            for (from in places) assertEquals(Geodesy.pathLength(net.path(from, to)!!), left(from), 0.5)
+            assertEquals(Double.POSITIVE_INFINITY, left(net.snap(at(5500.0, 0.0))!!), 0.0)
+        }
+    }
 }

@@ -151,8 +151,8 @@ class TrailNetwork(/** What it was built from. */ val lines: List<List<LatLon>>)
         return hypot(maxOf(left - q.x, q.x - right, 0.0), maxOf(bottom - q.y, q.y - top, 0.0))
     }
 
-    /** The closest position on the network to [p]; null if the network is empty. */
-    fun snap(p: LatLon): Snap? {
+    /** The closest position on the network to [p]; null if there's none [within] that many metres (quick if that's not far). */
+    fun snap(p: LatLon, within: Double = Double.MAX_VALUE): Snap? {
         val q = proj.forward(p)
         var best = -1; var bestT = 0.0; var bestD = Double.MAX_VALUE
         fun consider(k: Int) {
@@ -161,15 +161,15 @@ class TrailNetwork(/** What it was built from. */ val lines: List<List<LatLon>>)
         }
         // The cells around it, wider until an edge is found within reach (a closer one would
         // be in them); every edge once that's more cells than edges.
-        var r = CELL
+        var r = minOf(CELL, within)
         while (true) {
             if (edgeGrid.cellsNear(r) > edgeA.size) { edgeA.indices.forEach(::consider); break }
             edgeGrid.near(q.x, q.y, r, ::consider)
             // Found within the radius searched: nothing closer can be outside it.
-            if (best >= 0 && bestD <= r) break
-            r *= 2
+            if (best >= 0 && bestD <= r || r >= within) break
+            r = minOf(r * 2, within)
         }
-        if (best < 0) return null
+        if (best < 0 || bestD > within) return null
         return Snap(best, bestT, at(best, bestT), bestD)
     }
 
@@ -241,6 +241,30 @@ class TrailNetwork(/** What it was built from. */ val lines: List<List<LatLon>>)
             nodes += g.toEnd(to.edge, atA = bestAtA).asReversed().drop(1)
         }
         return listOf(from.point) + nodes.map { proj.inverse(PagePoint(xs[it], ys[it])) } + to.point
+    }
+
+    /** How far it is along the network to [to] from any position on it, all found at once; infinite where they aren't connected. */
+    fun distancesTo(to: Snap): (Snap) -> Double {
+        val g = junctions
+        val te = g.chainOf[to.edge]; val tp = g.along(to.edge, to.t)
+        val dist = DoubleArray(g.count) { Double.POSITIVE_INFINITY }
+        val queue = Heap()
+        fun reach(n: Int, d: Double) {
+            if (d < dist[n]) { dist[n] = d; queue.push(d, n) }
+        }
+        reach(g.chainA[te], tp)
+        reach(g.chainB[te], g.chainLength[te] - tp)
+        while (queue.size > 0) {
+            val d = queue.minKey
+            val n = queue.pop()
+            if (d > dist[n]) continue
+            for (k in g.chains[n]) reach(if (g.chainA[k] == n) g.chainB[k] else g.chainA[k], d + g.chainLength[k])
+        }
+        return { from ->
+            val fe = g.chainOf[from.edge]; val fp = g.along(from.edge, from.t)
+            val byEnds = minOf(dist[g.chainA[fe]] + fp, dist[g.chainB[fe]] + g.chainLength[fe] - fp)
+            if (fe == te) minOf(abs(fp - tp), byEnds) else byEnds
+        }
     }
 
     /** Segments bucketed into square cells, to find the ones near each other quickly. */
