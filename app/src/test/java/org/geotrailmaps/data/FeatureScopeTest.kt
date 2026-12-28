@@ -53,10 +53,12 @@ class FeatureScopeTest {
     }
 
     @Test fun layerKindsFromOtherVersions() {
-        for (kind in LayerKind.entries) assertEquals(kind, LayerKind.of(kind.name))
-        assertEquals(LayerKind.IMPORTED, LayerKind.of("FROM_THE_FUTURE"))
-        assertEquals(LayerKind.IMPORTED, LayerKind.of(""))
-        assertEquals(LayerKind.IMPORTED, LayerKind.of(null))
+        for (kind in LayerKind.entries) assertEquals(kind, LayerKind.of("id", kind.name))
+        assertEquals(LayerKind.IMPORTED, LayerKind.of("id", "FROM_THE_FUTURE"))
+        assertEquals(LayerKind.IMPORTED, LayerKind.of("id", ""))
+        assertEquals(LayerKind.IMPORTED, LayerKind.of("id", null))
+        // Saved by a version from before it as the only kind that version had for it.
+        assertEquals(LayerKind.DEFAULT_GLOBAL, LayerKind.of(FeatureLayer.DEFAULT_GLOBAL_ID, "IMPORTED"))
     }
 
     @Test fun kmlPutsAllDrawnFeaturesAtTheTopLevel() {
@@ -137,5 +139,12 @@ class FeatureScopeTest {
         assertTrue(toHere(f.id, here, everywhere))
         assertEquals(listOf(f), here.data.features)
         assertEquals(emptyList<String>(), everywhere.ids())
+    }
+
+    @Test fun onlyDrawnFeaturesAlsoOnAllMapsAreLeftovers() {
+        val d = MapFeatures(features = listOf(point("a"), point("b"), point("c").copy(layerId = "imported")))
+        assertEquals(listOf("b", "c"), d.withoutLeftovers(setOf("a", "c", "elsewhere")).features.map { it.id })
+        // Nothing to drop (as when the global layers couldn't be read): not even a new copy, so nothing is written.
+        assertTrue(d.withoutLeftovers(emptySet()) === d)
     }
 }

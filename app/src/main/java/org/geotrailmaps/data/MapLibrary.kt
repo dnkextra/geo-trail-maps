@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -474,8 +475,18 @@ class MapLibrary(private val context: Context) {
         }
     }
 
-    fun loadFeatures(id: String): MapFeatures = features.getOrPut(id) {
-        readFeatures(featuresFile(id), "This map's points, lines and tracks couldn't be read, so it opened without them.").withDefaultLayer()
+    fun loadFeatures(id: String): MapFeatures {
+        var tidied = false
+        val data = features.getOrPut(id) {
+            // Leftovers are only looked for here, the first time a map is read since the app
+            // started: nothing can have moved to or from it yet, so a copy in both places is from
+            // before, and the global one was already on disk. Any later, a move could be under way.
+            val read = readFeatures(featuresFile(id), "This map's points, lines and tracks couldn't be read, so it opened without them.").withDefaultLayer()
+            read.withoutLeftovers(drawnGlobalAtStart).also { tidied = it !== read }
+        }
+        // Written as it is by then, not as read: it may have changed since.
+        if (tidied) writeScope.launch { features[id]?.let { if (File(root, id).exists()) writeFeatures(featuresFile(id), it) } }
+        return data
     }
 
     private fun readFeatures(file: File, damagedMessage: String, report: (String) -> Unit = { _messages.tryEmit(it) }): MapFeatures {
@@ -517,6 +528,10 @@ class MapLibrary(private val context: Context) {
         withUniqueTrackNames(readFeatures(globalFile, "Your recorded tracks and features shown on all maps couldn't be read.") { startupNotice = it }, MapFeatures()),
     )
 
+    /** The drawn features in the global file when the app started: none if it couldn't be read. See [loadFeatures]. */
+    private val drawnGlobalAtStart: Set<String> =
+        _global.value.features.filter { it.layerId == FeatureLayer.DEFAULT_GLOBAL_ID }.mapTo(HashSet()) { it.id }
+
     /**
      * Layers kept apart from any one map: recorded tracks, features drawn to show on all maps,
      * and layers chosen to. Each map shows the features that reach or come near it.
@@ -556,8 +571,8 @@ class MapLibrary(private val context: Context) {
 
     /** How many global features no other georeferenced map shows, which deleting map [id] would leave on no map. */
     fun onlyOnMap(id: String): Int {
-        val here = get(id)?.nearbyBox() ?: return 0
-        val others = _maps.value.filter { it.id != id }.mapNotNull { it.nearbyBox() }
+        val here = get(id)?.globalBox() ?: return 0
+        val others = _maps.value.filter { it.id != id }.mapNotNull { it.globalBox() }
         return _global.value.features.count { f -> overlaps(f, here) && others.none { overlaps(f, it) } }
     }
 
@@ -724,7 +739,7 @@ class MapLibrary(private val context: Context) {
         color = o.getInt("color"),
         createdAt = o.getLong("createdAt"),
         visible = o.optBoolean("visible", true),
-        kind = LayerKind.of(o.optString("kind")),
+        kind = LayerKind.of(o.getString("id"), o.optString("kind")),
         trails = o.optBoolean("trails", false),
         trailGroups = o.optJSONArray("trailFolders")?.let { a -> List(a.length()) { a.getString(it) }.toSet() },
     )

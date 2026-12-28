@@ -90,6 +90,13 @@ class OffMapTest {
         }
     }
 
+    @Test fun eachMapsGlobalBoxHasItsOwnSurroundings() {
+        assertEquals(area.nearbyBox()!!.withSurroundings(offMap = true), area.globalBox())
+        val map = area.copy(offMap = false)
+        assertEquals(map.nearbyBox()!!.withSurroundings(offMap = false), map.globalBox())
+        assertEquals(null, area.copy(geo = null).globalBox())
+    }
+
     @Test fun surroundingsFollowItAsItGrows() {
         val near = Feature(type = FeatureType.POINT, name = "p", points = listOf(Geodesy.destination(center, 90.0, 35_000.0)), color = 0)
         assertFalse(overlaps(near, area.nearbyBox()!!.withSurroundings(offMap = true)))

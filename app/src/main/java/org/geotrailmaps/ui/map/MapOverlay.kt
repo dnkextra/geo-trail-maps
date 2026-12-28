@@ -20,6 +20,7 @@ import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.geo.pointInPolygon
 import org.geotrailmaps.ui.theme.MapStyle
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -332,7 +333,11 @@ private fun pathOf(pts: List<Offset>, close: Boolean) = Path().apply {
     if (close) close()
 }
 
-/** Finds the feature under a tap, preferring pins. */
+/**
+ * Finds the feature under a tap: the nearest pin, else the nearest line or outline within reach,
+ * else the smallest area around it. Not by their order in the list, so one inside a bigger area
+ * can be tapped whichever of them was added first, or shows on all maps.
+ */
 fun hitTest(features: List<Feature>, tap: Offset, geometry: FeatureGeometry, viewport: MapViewport, density: Float, pinHeightPx: Float): Feature? {
     val touch = 24f * density
     val s = viewport.scale
@@ -352,23 +357,60 @@ fun hitTest(features: List<Feature>, tap: Offset, geometry: FeatureGeometry, vie
     // Lines and areas: skip shapes whose bounds are away from the tap, then test segments
     // straight from the cached coordinates (no per-point allocation for long tracks).
     val reach = touch * 0.75f
-    return features.filter { it.type != FeatureType.POINT }.lastOrNull { f ->
+    var nearest: Feature? = null
+    var nearestDistance = reach
+    var inside: Feature? = null
+    var insideSize = Double.MAX_VALUE
+    for (f in features) {
+        if (f.type == FeatureType.POINT) continue
         val shape = geometry.shape(f)
         if (tap.x < shape.minX * s + o.x - reach || tap.x > shape.maxX * s + o.x + reach ||
             tap.y < shape.minY * s + o.y - reach || tap.y > shape.maxY * s + o.y + reach
-        ) return@lastOrNull false
+        ) continue
+        val distance = distanceToLine(shape, closed = f.type == FeatureType.AREA, tap, s, o)
+        // The later of two the same, as it's drawn on top.
+        if (distance < reach && distance <= nearestDistance) {
+            nearest = f
+            nearestDistance = distance
+        }
+        // Only matters while no line is within reach.
+        if (nearest != null || f.type != FeatureType.AREA) continue
         val xy = shape.xy
-        val n = xy.size / 2
-        val segments = if (f.type == FeatureType.AREA) n else n - 1
-        (0 until segments).any { i ->
-            val j = (i + 1) % n
-            !shape.startsSegment(j) && distanceToSegment(
-                tap,
-                Offset(xy[2 * i] * s + o.x, xy[2 * i + 1] * s + o.y),
-                Offset(xy[2 * j] * s + o.x, xy[2 * j + 1] * s + o.y),
-            ) < reach
-        } || (f.type == FeatureType.AREA && pointInPolygon(tap.x.toDouble(), tap.y.toDouble(), n, { (xy[2 * it] * s + o.x).toDouble() }, { (xy[2 * it + 1] * s + o.y).toDouble() }))
+        if (!pointInPolygon(tap.x.toDouble(), tap.y.toDouble(), xy.size / 2, { (xy[2 * it] * s + o.x).toDouble() }, { (xy[2 * it + 1] * s + o.y).toDouble() })) continue
+        val size = polygonSize(xy)
+        if (size <= insideSize) {
+            inside = f
+            insideSize = size
+        }
     }
+    return nearest ?: inside
+}
+
+/** How far [tap] is from the line (or, [closed], outline) of [shape], drawn at [scale] and [offset]; its gaps don't count. */
+private fun distanceToLine(shape: FeatureGeometry.Shape, closed: Boolean, tap: Offset, scale: Float, offset: Offset): Float {
+    val xy = shape.xy
+    val n = xy.size / 2
+    var least = Float.MAX_VALUE
+    for (i in 0 until if (closed) n else n - 1) {
+        val j = (i + 1) % n
+        if (shape.startsSegment(j)) continue
+        val d = distanceToSegment(
+            tap,
+            Offset(xy[2 * i] * scale + offset.x, xy[2 * i + 1] * scale + offset.y),
+            Offset(xy[2 * j] * scale + offset.x, xy[2 * j + 1] * scale + offset.y),
+        )
+        if (d < least) least = d
+    }
+    return least
+}
+
+/** The area within the outline [xy] (x0, y0, x1, y1, ...), in its units squared, from its first corner to keep precision. */
+private fun polygonSize(xy: FloatArray): Double {
+    var twice = 0.0
+    for (i in 2 until xy.size - 3 step 2) {
+        twice += (xy[i].toDouble() - xy[0]) * (xy[i + 3].toDouble() - xy[1]) - (xy[i + 2].toDouble() - xy[0]) * (xy[i + 1].toDouble() - xy[1])
+    }
+    return abs(twice) / 2
 }
 
 internal fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {

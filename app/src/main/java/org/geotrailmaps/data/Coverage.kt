@@ -72,6 +72,9 @@ fun LatLonBox.withSurroundings(offMap: Boolean): LatLonBox {
     return LatLonBox(s, west - dLon, n, east + dLon)
 }
 
+/** The box within which this map shows global features (see [withSurroundings]). */
+fun MapEntry.globalBox(): LatLonBox? = nearbyBox()?.withSurroundings(offMap)
+
 /** So a map of one small park still shows the trails that lead to it. */
 private const val MIN_SURROUNDINGS_METERS = 2_000.0
 /** About a day's walk past the edge, however wide the map. */

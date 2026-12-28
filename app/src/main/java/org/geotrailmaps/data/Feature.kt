@@ -120,8 +120,13 @@ enum class LayerKind {
     val drawn: Boolean get() = this == DEFAULT || this == DEFAULT_GLOBAL
 
     companion object {
-        /** The kind stored as [name]; one this version doesn't know (or none, from old versions) is treated as an imported file's. */
-        fun of(name: String?): LayerKind = entries.firstOrNull { it.name == name } ?: IMPORTED
+        /**
+         * The kind of layer [id], stored as [name]; one this version doesn't know (or none, from old
+         * versions) is treated as an imported file's. The global default layer is known by its id,
+         * as a version from before it would have saved it as another kind.
+         */
+        fun of(id: String, name: String?): LayerKind =
+            if (id == FeatureLayer.DEFAULT_GLOBAL_ID) DEFAULT_GLOBAL else entries.firstOrNull { it.name == name } ?: IMPORTED
     }
 }
 
@@ -193,6 +198,15 @@ data class MapFeatures(
 
     /** With [edited]'s changes, in the layer it's in here: it may have moved since [edited] was read. Nothing if it isn't here. */
     fun withEdited(edited: Feature) = withFeature(edited.id) { edited.copy(layerId = it.layerId) }
+
+    /**
+     * Without drawn features that are also in the global default layer, as [global] ids: left
+     * behind when the app was killed while one moved between the two (see [moveFeature]). For a map's own.
+     */
+    fun withoutLeftovers(global: Set<String>): MapFeatures {
+        fun leftover(f: Feature) = f.layerId == FeatureLayer.DEFAULT_ID && f.id in global
+        return if (features.none(::leftover)) this else copy(features = features.filterNot(::leftover))
+    }
 
     /** Removes a layer and its features. */
     fun removeLayer(id: String) = copy(layers = layers.filter { it.id != id }, features = features.filter { it.layerId != id })

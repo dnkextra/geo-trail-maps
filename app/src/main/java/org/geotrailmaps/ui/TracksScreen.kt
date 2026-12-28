@@ -272,7 +272,7 @@ fun TracksScreen(
 
     renaming?.let { f ->
         RenameDialog(
-            "Rename track", f.name,
+            if (f.isTrack) "Rename track" else "Rename feature", f.name,
             onRename = { name ->
                 library.updateGlobal { d -> d.withFeature(f.id) { it.copy(name = name) } }
                 renaming = null
