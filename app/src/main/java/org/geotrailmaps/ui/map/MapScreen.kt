@@ -491,8 +491,8 @@ private fun MapContent(
         val l = live
         value = if (ahead == null || l == null) null else {
             val from = l.progress.last?.at ?: l.route.line.pointAt(l.progress.along)
-            val net = trailNetwork.takeIf { l.route.follow == Follow.TRAILS }
-            withContext(Dispatchers.Default) { plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, net) }
+            val trails = LiveChecks.trailsFor(l.route) // as it will be found once let go
+            withContext(Dispatchers.Default) { plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, null, trails::way) }
         }
     }
     /** Highlighted on the map. */
@@ -1141,10 +1141,10 @@ private fun MapContent(
     LaunchedEffect(live?.arrived) { if (live?.arrived == true) addingLiveStop = false }
     // With no Stops left (undone), the list isn't opened again by the next one.
     LaunchedEffect(plan.stops.isEmpty()) { if (plan.stops.isEmpty()) planListOpen = false }
-    // While navigating, new ways are found along this map's trails, even with the screen off.
-    LaunchedEffect(live != null, trailNetwork) {
+    // While navigating, new ways can be found along this map's trails, even with the screen off.
+    LaunchedEffect(live?.id, trailNetwork) {
         val network = trailNetwork
-        if (live != null && network != null) LiveChecks.useTrails(network)
+        if (live != null && network != null) LiveChecks.useTrails(entry.id, network)
     }
     // Once that route is found, the map zooms out (never in) if that's needed to see all of it.
     LaunchedEffect(revealRoute, currentRoute) {

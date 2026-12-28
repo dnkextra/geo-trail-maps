@@ -20,6 +20,11 @@ class TrailNetwork(lines: List<List<LatLon>>) {
     private val edgeB: IntArray
     private val edgeLength: DoubleArray
     private val nodeEdges: Array<IntArray>
+    /** The box around all of it. */
+    private val left: Double
+    private val right: Double
+    private val bottom: Double
+    private val top: Double
     /** Edges by where they are, to find those near a point quickly. */
     private val edgeGrid: Grid
 
@@ -119,6 +124,10 @@ class TrailNetwork(lines: List<List<LatLon>>) {
         val lists = Array(xs.size) { ArrayList<Int>(2) }
         for (k in edgeA.indices) { lists[edgeA[k]] += k; lists[edgeB[k]] += k }
         nodeEdges = Array(xs.size) { lists[it].toIntArray() }
+        left = xs.minOrNull() ?: 0.0
+        right = xs.maxOrNull() ?: 0.0
+        bottom = ys.minOrNull() ?: 0.0
+        top = ys.maxOrNull() ?: 0.0
         edgeGrid = Grid(edgeA.size) { k -> doubleArrayOf(xs[edgeA[k]], ys[edgeA[k]], xs[edgeB[k]], ys[edgeB[k]]) }
     }
 
@@ -135,6 +144,12 @@ class TrailNetwork(lines: List<List<LatLon>>) {
 
     /** A position on the network: [point], [distance] metres from where it was asked for. */
     class Snap internal constructor(internal val edge: Int, internal val t: Double, val point: LatLon, val distance: Double)
+
+    /** Roughly how far [p] is from the network: from the box around it, 0 inside. Quick, unlike [snap] from far away. */
+    fun distanceFrom(p: LatLon): Double {
+        val q = proj.forward(p)
+        return hypot(maxOf(left - q.x, q.x - right, 0.0), maxOf(bottom - q.y, q.y - top, 0.0))
+    }
 
     /** The closest position on the network to [p]; null if the network is empty. */
     fun snap(p: LatLon): Snap? {
