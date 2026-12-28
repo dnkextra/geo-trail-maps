@@ -21,7 +21,7 @@ The part of a Map's page that is actually mapped, inside its neatline. Being "on
 _Avoid_: Bounds, extent
 
 **Off-map area**:
-A Map with no file of its own, for somewhere no Map covers: just the Basemap, around where it was made. It's kept in the Library (named for the day) once anything is added to it, and its Map area grows to take in what's added.
+A Map with no file of its own, for somewhere no Map covers: just the Basemap, around where it was made. It's kept in the Library (named for the day) once anything is added to it, and its Map area grows to take in what's added. A Map deleted with its Features kept isn't one: it keeps its name and Map area, and its file can be put back.
 _Avoid_: Blank map, empty map
 
 **Basemap**:

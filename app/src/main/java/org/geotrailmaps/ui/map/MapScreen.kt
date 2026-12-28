@@ -519,7 +519,7 @@ private fun MapContent(
     // A map is offered before an off-map area; in an off-map area, only a map is (the area is
     // for where there's none).
     val otherMapHere = if (myLatLon != null && (!onMap || entry.offMap) && !stale) {
-        allMaps.filter { it.id != entry.id && !it.archived && it.geo?.contains(myLatLon) == true && !(onMap && it.offMap) }
+        allMaps.filter { it.id != entry.id && !it.archived && !it.fileRemoved && it.geo?.contains(myLatLon) == true && !(onMap && it.offMap) }
             .minByOrNull { it.offMap }
     } else null
     // Once per map opened: without a connection, only background areas viewed before can show.
@@ -984,7 +984,7 @@ private fun MapContent(
                 showMessage("No background map: it's off in Settings. Choose one in Layers to see one here.", SnackbarDuration.Long)
             }
         }
-        if (entry.fileMissing) {
+        if (entry.fileMissing && !entry.fileRemoved) {
             showMessage("Map file missing: only your features and the background map show. Put it back from My Maps.", SnackbarDuration.Long)
         }
     }
@@ -2641,8 +2641,9 @@ private fun MapInfoDialog(entry: MapEntry, me: LatLon?, format: CoordinateFormat
     val context = LocalContext.current
     val rows = buildList {
         if (entry.offMap) add("Off-map area" to "No map file: only the background map, around where it was made.")
-        else add("File size" to android.text.format.Formatter.formatShortFileSize(context, entry.fileSize))
-        if (entry.fileMissing) add("Map file" to "Missing, for example after restoring a backup. Put it back from the map's menu in My Maps.")
+        else if (!entry.fileRemoved) add("File size" to android.text.format.Formatter.formatShortFileSize(context, entry.fileSize))
+        if (entry.fileRemoved) add("Map file" to "Deleted, with its features kept. You can put it back from the map's menu in My Maps.")
+        else if (entry.fileMissing) add("Map file" to "Missing, for example after restoring a backup. Put it back from the map's menu in My Maps.")
         if (basemap != null) add("Background map" to "${basemap.label} · ${basemap.credit}")
         if (!entry.offMap) add("Page size" to "${entry.pageWidth} × ${entry.pageHeight} pt")
         if (entry.pageCount > 1) add("Pages" to "${entry.pageCount}; only the first is shown")

@@ -39,7 +39,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.ImportException
 import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapLibrary
@@ -396,9 +398,16 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             },
             onOpen = { openMapId = it },
             onTracks = { showTracks = true },
-            onlyOnMap = app.library::onlyOnMap,
+            countFeatures = { id -> withContext(Dispatchers.IO) { app.library.countFeatures(id) } },
             onRename = app.library::rename,
-            onDelete = { LiveChecks.mapDeleted(it); app.library.delete(it) },
+            onDelete = { id, keepFeatures ->
+                if (keepFeatures) {
+                    app.library.removeMapFile(id)
+                } else {
+                    LiveChecks.mapDeleted(id)
+                    app.library.delete(id)
+                }
+            },
             onSavePdf = { map ->
                 savingPdfOf = map.id
                 savePdf.launch(map.name.replace('/', '_') + ".pdf")

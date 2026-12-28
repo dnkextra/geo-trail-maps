@@ -80,8 +80,20 @@ data class MapEntry(
     val offMap: Boolean = false,
     /** Its PDF is missing (restored from Android's backup, which leaves them out) until put back with [MapLibrary.reattach]. */
     val fileMissing: Boolean = false,
+    /** Its PDF was deleted but its features kept ([MapLibrary.removeMapFile]): [fileMissing] on purpose. It can still be put back. */
+    val fileRemoved: Boolean = false,
 ) {
     val hasMapFile: Boolean get() = !offMap && !fileMissing
+
+    /**
+     * With what its files say about it, at startup. With a [thumbnail], the [pdf] of a map whose
+     * file was removed is one the app was killed before deleting: it's still removed. Without one,
+     * an older version put it back, not knowing it had been removed.
+     */
+    fun withFiles(pdf: Boolean, thumbnail: Boolean): MapEntry {
+        val removed = fileRemoved && (!pdf || thumbnail)
+        return copy(fileMissing = !offMap && (removed || !pdf), fileRemoved = removed)
+    }
 }
 
 const val NO_BASEMAP = "NONE"
@@ -295,10 +307,16 @@ class MapLibrary(private val context: Context) {
         try {
             val input = context.contentResolver.openInputStream(uri) ?: throw ImportException("Couldn't open the file")
             input.use { inp -> tmp.outputStream().use { copyPdf(inp, it, name) } }
-            val size = runCatching { PdfPageRenderer(context, tmp).use { it.width to it.height } }.getOrNull()
+            val (size, thumbnail) = runCatching { PdfPageRenderer(context, tmp).use { (it.width to it.height) to it.renderThumbnail(256) } }.getOrNull()
                 ?: throw ImportException("Couldn't open \"$name\". It may be damaged or password protected.")
             if (size != entry.pageWidth to entry.pageHeight) throw ImportException("\"$name\" isn't this map: its page is a different size.")
             if (!tmp.renameTo(pdfFile(id))) throw ImportException("Couldn't save the map file. Storage may be full.")
+            // It was removed on purpose: no longer. Before its thumbnail, which would make this a file still to delete (see [MapEntry.withFiles]).
+            if (entry.fileRemoved && !update(id) { it.copy(fileRemoved = false) }) {
+                pdfFile(id).delete()
+                throw ImportException("Couldn't save the map file. Storage may be full.")
+            }
+            if (!thumbnailFile(id).exists()) runCatching { thumbnailFile(id).outputStream().use { thumbnail.compress(Bitmap.CompressFormat.PNG, 90, it) } }
         } catch (e: Exception) { // providers fail in many ways
             throw e as? ImportException ?: ImportException("Couldn't copy the map file.")
         } finally {
@@ -403,6 +421,24 @@ class MapLibrary(private val context: Context) {
         }
     }
 
+    /**
+     * Deletes map [id]'s PDF and pictures but keeps the map in the library without them, with its
+     * features. They're only deleted once that's saved; false (and the user is told) if it couldn't be.
+     */
+    fun removeMapFile(id: String): Boolean {
+        if (!update(id) { it.copy(fileMissing = true, fileRemoved = true) }) return false
+        deleteMapFile(id)
+        trailCaches.remove(id)
+        return true
+    }
+
+    /** The PDF first: until it's gone, the thumbnail says it's still to be deleted (see [MapEntry.withFiles]). */
+    private fun deleteMapFile(id: String) {
+        if (!pdfFile(id).delete() && pdfFile(id).exists()) return
+        previewFile(id).delete()
+        thumbnailFile(id).delete()
+    }
+
     fun delete(id: String) {
         File(root, id).deleteRecursively()
         _features.update { it - id }
@@ -499,6 +535,9 @@ class MapLibrary(private val context: Context) {
             null
         }
     }
+
+    /** How many features are kept with map [id]; null if they can't be read. Off the main thread. */
+    fun countFeatures(id: String): Int? = loaded(id)?.features?.size ?: readNames(featuresFile(id))?.size
 
     /** Map [id]'s features, to open or change it. Reads its file the first time, so off the main thread then. */
     fun loadFeatures(id: String): MapFeatures = _features.value[id] ?: synchronized(reading.getOrPut(id) { Any() }) {
@@ -663,13 +702,6 @@ class MapLibrary(private val context: Context) {
         featuresFile(id).takeIf { it.exists() }?.let { parseFeatures(it.readUnzippedText()) } ?: MapFeatures()
     }.getOrNull()?.withDefaultLayer()
 
-    /** How many global features no other georeferenced map shows, which deleting map [id] would leave on no map. */
-    fun onlyOnMap(id: String): Int {
-        val here = get(id)?.globalBox() ?: return 0
-        val others = _maps.value.filter { it.id != id }.mapNotNull { it.globalBox() }
-        return _global.value.features.count { f -> overlaps(f, here) && others.none { overlaps(f, it) } }
-    }
-
     private fun parseFeatures(text: String): MapFeatures {
         val o = JSONObject(text)
         val layers = o.getJSONArray("layers")
@@ -740,7 +772,8 @@ class MapLibrary(private val context: Context) {
         root.listFiles().orEmpty().filter { it.isDirectory && !metaFile(it.name).exists() }.forEach { it.deleteRecursively() }
         return root.listFiles().orEmpty()
             .mapNotNull { dir -> runCatching { entryFromJson(JSONObject(metaFile(dir.name).readText())) }.getOrNull() }
-            .map { it.copy(fileMissing = !it.offMap && !pdfFile(it.id).isFile) }
+            .map { it.withFiles(pdf = pdfFile(it.id).isFile, thumbnail = thumbnailFile(it.id).exists()) }
+            .onEach { if (it.fileRemoved) deleteMapFile(it.id) } // any the app was killed before deleting
             // From before names were unique (see [uniqueName]): later ones get " 2"...
             .sortedBy { it.importedAt }
             .fold(emptyList<MapEntry>()) { done, e ->
@@ -764,6 +797,7 @@ class MapLibrary(private val context: Context) {
             .put("archived", e.archived)
             .put("pageCount", e.pageCount)
             .apply { if (e.offMap) put("offMap", true) }
+            .apply { if (e.fileRemoved) put("fileRemoved", true) }
         e.geo?.let { g ->
             json.put(
                 "geo",
@@ -804,6 +838,7 @@ class MapLibrary(private val context: Context) {
             archived = o.optBoolean("archived", false),
             pageCount = o.optInt("pageCount", 1),
             offMap = o.optBoolean("offMap", false),
+            fileRemoved = o.optBoolean("fileRemoved", false),
             geo = geo,
         )
     }

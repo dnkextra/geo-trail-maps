@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,7 +97,8 @@ fun MapListScreen(
     onOffMap: () -> Unit,
     onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
+    /** Deletes a map, or if keepFeatures, only its file: see [org.geotrailmaps.data.MapLibrary.removeMapFile]. */
+    onDelete: (id: String, keepFeatures: Boolean) -> Unit,
     /** Exports the map's PDF, in case the original is lost. */
     onSavePdf: (MapEntry) -> Unit,
     onReattach: (MapEntry) -> Unit,
@@ -108,8 +112,8 @@ fun MapListScreen(
     onTracks: () -> Unit,
     /** Opens every map's proximity alerts. */
     onAlerts: () -> Unit,
-    /** Global features that only map [id] shows, so deleting it leaves them on no map. */
-    onlyOnMap: (String) -> Int,
+    /** How many features are kept with a map; null if that can't be read. */
+    countFeatures: suspend (String) -> Int?,
     /** What's running, recording and navigating, with Pause and Stop: at the top of the list. */
     activity: @Composable () -> Unit = {},
 ) {
@@ -310,22 +314,60 @@ fun MapListScreen(
     }
 
     deleting?.let { map ->
-        val orphans = remember(map.id) { onlyOnMap(map.id) }
-        ConfirmDeleteDialog(
-            title = "Delete map?",
-            text = "\"${map.name}\" and the features kept with it will be removed from this device." + when (orphans) {
-                0 -> ""
-                1 -> " 1 feature shown on all maps is only on this one. It will stay, listed in Tracks."
-                else -> " $orphans features shown on all maps are only on this one. They'll stay, listed in Tracks."
-            },
-            onDelete = { onDelete(map.id); deleting = null },
-            onDismiss = { deleting = null },
-        )
+        val question by produceState<DeleteMapQuestion?>(null, map.id) { value = deleteMapQuestion(map, countFeatures(map.id)) }
+        question?.let { q ->
+            DeleteMapDialog(
+                q,
+                onDelete = { keep -> onDelete(map.id, keep); deleting = null },
+                onDismiss = { deleting = null },
+            )
+        }
     }
 }
 
-private fun statusText(map: MapEntry, me: LatLon?, units: Units): String =
-    if (map.fileMissing) "Map file missing · " + locationText(map, me, units) else locationText(map, me, units)
+/** What's asked before a map is deleted. [canKeep]: its features can be kept without its file. */
+data class DeleteMapQuestion(val text: String, val canKeep: Boolean)
+
+/** [features]: how many are kept with [map]; null if that isn't known. */
+fun deleteMapQuestion(map: MapEntry, features: Int?): DeleteMapQuestion {
+    val name = "\"${map.name}\""
+    val what = when (features) {
+        null -> "its features"
+        1 -> "its 1 feature"
+        else -> "its $features features"
+    }
+    return when {
+        features == 0 -> DeleteMapQuestion("$name will be removed from this device.", canKeep = false)
+        // An off-map area, or a map whose file was already deleted, is nothing but its features.
+        map.offMap || map.fileRemoved -> DeleteMapQuestion("$name and $what will be removed from this device.", canKeep = false)
+        else -> DeleteMapQuestion("Keep $what? $name then stays in My Maps, without its map file.", canKeep = true)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeleteMapDialog(question: DeleteMapQuestion, onDelete: (keepFeatures: Boolean) -> Unit, onDismiss: () -> Unit) {
+    if (!question.canKeep) return ConfirmDeleteDialog("Delete map?", question.text, onDelete = { onDelete(false) }, onDismiss = onDismiss)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete map?") },
+        text = { Text(question.text) },
+        // Wraps onto more lines with large fonts.
+        confirmButton = {
+            FlowRow(horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = { onDelete(false) }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete them too") }
+                TextButton(onClick = { onDelete(true) }) { Text("Keep its features") }
+            }
+        },
+    )
+}
+
+private fun statusText(map: MapEntry, me: LatLon?, units: Units): String = when {
+    map.fileRemoved -> "Map deleted, features kept · "
+    map.fileMissing -> "Map file missing · "
+    else -> ""
+} + locationText(map, me, units)
 
 private fun locationText(map: MapEntry, me: LatLon?, units: Units): String {
     val geo = map.geo ?: return "No location information"
@@ -342,7 +384,7 @@ private fun locationText(map: MapEntry, me: LatLon?, units: Units): String {
 /**
  * Decoded thumbnails by file path, kept while the app runs: rows show their image at once
  * when the list comes back or scrolls, rather than a placeholder while the file is read
- * again. A map's thumbnail never changes, so the path is key enough.
+ * again. A map's thumbnail never changes, so the path is key enough; it's dropped with the map's file.
  */
 private val thumbnails = object : LruCache<String, ImageBitmap>(8 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
@@ -362,7 +404,9 @@ private fun MapRow(
     onDelete: () -> Unit,
 ) {
     val path = thumbnail.path
-    val image by produceState(thumbnails[path], path) {
+    // Again once a map's file is put back, with a new thumbnail.
+    val image by produceState(thumbnails[path], path, map.fileRemoved, map.fileMissing) {
+        if (map.fileRemoved) thumbnails.remove(path)
         value = thumbnails[path]
             ?: withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }?.also { thumbnails.put(path, it) }
     }
