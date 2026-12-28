@@ -590,9 +590,11 @@ private fun MapContent(
         editingId = id
     }
 
-    /** Starts recording as [RecordingControls.begin] does; once it has started, an unsaved off-map area is saved. */
+    /** Starts recording as [RecordingControls.begin] does; once it has started, a track continued [from] is shown here and an unsaved off-map area is saved. */
     fun beginHere(from: Feature? = null, started: String = "Recording a track.", duration: SnackbarDuration = SnackbarDuration.Short) {
-        if (recordingControls.begin(from, started, duration)) saveArea()
+        if (!recordingControls.begin(from, started, duration)) return
+        from?.let(session::reveal)
+        saveArea()
     }
 
     /** Records more onto [f]. Its layer becomes global if it isn't, since recordings are saved there. */
@@ -604,7 +606,7 @@ private fun MapContent(
         // The layer moves first, so the track is recorded into where it will stay. If it can't
         // move (the library says why), nothing starts.
         scope.launch {
-            // Shown on every map, so the track being recorded is.
+            // Shown on the other maps too, so the track being recorded is.
             if (!session.setLayerGlobal(layer.id, true, shownElsewhere = true)) return@launch
             val moved = session.library.global.value.features.find { it.id == f.id } ?: return@launch
             // Another track started while the layer moved: ask before stopping it.

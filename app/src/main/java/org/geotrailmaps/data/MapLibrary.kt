@@ -607,7 +607,8 @@ class MapLibrary(private val context: Context) {
         val stamp = "${file.lastModified()} ${file.length()}"
         if (!file.exists()) return NearbyRead(null)
         extents[id]?.takeIf { it.stamp == stamp }?.let { if (!mayReach(it.box, area)) return NearbyRead(null) }
-        if (!hasRoom(file.unzippedSize() * READING_BYTES)) return NearbyRead(null, noRoom = true)
+        val size = runCatching { file.unzippedSize() }.getOrElse { return NearbyRead(null) }
+        if (!hasRoom(size * READING_BYTES)) return NearbyRead(null, noRoom = true)
         return synchronized(reading.getOrPut(id) { Any() }) {
             loaded(id)?.let { return@synchronized NearbyRead(it) }
             val data = try {
