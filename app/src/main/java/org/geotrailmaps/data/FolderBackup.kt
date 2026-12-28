@@ -27,7 +27,6 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.zip.CRC32
 
@@ -188,7 +187,8 @@ object FolderBackup {
             val used = HashSet<String>()
             for (t in (tracks + maps.flatMap { (_, d) -> d?.features.orEmpty().filter { it.isTrack } }).distinctBy { it.id }) {
                 // Dated, so they sort by when they were recorded.
-                val date = LocalDate.ofInstant(Instant.ofEpochMilli(t.createdAt), ZoneId.systemDefault())
+                // Not LocalDate.ofInstant, which needs API 34 (minSdk is 33).
+                val date = Instant.ofEpochMilli(t.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
                 val name = "Tracks/" + fileName(uniqueName("${date}_${fileName(t.name)}", used)).also { used += it }
                 add(Item("$name.gpx") { if (t.id == recording) null else FeatureExport.gpx(t.name, listOf(t)).toByteArray() })
                 val raw = RawPositions.file(t.id)?.takeIf { it.isFile } ?: continue
