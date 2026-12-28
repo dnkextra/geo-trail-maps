@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import org.geotrailmaps.ui.map.countText
+import org.geotrailmaps.ui.map.DeleteQuestion
 import org.geotrailmaps.ui.map.deleteQuestion
 import java.text.DateFormat
 import java.util.Date
@@ -117,7 +118,7 @@ fun TracksScreen(
     var alertFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<Feature?>(null) }
     var exportingTrack by remember { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var deleting by remember { mutableStateOf<Pair<DeleteQuestion, () -> Unit>?>(null) }
 
     // The track being recorded with its points so far (the stored copy is brought up to date every so often).
     val features = remember(global, recording) {
@@ -180,7 +181,10 @@ fun TracksScreen(
                 val inLayer = byLayer[layer.id].orEmpty()
                 item(key = "layer-${layer.id}") {
                     LayerHeader(layer, inLayer.size) {
-                        deleting = "Delete \"${layer.name}\" and its ${countText(inLayer.size)} from every map? This can't be undone. Export anything you want to keep first." to {
+                        deleting = DeleteQuestion(
+                            "Delete \"${layer.name}\" and its ${countText(inLayer.size)} from every map?",
+                            "This can't be undone. Export anything you want to keep first.",
+                        ) to {
                             LiveChecks.featuresDeleted(inLayer.map { it.id })
                             library.updateGlobal { it.removeLayer(layer.id) }
                         }
@@ -321,7 +325,7 @@ fun TracksScreen(
     }
 
     deleting?.let { (question, apply) ->
-        ConfirmDeleteDialog(title = question, onDelete = { apply(); deleting = null }, onDismiss = { deleting = null })
+        ConfirmDeleteDialog(question.title, question.text, onDelete = { apply(); deleting = null }, onDismiss = { deleting = null })
     }
 }
 

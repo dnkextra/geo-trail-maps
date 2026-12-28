@@ -164,7 +164,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                 }
             }
             SwitchSetting("Reopen the last map", "If a map was open when you left, start on it when you're on or near it", reopenLastMap, settings::setReopenLastMap)
-            SwitchSetting("Show nearby features from other maps", "A map also shows features kept with maps close to it, archived ones too. Layers has a tick to hide each map's.", showNearby, settings::setShowNearby)
+            SwitchSetting("Show nearby features from other maps", "A map also shows features kept with maps close to it, archived ones too, and routes can follow their trails. Layers has a tick to hide each map's.", showNearby, settings::setShowNearby)
 
             SectionTitle("Background maps")
             ChoiceSetting(

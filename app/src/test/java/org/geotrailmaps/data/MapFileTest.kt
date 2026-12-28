@@ -31,8 +31,10 @@ class MapFileTest {
     @Test fun deletingAsksAboutFeaturesOnlyWhenThereAreSome() {
         assertEquals("\"Dryandra\" will be removed from this device.", deleteMapQuestion(map, 0).text)
         assertFalse(deleteMapQuestion(map, 0).canKeep)
-        assertEquals("Keep its 1 feature? \"Dryandra\" then stays in My Maps, without its map file.", deleteMapQuestion(map, 1).text)
-        assertTrue(deleteMapQuestion(map, 12).text.contains("its 12 features"))
+        assertEquals("Its 1 feature will be gone from every map unless you keep it. If you keep it, \"Dryandra\" stays in My Maps without its map file.", deleteMapQuestion(map, 1).text)
+        assertTrue(deleteMapQuestion(map, 1).one)
+        assertEquals("Its 12 features will be gone from every map unless you keep them. If you keep them, \"Dryandra\" stays in My Maps without its map file.", deleteMapQuestion(map, 12).text)
+        assertFalse(deleteMapQuestion(map, 12).one)
         assertTrue(deleteMapQuestion(map, 12).canKeep)
         // Not known: still asked, so none are deleted unawares.
         assertTrue(deleteMapQuestion(map, null).canKeep)
@@ -42,7 +44,7 @@ class MapFileTest {
         for (m in listOf(map.copy(offMap = true), map.copy(fileMissing = true, fileRemoved = true))) {
             val q = deleteMapQuestion(m, 3)
             assertFalse(q.canKeep)
-            assertEquals("\"Dryandra\" and its 3 features will be removed from this device.", q.text)
+            assertEquals("\"Dryandra\" will be removed from this device, and its 3 features will be gone from every map.", q.text)
         }
         // One missing after a restore can still have its features kept.
         assertTrue(deleteMapQuestion(map.copy(fileMissing = true), 3).canKeep)

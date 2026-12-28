@@ -44,13 +44,25 @@ fun MapFeatures.showsNearby(map: String): Boolean = shownHere[map] != false
 fun MapFeatures.withGlobalShown(layers: List<FeatureLayer>): List<FeatureLayer> =
     layers.map { it.copy(global = true, visible = shownHere[it.id] ?: it.visible) }
 
-/** Shows or hides a global layer, another map ([key]: its id) or a layer of it (its [nearbyLayerId]) on this map only. */
+/** This map's own [layers]: each keeps whether it's shown, but for the default layer, which isn't stored. That's shown unless it was hidden. */
+fun MapFeatures.withOwnShown(layers: List<FeatureLayer>): List<FeatureLayer> =
+    layers.map { if (it.kind == LayerKind.DEFAULT) it.copy(visible = shownHere[it.id] != false) else it }
+
+/** Shows or hides a global layer, the default layer, another map ([key]: its id) or a layer of it (its [nearbyLayerId]) on this map only. */
 fun MapFeatures.withShown(key: String, shown: Boolean) = copy(shownHere = shownHere + (key to shown))
+
+/** Shows or hides layer [id] on this map only, never its features one by one. [global]: it's kept with all maps. */
+fun MapFeatures.withLayerShown(id: String, shown: Boolean, global: Boolean): MapFeatures =
+    if (global || id == FeatureLayer.DEFAULT_ID || nearbyMapOf(id) != null) withShown(id, shown) else withLayer(id) { it.copy(visible = shown) }
+
+/** With [feature], just added on this map, in the default layer, which is shown so it can be seen. Others there hidden one by one stay so. */
+fun MapFeatures.withAddedHere(feature: Feature): MapFeatures =
+    withDrawnHere(feature).let { if (it.shownHere[FeatureLayer.DEFAULT_ID] == false) it.withShown(FeatureLayer.DEFAULT_ID, true) else it }
 
 /** [MapFeatures.shownHere] from a map's file: [hiddenGlobal] is all that older versions wrote. */
 fun shownHere(hiddenGlobal: Collection<String>, shown: Map<String, Boolean>): Map<String, Boolean> = hiddenGlobal.associateWith { false } + shown
 
-/** What older versions read to hide global layers on a map. They skip any other map's id in it. */
+/** What older versions read to hide global layers on a map. They skip any other map's id in it, and the default layer's. */
 val MapFeatures.hiddenGlobal: List<String> get() = shownHere.filter { (id, shown) -> !shown && nearbyMapOf(id) == null }.keys.sorted()
 
 /** Whether [layer] is drawn on this map: shown, and if it's another map's, that map too. */
@@ -61,6 +73,9 @@ fun MapFeatures.shownOf(layers: List<FeatureLayer>, features: List<Feature>): Li
     val hidden = layers.filterNot(::shows).mapTo(HashSet()) { it.id }
     return if (hidden.isEmpty() && features.all { it.visible }) features else features.filter { it.visible && it.layerId !in hidden }
 }
+
+/** What to show when asked for these: those not hidden one by one, or all of them if they all are, so it's never nothing. */
+fun List<Feature>.visibleOrAll(): List<Feature> = filter { it.visible }.ifEmpty { this }
 
 /** The lines routes on this map can follow: hidden or not, unless the other map they're kept with is hidden here. */
 fun MapFeatures.trailsOf(layers: List<FeatureLayer>, features: List<Feature>): List<Feature> =

@@ -35,7 +35,11 @@ import org.geotrailmaps.data.shows
 import org.geotrailmaps.data.showsNearby
 import org.geotrailmaps.data.storedLayerId
 import org.geotrailmaps.data.trailsOf
+import org.geotrailmaps.data.visibleOrAll
+import org.geotrailmaps.data.withAddedHere
 import org.geotrailmaps.data.withGlobalShown
+import org.geotrailmaps.data.withLayerShown
+import org.geotrailmaps.data.withOwnShown
 import org.geotrailmaps.data.withShown
 import org.geotrailmaps.data.withNearbyShown
 import org.geotrailmaps.data.LatLonBox
@@ -278,7 +282,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         // Drawn features first.
         val g = local.withGlobalShown(globalHere.layers).sortedBy { !it.kind.drawn }
         val others = local.withNearbyShown(nearbyParts.flatMap { it.layers }.filter { storedLayerId(it.id) !in ids })
-        local.layers.filter { it.id !in ids } + g + others
+        local.withOwnShown(local.layers.filter { it.id !in ids }) + g + others
     }
     /** In [layers], drawn in this order: this map's own go over the rest. */
     val features: List<Feature> by derivedStateOf {
@@ -402,8 +406,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** Whether [f], on this map, can be kept with all maps: see [org.geotrailmaps.data.canShowOnAllMaps]. */
     fun canShowOnAllMaps(f: Feature) = canShowOnAllMaps(f, globalBox, entry.offMap)
 
-    /** Keeps [f], just drawn on this map, with it. */
-    fun addDrawn(f: Feature) { changeLocal { it.withDrawnHere(f) } }
+    /** Keeps [f], just drawn on this map, with it, and makes sure it shows. */
+    fun addDrawn(f: Feature) { changeLocal { it.withAddedHere(f) } }
 
     /**
      * An off-map area grows from its own features (see [growArea]), so before one far away goes to
@@ -435,7 +439,6 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         override val data get() = library.loadFeatures(map)
         override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeMap(map, notify, change)
     }
-    private val here = MapStore(entry.id)
     private val everywhere = object : FeatureStore {
         override val data get() = library.global.value
         override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeGlobal(notify, change)
@@ -443,20 +446,25 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** One move at a time, each to the end: a second waits for it. */
     private val featureMoves = Mutex()
 
-    /** Moves drawn feature [id], from whichever map it's kept with, to all maps, or from there to this one (see [moveFeature]). False if it didn't move. */
-    suspend fun setFeatureGlobal(id: String, toGlobal: Boolean): Boolean = withContext(NonCancellable) {
+    /**
+     * Moves drawn feature [id], from whichever map it's kept with, to all maps, or from there to [map]
+     * (see [moveFeature]). One that was drawn here still is, so the layer it goes to is shown, unless
+     * it's going [back] to where it was. False if it didn't move.
+     */
+    suspend fun keepFeatureWith(id: String, map: String?, back: Boolean): Boolean = withContext(NonCancellable) {
         featureMoves.withLock {
-            if (toGlobal == isGlobalFeature(id)) return@withLock true
+            if ((map == null) == isGlobalFeature(id)) return@withLock true
             val f = features.find { it.id == id } ?: return@withLock false
-            if (toGlobal) {
+            val shown = shownFeatures.any { it.id == id }
+            if (map == null) {
                 if (!canShowOnAllMaps(f) || !makeRoom(f)) return@withLock false
                 changedHere += id
                 if (!moveFeature(id, MapStore(nearbyMapOf(f.layerId) ?: entry.id), everywhere) { withDrawnGlobal(it, MapStyle.pointColor.toArgb()) }) return@withLock false
-                setLayerVisible(FeatureLayer.DEFAULT_GLOBAL_ID, true) // it may be hidden here
-            } else if (!moveFeature(id, everywhere, here) { withDrawnHere(it) }) {
+            } else if (!moveFeature(id, everywhere, MapStore(map)) { withDrawnHere(it) }) {
                 return@withLock false
             }
-            LiveChecks.featuresMoved(setOf(id), if (toGlobal) null else entry.id)
+            if (shown && !back) features.find { it.id == id }?.let { revealLayer(it.layerId) }
+            LiveChecks.featuresMoved(setOf(id), map)
             true
         }
     }
@@ -471,13 +479,10 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         changeLayer(id) { stored -> withLayer(stored) { it.copy(name = name) } }
     }
 
-    /** A global layer, or another map's, is shown or hidden on this map only. */
+    /** On this map only, wherever the layer is kept. */
     fun setLayerVisible(id: String, visible: Boolean) {
         if (layers.find { it.id == id }?.visible == visible) return
-        changeLocal { d ->
-            if (isGlobal(id) || nearbyMapOf(id) != null) d.withShown(id, visible)
-            else d.withLayer(id) { it.copy(visible = visible) }
-        }
+        changeLocal { it.withLayerShown(id, visible, isGlobal(id)) }
     }
 
     /** Whether [layer] is drawn here: it's shown, and so is the other map it's kept with, if it is. */
@@ -487,6 +492,15 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     fun revealLayer(id: String) {
         nearbyMapOf(id)?.takeIf { !showsNearby(it) }?.let { setNearbyShown(it, true) }
         setLayerVisible(id, true)
+    }
+
+    /**
+     * Draws layer [id] here and returns what of it shows. If all its features here were hidden one
+     * by one, they're shown again (everywhere, as that's kept with each), rather than nothing.
+     */
+    fun showLayer(id: String): List<Feature> {
+        revealLayer(id)
+        return features.filter { it.layerId == id }.visibleOrAll().also { setFeaturesVisible(it, true) }
     }
 
     fun setFeatureVisible(id: String, visible: Boolean) = updateFeature(id, { it.visible == visible }) { it.copy(visible = visible) }

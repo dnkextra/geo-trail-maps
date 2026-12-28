@@ -1,6 +1,10 @@
 package org.geotrailmaps.data
 
 import org.geotrailmaps.geo.LatLon
+import org.geotrailmaps.ui.map.DeleteQuestion
+import org.geotrailmaps.ui.map.deleteLayerQuestion
+import org.geotrailmaps.ui.map.deleteQuestion
+import org.geotrailmaps.ui.map.itemsText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,6 +119,79 @@ class NearbyMapsTest {
         }
         // Either side of the date line, the box is a narrow one.
         assertEquals(0.2, extentOf(listOf(point("a", -16.5, -179.9), point("b", -16.5, 179.9)))!!.let { it.east - it.west }, 1e-6)
+    }
+
+    /** This map with its own default layer and an imported one, each with features. */
+    private val own = MapFeatures(listOf(hike), listOf(point("a"), point("b").copy(visible = false), point("c", layer = "hike"))).withDefaultLayer()
+    private fun MapFeatures.ownShown() = withOwnShown(layers).let { shownOf(it, features) }.map { it.id }
+
+    @Test fun hidingMyFeaturesHidesThemOnThisMapOnly() {
+        assertEquals(listOf("a", "c"), own.ownShown()) // as it was before the layer itself could be hidden
+        val hidden = own.withLayerShown(FeatureLayer.DEFAULT_ID, shown = false, global = false)
+        assertEquals(listOf("c"), hidden.ownShown())
+        // No feature's own flag changed, so the map's neighbours show what they did.
+        assertEquals(own.features, hidden.features)
+        fun seenNextDoor(d: MapFeatures) = nearbyPart("m", d, ::near).let { part -> MapFeatures().let { it.shownOf(it.withNearbyShown(part.layers), part.features) } }
+        assertEquals(seenNextDoor(own), seenNextDoor(hidden))
+        // Nor does it hide another map's own on this one, though both are stored as the default layer.
+        val part = nearbyPart("b", other, ::near)
+        assertEquals(listOf("hut"), hidden.shownOf(hidden.withNearbyShown(part.layers), part.features).map { it.id })
+        // Shown again, the one hidden by itself stays so.
+        assertEquals(listOf("a", "c"), hidden.withLayerShown(FeatureLayer.DEFAULT_ID, shown = true, global = false).ownShown())
+    }
+
+    @Test fun eachKindOfLayerIsShownOrHiddenWhereThatIsKept() {
+        // This map's own imported layer keeps it itself, as in older versions.
+        val hike = own.withLayerShown("hike", shown = false, global = false)
+        assertFalse(hike.layers.single { it.id == "hike" }.visible)
+        assertEquals(emptyMap<String, Boolean>(), hike.shownHere)
+        assertEquals(mapOf("tracks" to false), own.withLayerShown("tracks", shown = false, global = true).shownHere)
+        assertEquals(mapOf("b/hike" to true), own.withLayerShown("b/hike", shown = true, global = false).shownHere)
+    }
+
+    @Test fun addingAFeatureShowsItEvenIfMyFeaturesWereHidden() {
+        val hidden = own.withLayerShown(FeatureLayer.DEFAULT_ID, shown = false, global = false)
+        val added = hidden.withAddedHere(point("new", layer = "elsewhere"))
+        assertEquals(listOf("a", "c", "new"), added.ownShown())
+        // Nothing to record when it's shown already.
+        assertEquals(emptyMap<String, Boolean>(), own.withAddedHere(point("new")).shownHere)
+    }
+
+    @Test fun myFeaturesHiddenSurvivesAnOlderVersion() {
+        val hidden = own.withLayerShown(FeatureLayer.DEFAULT_ID, shown = false, global = false)
+        assertEquals(hidden.shownHere, shownHere(hidden.hiddenGlobal, emptyMap()))
+    }
+
+    @Test fun askingForALayerNeverShowsNothing() {
+        val some = listOf(point("a"), point("b").copy(visible = false))
+        assertEquals(listOf("a"), some.visibleOrAll().map { it.id })
+        assertEquals(listOf("a", "b"), some.map { it.copy(visible = false) }.visibleOrAll().map { it.id })
+        assertEquals(emptyList<Feature>(), emptyList<Feature>().visibleOrAll())
+    }
+
+    @Test fun aGroupCountsWhatItsLayersAndFeaturesLetShow() {
+        val part = nearbyPart("b", other.withVisible(setOf("camp"), false), ::near)
+        fun MapFeatures.line(ticked: Boolean) = itemsText(ticked, shownOf(withNearbyShown(part.layers), part.features).size, part.features.size)
+        val here = MapFeatures()
+        assertEquals("1 of 3 shown", here.line(true))
+        val trails = here.withShown(nearbyLayerId("b", "trails"), true)
+        assertEquals("2 of 3 shown", trails.line(true))
+        assertEquals("0 of 3 shown", here.withShown(nearbyLayerId("b", "default"), false).line(true))
+        // Unticked, it's called hidden instead.
+        assertEquals("3 items", here.withShown("b", false).line(false))
+        assertEquals("1 item", itemsText(ticked = true, shown = 1, count = 1))
+    }
+
+    @Test fun deletingSaysWhatElseLosesIt() {
+        val f = point("Spring")
+        assertEquals(DeleteQuestion("Delete \"Spring\"?"), deleteQuestion(f, recording = false))
+        assertEquals(DeleteQuestion("Delete \"Spring\"?", "It's kept with \"Old\", and will be gone from there too."), deleteQuestion(f, recording = false, otherMap = "Old"))
+        assertEquals(DeleteQuestion("Delete \"Hike\" and its 1 item?", "This can't be undone."), deleteLayerQuestion(hike, 1))
+        assertEquals(
+            DeleteQuestion("Delete \"Hike\" and its 12 items?", "It's kept with \"Old\", and will be gone from there too. This can't be undone."),
+            deleteLayerQuestion(hike, 12, otherMap = "Old"),
+        )
+        assertEquals("Delete \"Hike\" and its 12 items from every map?", deleteLayerQuestion(hike.copy(global = true), 12).title)
     }
 
     @Test fun globalLayersStartAsStoredAndEachMapCanChoose() {

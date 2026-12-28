@@ -7,8 +7,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.state.ToggleableState
-import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -212,7 +210,7 @@ class TrackSheet(
     val maps: List<TrackMap>,
     /** Opens it on one of [maps] (zoomed to it). */
     val onOpenMap: (TrackMap) -> Unit,
-    /** Shown on but its layer is hidden on the map this was opened from: it isn't drawn there. */
+    /** Its layer, or everything from the map it's kept with, is hidden on the map this was opened from: it isn't drawn there. */
     val layerHiddenHere: Boolean,
 )
 
@@ -330,21 +328,33 @@ private fun TrackMapsList(maps: List<TrackMap>, onOpen: (TrackMap) -> Unit) {
     }
 }
 
+/** What's asked before something is deleted. */
+data class DeleteQuestion(val title: String, val text: String? = null)
+
 /** Asked before deleting [f]; deleting the track being recorded ([recording]) stops it. [otherMap]: the name of the map it's kept with, if that's not the open one. */
 fun deleteQuestion(f: Feature, recording: Boolean, otherMap: String? = null) = when {
-    recording -> "Delete \"${f.name}\" and stop recording it?"
-    otherMap != null -> "Delete \"${f.name}\" from \"$otherMap\"?"
-    f.layerId == FeatureLayer.DEFAULT_GLOBAL_ID -> "Delete \"${f.name}\" from all maps?"
-    else -> "Delete \"${f.name}\"?"
+    recording -> DeleteQuestion("Delete \"${f.name}\" and stop recording it?")
+    f.layerId == FeatureLayer.DEFAULT_GLOBAL_ID -> DeleteQuestion("Delete \"${f.name}\" from all maps?")
+    else -> DeleteQuestion("Delete \"${f.name}\"?", otherMap?.let(::goneFrom))
 }
+
+/** Asked before deleting [layer] and the [count] features in it. [otherMap]: as for a feature. */
+fun deleteLayerQuestion(layer: FeatureLayer, count: Int, otherMap: String? = null) = DeleteQuestion(
+    "Delete \"${layer.name}\" and its ${countText(count)}" + if (layer.global) " from every map?" else "?",
+    listOfNotNull(otherMap?.let(::goneFrom), "This can't be undone.").joinToString(" "),
+)
+
+private fun goneFrom(map: String) = "It's kept with \"$map\", and will be gone from there too."
 
 /** What a drawn feature is kept with, to see and change in its sheet: its map, or all maps. */
 class KeepWith(
-    /** Its map; for one on all maps, the open one, as it would come to that. */
+    /** Its map; for one on all maps, the one it would go to. */
     val map: String,
     val allMaps: Boolean,
     /** False if it's too far from this map: see [org.geotrailmaps.data.canShowOnAllMaps]. */
     val canBeOnAllMaps: Boolean,
+    /** [map] again, if that's not the open one: said in full, as two versions of a map can be cut to the same text in the button. */
+    val otherMap: String? = null,
     /** Gets whether it's all maps. */
     val onChange: (Boolean) -> Unit,
 )
@@ -353,6 +363,13 @@ class KeepWith(
 @Composable
 internal fun KeepWithRow(choice: KeepWith) {
     Column {
+        choice.otherMap?.let {
+            Text(
+                if (choice.allMaps) "Was kept with \"$it\"" else "From \"$it\"",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
         Text("Keep with", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             val options = listOf(false to choice.map, true to "All maps")
@@ -550,7 +567,7 @@ fun FeatureEditSheet(
                     Column(Modifier.weight(1f)) {
                         Text("Shown on maps")
                         val note = when {
-                            feature.visible && track.layerHiddenHere -> "Its layer is hidden on this map, so it isn't drawn here."
+                            feature.visible && track.layerHiddenHere -> "It's hidden on this map, so it isn't drawn here."
                             track.recording != null && !feature.visible -> "It keeps recording while it's hidden."
                             else -> null
                         }
@@ -614,8 +631,9 @@ fun FeatureEditSheet(
         }
     }
     if (confirmingDelete) {
+        val question = deleteQuestion(feature, recording = track?.recording != null, otherMap)
         ConfirmDeleteDialog(
-            title = deleteQuestion(feature, recording = track?.recording != null, otherMap),
+            question.title, question.text,
             onDelete = { confirmingDelete = false; onDelete(); onDismiss() },
             onDismiss = { confirmingDelete = false },
         )
@@ -648,7 +666,7 @@ class FeatureListActions(
     val onSeeThrough: (Float) -> Unit,
     val onSeeThroughDone: () -> Unit,
     val onFeatureVisible: (Feature, Boolean) -> Unit,
-    /** Shows or hides all of these at once: a layer's features with one icon, or all of this map's own drawn ones. */
+    /** Shows or hides all of these at once, on every map: a layer's features with one icon. */
     val onFeaturesVisible: (List<Feature>, Boolean) -> Unit,
 )
 
@@ -662,6 +680,8 @@ class FeatureListActions(
 fun FeatureListSheet(
     features: List<Feature>,
     layers: List<FeatureLayer>,
+    /** Which of [features] are drawn. */
+    shownIds: Set<String>,
     basemap: BasemapSource?,
     /** Every background map that can be chosen. */
     basemaps: List<BasemapSource>,
@@ -690,7 +710,7 @@ fun FeatureListSheet(
 ) {
     var renaming by remember { mutableStateOf<FeatureLayer?>(null) }
     var choosingTrails by remember { mutableStateOf<FeatureLayer?>(null) }
-    var deleting by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var deleting by remember { mutableStateOf<Pair<DeleteQuestion, () -> Unit>?>(null) }
     var choosingBasemap by remember { mutableStateOf(false) }
     // The default layer is shown first, with no menu.
     val mine = features.filter { it.layerId == FeatureLayer.DEFAULT_ID }.sortedByDescending { it.createdAt }
@@ -850,9 +870,11 @@ fun FeatureListSheet(
             )
         }
 
-        /** [layer] and what's in it; [mapShown] is false if it's another map's, hidden here as a whole. */
-        fun LazyListScope.layerItems(layer: FeatureLayer, mapShown: Boolean = true) {
+        /** [layer] and what's in it. [from]: the other map it's kept with; [mapShown] is false if that's hidden here as a whole. */
+        fun LazyListScope.layerItems(layer: FeatureLayer, from: MapEntry? = null, mapShown: Boolean = true) {
             val shown = layer.visible && mapShown
+            // Read out with its map, as several have a "My features".
+            val spoken = if (from == null) layer.name else "${layer.name} from ${from.name}"
             // Another map's are one step in from that map.
             val indent = if (layer.map == null) 0.dp else 16.dp
             // Like this map's own, another map's drawn features have no menu.
@@ -878,7 +900,7 @@ fun FeatureListSheet(
                     },
                     supportingContent = {
                         Row(Modifier.alpha(if (shown) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
-                            Text((if (layer.visible) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + countText(items.size))
+                            Text((if (layer.visible) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + itemsText(layer.visible, items.count { it.id in shownIds }, items.size))
                             Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
                         }
                     },
@@ -886,22 +908,23 @@ fun FeatureListSheet(
                         Checkbox(
                             checked = layer.visible,
                             onCheckedChange = { actions.onLayerVisible(layer, it) },
-                            colors = Color(layer.color).let { c ->
+                            // A default layer has no colour of its own.
+                            colors = if (layer.kind == LayerKind.DEFAULT) CheckboxDefaults.colors() else Color(layer.color).let { c ->
                                 CheckboxDefaults.colors(
                                     checkedColor = c,
                                     uncheckedColor = c,
                                     checkmarkColor = contentColorOn(c),
                                 )
                             },
-                            modifier = Modifier.semantics { contentDescription = "Show ${layer.name}" },
+                            modifier = Modifier.semantics { contentDescription = "Show $spoken" },
                         )
                     },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (icons.isNotEmpty() && !iconRow) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
+                            if (icons.isNotEmpty() && !iconRow) Toggles(spoken, items, icons, inline) { expanded[layer.id] = true }
                             if (lineFolders.isNotEmpty()) {
                                 SmallIconButton(
-                                    Icons.Filled.Hiking, "Trail distance with ${layer.name}",
+                                    Icons.Filled.Hiking, "Trail distance with $spoken",
                                     tint = if (layer.trails) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     state = if (layer.trails) "On" else "Off",
                                 ) {
@@ -909,16 +932,16 @@ fun FeatureListSheet(
                                     if (lineFolders.keys == setOf("")) actions.onLayerTrails(layer, !layer.trails, null) else choosingTrails = layer
                                 }
                             }
-                            SmallIconButton(Icons.Filled.CenterFocusStrong, "Show ${layer.name} on map") { actions.onShowLayer(layer) }
+                            SmallIconButton(Icons.Filled.CenterFocusStrong, "Show $spoken on map") { actions.onShowLayer(layer) }
                             // The rest in a menu, so the name keeps its room on narrow screens.
                             if (hasMenu) Box {
                                 var menu by remember { mutableStateOf(false) }
-                                SmallIconButton(Icons.Filled.MoreVert, "More for ${layer.name}") { menu = true }
+                                SmallIconButton(Icons.Filled.MoreVert, "More for $spoken") { menu = true }
                                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                                     // Only imported files: recorded tracks always stay on all maps (new recordings
                                     // are saved there), trail layers stay with their map, and drawn features each have their own choice.
                                     if (layer.kind == LayerKind.IMPORTED) DropdownMenuItem(
-                                        text = { Text("Show on all maps") },
+                                        text = { Text("Keep with all maps") },
                                         leadingIcon = { Icon(Icons.Filled.Public, null) },
                                         trailingIcon = { if (layer.global) Icon(Icons.Filled.Check, null) },
                                         modifier = Modifier.semantics { stateDescription = if (layer.global) "On" else "Off" },
@@ -934,8 +957,7 @@ fun FeatureListSheet(
                                         leadingIcon = { Icon(Icons.Filled.Delete, null) },
                                         onClick = {
                                             menu = false
-                                            val from = if (layer.global) " from every map" else nearbyMaps.find { it.id == layer.map }?.let { " from \"${it.name}\"" }.orEmpty()
-                                            deleting = "Delete \"${layer.name}\" and its ${countText(layerSize(layer))}$from? This can't be undone." to { actions.onDeleteLayer(layer) }
+                                            deleting = deleteLayerQuestion(layer, layerSize(layer), from?.name) to { actions.onDeleteLayer(layer) }
                                         },
                                     )
                                 }
@@ -949,7 +971,7 @@ fun FeatureListSheet(
                         .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
                 )
             }
-            if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(layer.name, items, icons, indent) }
+            if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(spoken, items, icons, indent) }
             if (hinting && hintFor == layer.id) item(key = "hint-${layer.id}") { Hint() }
             if (open) items(items, key = { it.id }) { FeatureRow(it, layerVisible = shown, indent = indent) }
         }
@@ -977,39 +999,34 @@ fun FeatureListSheet(
             }
             val mineOpen = expanded["mine"] != false
             val mineIcons = PointIcons.usage(mine)
+            val mineLayer = layers.find { it.kind == LayerKind.DEFAULT } ?: FeatureLayer.default()
+            val mineAlpha = if (mineLayer.visible || mine.isEmpty()) 1f else 0.6f
             // While there are no drawn features here at all, one line says how to add some.
-            val mineName = if (mine.isEmpty()) "My features" else FeatureLayer.default().name
+            val mineName = if (mine.isEmpty()) "My features" else mineLayer.name
             val (mineInline, mineRow) = toggleLayout(mineName, mineIcons, buttons = 0, open = mineOpen)
             if (mine.isNotEmpty() || layers.none { it.kind == LayerKind.DEFAULT_GLOBAL }) item(key = "mine") {
                 ListItem(
-                    headlineContent = { Text(mineName, style = MaterialTheme.typography.titleSmall) },
+                    headlineContent = { Text(mineName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.alpha(mineAlpha)) },
                     supportingContent = {
                         if (mine.isEmpty()) {
                             Text("Add points, lines and areas with the + button")
                         } else {
                             // The open/closed arrow beside the count, as for the imported layers.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(countText(mine.size))
+                            Row(Modifier.alpha(mineAlpha), verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (mineLayer.visible) "" else "Hidden · ") + itemsText(mineLayer.visible, mine.count { it.id in shownIds }, mine.size))
                                 Icon(if (mineOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
                             }
                         }
                     },
-                    // A checkbox like every layer's, so all their names line up. It shows or hides all of
-                    // them (there's no layer to hide); in between when only some are shown.
                     leadingContent = {
                         if (mine.isEmpty()) {
                             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Filled.Layers, null, tint = MaterialTheme.colorScheme.primary)
                             }
                         } else {
-                            val shown = mine.count { it.visible }
-                            TriStateCheckbox(
-                                state = when (shown) {
-                                    mine.size -> ToggleableState.On
-                                    0 -> ToggleableState.Off
-                                    else -> ToggleableState.Indeterminate
-                                },
-                                onClick = { actions.onFeaturesVisible(mine, shown < mine.size) },
+                            Checkbox(
+                                checked = mineLayer.visible,
+                                onCheckedChange = { actions.onLayerVisible(mineLayer, it) },
                                 modifier = Modifier.semantics { contentDescription = "Show $mineName" },
                             )
                         }
@@ -1023,11 +1040,11 @@ fun FeatureListSheet(
             }
             if (mineRow) item(key = "mine-icons") { TogglesRow(mineName, mine, mineIcons) }
             if (hinting && hintFor == "mine") item(key = "mine-hint") { Hint() }
-            if (mineOpen) items(mine, key = { it.id }) { FeatureRow(it) }
+            if (mineOpen) items(mine, key = { it.id }) { FeatureRow(it, layerVisible = mineLayer.visible) }
             for (layer in layers.filter { it.kind != LayerKind.DEFAULT && it.map == null }) layerItems(layer)
             for (map in nearbyMaps) {
                 val theirs = layers.filter { it.map == map.id }
-                val count = theirs.sumOf { byLayer[it.id].orEmpty().size }
+                val all = theirs.flatMap { byLayer[it.id].orEmpty() }
                 val key = "from-${map.id}"
                 val open = expanded[key] == true
                 val shown = nearbyShown(map)
@@ -1039,8 +1056,8 @@ fun FeatureListSheet(
                         supportingContent = {
                             Row(Modifier.alpha(if (shown) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
                                 // Unlike a hidden layer's, its trails aren't used either.
-                                val hidden = if (shown) "" else if (Trails.features(theirs, theirs.flatMap { byLayer[it.id].orEmpty() }).isEmpty()) "Hidden · " else "Hidden, trails not used · "
-                                Text(hidden + (if (map.archived) "Archived · " else "") + countText(count))
+                                val hidden = if (shown) "" else if (Trails.features(theirs, all).isEmpty()) "Hidden · " else "Hidden, trails not used · "
+                                Text(hidden + (if (map.archived) "Archived · " else "") + itemsText(shown, all.count { it.id in shownIds }, all.size))
                                 Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
                             }
                         },
@@ -1057,7 +1074,7 @@ fun FeatureListSheet(
                             .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
                     )
                 }
-                if (open) theirs.forEach { layerItems(it, mapShown = shown) }
+                if (open) theirs.forEach { layerItems(it, from = map, mapShown = shown) }
             }
         }
         }
@@ -1209,7 +1226,7 @@ fun FeatureListSheet(
     }
 
     deleting?.let { (question, apply) ->
-        ConfirmDeleteDialog(title = question, onDelete = { apply(); deleting = null }, onDismiss = { deleting = null })
+        ConfirmDeleteDialog(question.title, question.text, onDelete = { apply(); deleting = null }, onDismiss = { deleting = null })
     }
 }
 
@@ -1217,6 +1234,9 @@ fun FeatureListSheet(
 private fun contentColorOn(c: Color) = if (c.luminance() > 0.5f) Color.Black else Color.White
 
 internal fun countText(n: Int) = if (n == 1) "1 item" else "$n items"
+
+/** How many are in a layer or a map's group, and how many of them are drawn if it's [ticked] and yet not all are. */
+internal fun itemsText(ticked: Boolean, shown: Int, count: Int) = if (!ticked || shown == count) countText(count) else "$shown of $count shown"
 
 /** Compact icon button so a row of actions leaves room for the name. */
 @Composable

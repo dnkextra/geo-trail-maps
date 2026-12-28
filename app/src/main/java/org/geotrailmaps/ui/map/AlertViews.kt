@@ -351,7 +351,8 @@ fun AlertBatteryDialog(units: Units, choosing: Boolean, onDismiss: () -> Unit, b
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertsScreen(
-    /** This map's own Alerts. */
+    /** This map's name, and whether its own Alerts are on. */
+    map: String,
     mapOn: Boolean,
     /** When all Alerts work, in Settings. */
     alertsWhen: AlertsWhen,
@@ -384,14 +385,7 @@ fun AlertsScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            item {
-                ListItem(
-                    headlineContent = { Text("This map's alerts") },
-                    supportingContent = { Text("Turns them all off without changing each one's own switch.") },
-                    trailingContent = { Switch(checked = mapOn, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(mapOn, role = Role.Switch) { onTurnMap(null, it) },
-                )
-            }
+            item { MapAlertsSwitch(map, mapOn) { onTurnMap(null, it) } }
             item {
                 ListItem(
                     headlineContent = { Text("Alert settings for all maps") },
@@ -404,14 +398,9 @@ fun AlertsScreen(
                 )
             }
             section("This map", here, "No alerts on features kept with this map. To add one, tap a feature on the map.", units, onTurnAlert, onEdit)
-            section("Everywhere", everywhere, "Alerts on features kept with all maps work everywhere. This map's switch doesn't change them.", units, onTurnAlert, onEdit)
+            section("Everywhere", everywhere, "Alerts on features kept with all maps work everywhere. No map's switch changes them.", units, onTurnAlert, onEdit)
             for (m in nearby) section("From ${m.map.name}", m.alerts, "", units, onTurnAlert, onEdit) {
-                ListItem(
-                    headlineContent = { Text("Alerts kept with ${m.map.name}") },
-                    supportingContent = { Text("Turns them off whichever map is open.") },
-                    trailingContent = { Switch(checked = m.on, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(m.on, role = Role.Switch) { onTurnMap(m.map.id, it) },
-                )
+                MapAlertsSwitch(m.map.name, m.on) { onTurnMap(m.map.id, it) }
             }
             item {
                 HorizontalDivider(Modifier.padding(top = 12.dp))
@@ -477,7 +466,9 @@ fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Setting
             }
             if (everywhere.isNotEmpty()) section("Everywhere", everywhere, "", units, turn, onEdit = { editing = it })
             for ((m, list) in byMap) {
-                section(if (m.id in offMaps) "${m.name} (its alerts are off)" else m.name, list, "", units, turn, onEdit = { editing = it })
+                section(m.name, list, "", units, turn, onEdit = { editing = it }) {
+                    MapAlertsSwitch(m.name, m.id !in offMaps) { LiveChecks.setMapAlertsOn(m.id, it) }
+                }
             }
             if (everywhere.isEmpty() && byMap.isEmpty() && unplaced == 0) item { Hint("No alerts yet. To add one, open a map and tap a feature.") }
             if (unplaced > 0) item { Hint("${if (unplaced == 1) "1 alert" else "$unplaced alerts"} saved before alerts knew their map: open its map to list it here.") }
@@ -495,6 +486,15 @@ fun eventAge(e: RecentEvent): String =
 @Composable
 private fun eventTime(e: RecentEvent): String =
     DateUtils.getRelativeDateTimeString(LocalContext.current, e.time, DateUtils.MINUTE_IN_MILLIS, DateUtils.WEEK_IN_MILLIS, 0).toString()
+
+/** Turns the Alerts on features kept with [map] on or off together: the same wherever it's offered. */
+@Composable
+private fun MapAlertsSwitch(map: String, on: Boolean, onTurn: (Boolean) -> Unit) = ListItem(
+    headlineContent = { Text("Alerts kept with $map") },
+    supportingContent = { Text("Turns them all on or off, whichever map is open. Each one's own switch stays as it is.") },
+    trailingContent = { Switch(checked = on, onCheckedChange = null) },
+    modifier = Modifier.toggleable(on, role = Role.Switch, onValueChange = onTurn),
+)
 
 private fun LazyListScope.section(
     title: String,

@@ -169,8 +169,9 @@ data class FeatureLayer(
 
 /**
  * Everything drawn on one map, or the global layers (see [MapLibrary.global]).
- * [shownHere]: on a map, what isn't its own but was chosen to be shown (true) or hidden there: global
- * layers by id, everything from another map by that map's id, and one layer of it by [nearbyLayerId].
+ * [shownHere]: on a map, what was chosen to be shown (true) or hidden there and doesn't keep that itself:
+ * global layers and its own default layer by id, everything from another map by that map's id, and one
+ * layer of it by [nearbyLayerId].
  */
 data class MapFeatures(
     val layers: List<FeatureLayer> = emptyList(),

@@ -325,8 +325,8 @@ fun MapListScreen(
     }
 }
 
-/** What's asked before a map is deleted. [canKeep]: its features can be kept without its file. */
-data class DeleteMapQuestion(val text: String, val canKeep: Boolean)
+/** What's asked before a map is deleted. [canKeep]: its features can be kept without its file, just the [one] of them or more. */
+data class DeleteMapQuestion(val text: String, val canKeep: Boolean, val one: Boolean = false)
 
 /** [features]: how many are kept with [map]; null if that isn't known. */
 fun deleteMapQuestion(map: MapEntry, features: Int?): DeleteMapQuestion {
@@ -339,8 +339,14 @@ fun deleteMapQuestion(map: MapEntry, features: Int?): DeleteMapQuestion {
     return when {
         features == 0 -> DeleteMapQuestion("$name will be removed from this device.", canKeep = false)
         // An off-map area, or a map whose file was already deleted, is nothing but its features.
-        map.offMap || map.fileRemoved -> DeleteMapQuestion("$name and $what will be removed from this device.", canKeep = false)
-        else -> DeleteMapQuestion("Keep $what? $name then stays in My Maps, without its map file.", canKeep = true)
+        map.offMap || map.fileRemoved -> DeleteMapQuestion("$name will be removed from this device, and $what will be gone from every map.", canKeep = false)
+        else -> {
+            val them = if (features == 1) "it" else "them"
+            DeleteMapQuestion(
+                "I${what.drop(1)} will be gone from every map unless you keep $them. If you keep $them, $name stays in My Maps without its map file.",
+                canKeep = true, one = features == 1,
+            )
+        }
     }
 }
 
@@ -348,6 +354,7 @@ fun deleteMapQuestion(map: MapEntry, features: Int?): DeleteMapQuestion {
 @Composable
 private fun DeleteMapDialog(question: DeleteMapQuestion, onDelete: (keepFeatures: Boolean) -> Unit, onDismiss: () -> Unit) {
     if (!question.canKeep) return ConfirmDeleteDialog("Delete map?", question.text, onDelete = { onDelete(false) }, onDismiss = onDismiss)
+    val what = if (question.one) "feature" else "features"
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete map?") },
@@ -356,8 +363,8 @@ private fun DeleteMapDialog(question: DeleteMapQuestion, onDelete: (keepFeatures
         confirmButton = {
             FlowRow(horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
-                TextButton(onClick = { onDelete(false) }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete them too") }
-                TextButton(onClick = { onDelete(true) }) { Text("Keep its features") }
+                TextButton(onClick = { onDelete(false) }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete $what too") }
+                TextButton(onClick = { onDelete(true) }) { Text("Keep $what") }
             }
         },
     )
