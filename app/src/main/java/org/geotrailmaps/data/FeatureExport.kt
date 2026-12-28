@@ -98,7 +98,7 @@ object FeatureExport {
      */
     private fun appData(f: Feature): List<Pair<String, String>> = listOfNotNull(
         "id" to f.id,
-        "layerId" to f.layerId,
+        "layerId" to storedLayerId(f.layerId),
         "createdAt" to isoTime(f.createdAt),
         f.icon?.let { "icon" to it },
         f.group?.let { "group" to it },

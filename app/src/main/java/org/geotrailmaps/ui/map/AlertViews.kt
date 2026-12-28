@@ -84,23 +84,26 @@ import kotlin.math.roundToInt
 /** A Feature with its Alert; [everywhere] if it's in a global layer, so it doesn't depend on the map. */
 data class FeatureAlert(val feature: Feature, val alert: Alert, val everywhere: Boolean)
 
-/** In a Feature's sheet: opens the Alert editor. */
+/** Another map's Alerts near the open one, [on] or off together. */
+class MapAlerts(val map: MapEntry, val on: Boolean, val alerts: List<FeatureAlert>)
+
+/** In a Feature's sheet: opens the Alert editor. [offFor]: the name of the map it's kept with, if that map's Alerts are off. */
 @Composable
-fun AlertRow(alert: Alert?, alertsWhen: AlertsWhen, mapAlertsOn: Boolean, onClick: () -> Unit) {
+fun AlertRow(alert: Alert?, alertsWhen: AlertsWhen, offFor: String?, onClick: () -> Unit) {
     val alertsOn = alertsWhen != AlertsWhen.OFF
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Icons.Filled.Notifications, null, tint = if (alert?.on == true && alertsOn && mapAlertsOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Filled.Notifications, null, tint = if (alert?.on == true && alertsOn && offFor == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             when {
                 alert == null -> "Add alert"
                 alert.canFire(System.currentTimeMillis()) ->
                     "Alert: ${alert.kind.summary.lowercase()} · ${repeatText(alert)}" + when {
                         !alertsOn -> " (all alerts are off)"
-                        !mapAlertsOn -> " (this map's alerts are off)"
+                        offFor != null -> " (alerts are off for \"$offFor\")"
                         alertsWhen == AlertsWhen.WHILE_ACTIVE -> " (only while recording or navigating)"
                         else -> ""
                     }
@@ -128,7 +131,8 @@ private fun AlertEditor(
     feature: Feature,
     /** Null to add one. */
     alert: Alert?,
-    everywhere: Boolean,
+    /** The map it's kept with; null for all maps. */
+    map: MapEntry?,
     units: Units,
     onSave: (Alert) -> Unit,
     onRemove: () -> Unit,
@@ -157,7 +161,7 @@ private fun AlertEditor(
             Column {
                 Text("Alert for ${feature.name}", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    if (everywhere) "Works everywhere" else "Works whichever map is open, unless this map's alerts are off",
+                    if (map == null) "Works everywhere" else "Works whichever map is open, unless alerts are off for \"${map.name}\"",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -219,29 +223,30 @@ private fun AlertEditor(
 
 /**
  * The Alert editor for [feature] (null when closed), then whether to turn Alerts on if they're
- * off, for all maps or for [mapId], the map it's kept with (null if it's in a global layer).
+ * off, for all maps or for [map], the one it's kept with (null if it's in a global layer).
  */
 @Composable
-fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls: RecordingControls, onClose: () -> Unit) {
+fun AlertEditing(feature: Feature?, map: MapEntry?, settings: Settings, controls: RecordingControls, onClose: () -> Unit) {
     val alerts by LiveChecks.alerts.collectAsState()
     val units by settings.units.collectAsState()
-    /** Asking whether to turn Alerts on, after one was saved: for this map's id, or "" for a global layer's. */
-    var askingFor by remember { mutableStateOf<String?>(null) }
-    var saved by remember { mutableStateOf("") }
+    /** Asking whether to turn Alerts on, after one was saved. */
+    var asking by remember { mutableStateOf(false) }
+    /** The map the one just saved is kept with; null for a global layer's. */
+    var saved by remember { mutableStateOf<MapEntry?>(null) }
     var explaining by remember { mutableStateOf(false) }
     // A choice waiting for precise location counts as made: it's set once that's allowed.
     fun allOff() = settings.alertsWhen.value == AlertsWhen.OFF && controls.pendingAlertsWhen == null
     fun askIfOff() {
-        if (allOff() || saved in settings.alertsOffMaps.value) askingFor = saved
+        if (allOff() || saved?.id in settings.alertsOffMaps.value) asking = true
     }
     if (feature != null) key(feature.id) {
         AlertEditor(
-            feature, alerts[feature.id], everywhere = mapId == null, units,
+            feature, alerts[feature.id], map, units,
             onSave = {
-                LiveChecks.setAlert(feature.id, it.copy(map = mapId))
+                LiveChecks.setAlert(feature.id, it.copy(map = map?.id))
                 // The first one that could keep using GPS for as long as it's on.
                 explaining = it.until == null && settings.alertsWhen.value != AlertsWhen.WHILE_ACTIVE && !settings.alertBatteryShown
-                saved = mapId.orEmpty()
+                saved = map
                 if (!explaining) askIfOff()
                 onClose()
             },
@@ -263,21 +268,21 @@ fun AlertEditing(feature: Feature?, mapId: String?, settings: Settings, controls
             TextButton(onClick = { choose(AlertsWhen.WHILE_ACTIVE) }) { Text("While recording or navigating") }
         }
     }
-    askingFor?.let { id ->
+    if (asking) {
         val allOff = allOff()
-        val mapOff = id in settings.alertsOffMaps.value
+        val offMap = saved?.takeIf { it.id in settings.alertsOffMaps.value }
         fun turnOn(whenOn: AlertsWhen?) {
-            askingFor = null
-            if (mapOff) LiveChecks.setMapAlertsOn(id, true)
+            asking = false
+            if (offMap != null) LiveChecks.setMapAlertsOn(offMap.id, true)
             if (whenOn != null) controls.setAlertsWhen(whenOn)
         }
         TurnAlertsOnDialog(
             text = when {
-                allOff && mapOff -> "The alert is saved, but alerts are off in Settings and for this map. This turns both on. Always on, the app checks your location in the background whenever an alert could go off."
+                allOff && offMap != null -> "The alert is saved, but alerts are off in Settings and for \"${offMap.name}\". This turns both on. Always on, the app checks your location in the background whenever an alert could go off."
                 allOff -> "The alert is saved, but alerts are off. Always on, the app checks your location in the background whenever an alert could go off."
-                else -> "The alert is saved, but this map's alerts are off."
+                else -> "The alert is saved, but alerts are off for \"${offMap?.name}\"."
             },
-            onDismiss = { askingFor = null },
+            onDismiss = { asking = false },
         ) {
             if (allOff) {
                 TextButton(onClick = { turnOn(AlertsWhen.WHILE_ACTIVE) }) { Text("While recording or navigating") }
@@ -342,7 +347,7 @@ fun AlertBatteryDialog(units: Units, choosing: Boolean, onDismiss: () -> Unit, b
     )
 }
 
-/** Over the map: a switch for this map's Alerts, those that can fire from here, and recent events. Settings that apply everywhere are only linked to. */
+/** Over the map: a switch for this map's Alerts, those that can fire from here, with a switch for each map near it that has any, and recent events. Settings that apply everywhere are only linked to. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertsScreen(
@@ -350,11 +355,17 @@ fun AlertsScreen(
     mapOn: Boolean,
     /** When all Alerts work, in Settings. */
     alertsWhen: AlertsWhen,
-    alerts: List<FeatureAlert>,
+    /** Kept with this map. */
+    here: List<FeatureAlert>,
+    /** Kept with all maps. */
+    everywhere: List<FeatureAlert>,
+    /** Kept with other maps, near this one. */
+    nearby: List<MapAlerts>,
     /** Without the Live Route's, which are in its details. */
     recent: List<RecentEvent>,
     units: Units,
-    onTurnMap: (Boolean) -> Unit,
+    /** Turns a map's Alerts on or off, by its id; null for this one. */
+    onTurnMap: (String?, Boolean) -> Unit,
     onSettings: () -> Unit,
     onTurnAlert: (FeatureAlert, Boolean) -> Unit,
     onEdit: (FeatureAlert) -> Unit,
@@ -378,7 +389,7 @@ fun AlertsScreen(
                     headlineContent = { Text("This map's alerts") },
                     supportingContent = { Text("Turns them all off without changing each one's own switch.") },
                     trailingContent = { Switch(checked = mapOn, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(mapOn, role = Role.Switch, onValueChange = onTurnMap),
+                    modifier = Modifier.toggleable(mapOn, role = Role.Switch) { onTurnMap(null, it) },
                 )
             }
             item {
@@ -392,8 +403,16 @@ fun AlertsScreen(
                     modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
                 )
             }
-            section("This map", alerts.filter { !it.everywhere }, "No alerts on features kept with this map. To add one, tap a feature on the map.", units, onTurnAlert, onEdit)
-            section("Everywhere", alerts.filter { it.everywhere }, "Alerts on features shown on all maps work everywhere. The switch above doesn't change them.", units, onTurnAlert, onEdit)
+            section("This map", here, "No alerts on features kept with this map. To add one, tap a feature on the map.", units, onTurnAlert, onEdit)
+            section("Everywhere", everywhere, "Alerts on features kept with all maps work everywhere. This map's switch doesn't change them.", units, onTurnAlert, onEdit)
+            for (m in nearby) section("From ${m.map.name}", m.alerts, "", units, onTurnAlert, onEdit) {
+                ListItem(
+                    headlineContent = { Text("Alerts kept with ${m.map.name}") },
+                    supportingContent = { Text("Turns them off whichever map is open.") },
+                    trailingContent = { Switch(checked = m.on, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(m.on, role = Role.Switch) { onTurnMap(m.map.id, it) },
+                )
+            }
             item {
                 HorizontalDivider(Modifier.padding(top = 12.dp))
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -456,9 +475,9 @@ fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Setting
                 // One whose time is up needs a new time first.
                 if (on && a.alert.expired(System.currentTimeMillis())) editing = a else LiveChecks.setAlert(a.feature.id, a.alert.copy(on = on))
             }
-            if (everywhere.isNotEmpty()) section("Everywhere", everywhere, "", units, turn) { editing = it }
+            if (everywhere.isNotEmpty()) section("Everywhere", everywhere, "", units, turn, onEdit = { editing = it })
             for ((m, list) in byMap) {
-                section(if (m.id in offMaps) "${m.name} (this map's alerts are off)" else m.name, list, "", units, turn) { editing = it }
+                section(if (m.id in offMaps) "${m.name} (its alerts are off)" else m.name, list, "", units, turn, onEdit = { editing = it })
             }
             if (everywhere.isEmpty() && byMap.isEmpty() && unplaced == 0) item { Hint("No alerts yet. To add one, open a map and tap a feature.") }
             if (unplaced > 0) item { Hint("${if (unplaced == 1) "1 alert" else "$unplaced alerts"} saved before alerts knew their map: open its map to list it here.") }
@@ -466,7 +485,7 @@ fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Setting
     }
     // Always there, as asking to turn Alerts on comes after the editor closes.
     val a = editing
-    AlertEditing(a?.feature, a?.let { if (it.everywhere) null else it.alert.map }, settings, controls) { editing = null }
+    AlertEditing(a?.feature, a?.takeIf { !it.everywhere }?.let { e -> maps.find { it.id == e.alert.map } }, settings, controls) { editing = null }
 }
 
 /** Short, such as "5 min. ago". */
@@ -484,8 +503,11 @@ private fun LazyListScope.section(
     units: Units,
     onTurn: (FeatureAlert, Boolean) -> Unit,
     onEdit: (FeatureAlert) -> Unit,
+    /** A row above them. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     item { Title(title, Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)) }
+    if (header != null) item { header() }
     if (alerts.isEmpty()) item { Hint(empty) }
     items(alerts, key = { it.feature.id }) { a ->
         ListItem(

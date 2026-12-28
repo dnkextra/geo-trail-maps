@@ -43,6 +43,8 @@ import org.geotrailmaps.data.CoordinateParser
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.Formats
+import org.geotrailmaps.data.MapEntry
+import org.geotrailmaps.data.nearbyMapOf
 import org.geotrailmaps.data.Units
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
@@ -94,6 +96,8 @@ fun SearchResults(
     query: String,
     features: List<Feature>,
     layers: List<FeatureLayer>,
+    /** The other maps some of [layers] are kept with. */
+    nearbyMaps: List<MapEntry>,
     /** Text on the map that matches; null while it's being looked for. */
     labels: List<MapLabel>?,
     myLocation: LatLon?,
@@ -110,6 +114,7 @@ fun SearchResults(
     val matches = remember(query, features) { searchMatches(query, features) }
     // Drawn features (in the default layers) show their summary instead of a layer name.
     val layerNames = layers.filterNot { it.kind.drawn }.associate { it.id to it.name }
+    val mapNames = nearbyMaps.associate { it.id to it.name }
     val transparent = ListItemDefaults.colors(containerColor = Color.Transparent)
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -141,7 +146,8 @@ fun SearchResults(
                 ListItem(
                     headlineContent = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
-                        Text(layerNames[f.layerId] ?: f.summary(units, format), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val from = mapNames[nearbyMapOf(f.layerId)]?.let { "From $it · " }.orEmpty()
+                        Text(from + (layerNames[f.layerId] ?: f.summary(units, format)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     leadingContent = { Icon(f.type.icon(), null, tint = Color(f.color)) },
                     colors = transparent,

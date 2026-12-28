@@ -215,7 +215,8 @@ object FolderBackup {
     /** A map's, or the global, layers as KML, with the layers' settings. */
     private fun MapLibrary.kml(name: String, d: MapFeatures) = FeatureExport.kml(
         name, d.features, d.layers,
-        listOf("layers" to JSONArray(d.layers.map(::layerToJson)).toString(), "hiddenGlobalLayers" to JSONArray(d.hiddenGlobal.sorted()).toString()),
+        listOf("layers" to JSONArray(d.layers.map(::layerToJson)).toString(), "hiddenGlobalLayers" to JSONArray(d.hiddenGlobal.sorted()).toString()) +
+            (if (d.nearby.isEmpty()) emptyList() else listOf("nearbyShown" to JSONObject(d.nearby.toSortedMap()).toString())),
     ).toByteArray()
 
     private val README = """

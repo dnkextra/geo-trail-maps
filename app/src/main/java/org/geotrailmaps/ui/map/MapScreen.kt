@@ -133,10 +133,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import org.geotrailmaps.data.nearbyBox
-import org.geotrailmaps.data.FeatureScope
 import org.geotrailmaps.data.defaultName
 import org.geotrailmaps.data.exportedByDefault
-import org.geotrailmaps.data.scope
+import org.geotrailmaps.data.movesAlone
+import org.geotrailmaps.data.nearbyMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -495,8 +495,6 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
-    /** The one just added, until its sheet closes: choosing where it shows sets it for the next ones too. */
-    var addingId by remember { mutableStateOf<String?>(null) }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
@@ -633,21 +631,19 @@ private fun MapContent(
         if (from == null) beginHere() else continueTrack(from)
     }
 
-    /** Numbered after those on this map and those on all maps, which are listed together. */
+    /** Numbered after those on this map, other maps' near it included, and all those on all maps. */
     fun newName(type: FeatureType) = defaultName(type, session.features + global.features)
 
-    /** Adds [f], showing where the last one was chosen to, and opens it in the editor, where that can be changed. */
+    /** Keeps [f] with this map, and opens it in the editor, where that can be changed. */
     fun addDrawn(f: Feature) {
-        session.addDrawn(f, allMaps = settings.newFeatureScope.value == FeatureScope.ALL_MAPS)
+        session.addDrawn(f)
         openEditor(f.id)
-        addingId = f.id
     }
 
-    /** Shows drawn feature [f] on all maps or only here; for one just being added, the next ones will too. */
-    fun changeScope(f: Feature, to: FeatureScope) {
-        if (f.id == addingId) settings.setNewFeatureScope(to)
+    /** Keeps drawn feature [f] with all maps, or with this one. */
+    fun keepWith(f: Feature, allMaps: Boolean) {
         // Kept with this map from now on, so an off-map area not saved yet is saved first.
-        if (saveArea()) scope.launch { session.setFeatureGlobal(f.id, to == FeatureScope.ALL_MAPS) }
+        if (allMaps || saveArea()) scope.launch { session.setFeatureGlobal(f.id, allMaps) }
     }
 
     fun addPoint(at: LatLon) {
@@ -842,7 +838,7 @@ private fun MapContent(
         val n = drawn + picked
         if (n == 0) return
         val kinds = setOfNotNull(LayerKind.DRAWN_TRAILS.takeIf { drawn > 0 }, LayerKind.MAP_LINES.takeIf { picked > 0 })
-        val hidden = session.layers.filter { it.kind in kinds && !it.visible }
+        val hidden = session.layers.filter { it.map == null && it.kind in kinds && !it.visible }
         val text = "Added " + if (n == 1) "1 trail" else "$n trails"
         if (hidden.isEmpty()) return run { showMessage(text) }
         scope.launch {
@@ -1028,6 +1024,8 @@ private fun MapContent(
     }
     LaunchedEffect(session) { session.renderBase() }
     LaunchedEffect(session) { session.followGlobal() }
+    LaunchedEffect(session) { session.followFeatures() }
+    LaunchedEffect(session) { session.followNearby(settings.showNearby) }
     LaunchedEffect(session) { session.pruneGeometry() }
     LaunchedEffect(session) { session.renderTiles() }
     // Built ahead once the map shows, so finding routes along trails is ready when it's first used.
@@ -1136,7 +1134,9 @@ private fun MapContent(
         val id = focusFeatureId ?: return@LaunchedEffect
         snapshotFlow { viewport.size }.first { it != IntSize.Zero }
         withFrameNanos {}
-        session.features.find { it.id == id }?.let { showFeature(it) }
+        fun find() = session.features.find { it.id == id }
+        // One kept with another map shows a moment after this one opens.
+        (find() ?: run { session.awaitNearby(); find() })?.let { showFeature(it) }
         onFocused()
     }
 
@@ -1396,7 +1396,11 @@ private fun MapContent(
                     MapMenu(
                         hasPdf = entry.hasMapFile,
                         canZoomToFeatures = session.shownFeatures.any { it.points.isNotEmpty() },
-                        onZoomToFeatures = { following = false; showFeatures(session.shownFeatures) },
+                        onZoomToFeatures = {
+                            following = false
+                            // Not out to other maps' too, unless there's nothing else.
+                            showFeatures(session.shownFeatures.filter { nearbyMapOf(it.layerId) == null && it.points.isNotEmpty() }.ifEmpty { session.shownFeatures })
+                        },
                         canExport = session.features.isNotEmpty(),
                         canImport = geo != null,
                         onImport = { importLauncher.launch(IMPORT_TYPES) },
@@ -1428,6 +1432,7 @@ private fun MapContent(
                     query = searchQuery,
                     features = session.features,
                     layers = session.layers,
+                    nearbyMaps = session.nearbyMaps,
                     labels = searchLabels,
                     myLocation = myLatLon,
                     format = format,
@@ -1719,15 +1724,19 @@ private fun MapContent(
     }
 
     session.features.find { it.id == editingId }?.let { f ->
-        // Drawn features (in the default layers) show where they show, which is their own, not a layer name.
+        // Drawn features (in the default layers) show what they're kept with, which is their own, not a layer name.
         val layer = session.layers.find { it.id == f.layerId }?.takeUnless { it.kind == LayerKind.DEFAULT }
+        val otherMap = session.otherMap(f.layerId)
+        val keptWith = if (global.features.any { it.id == f.id }) null else otherMap ?: current
+        val nearbyShown by settings.showNearby.collectAsState()
         FeatureEditSheet(
             featureNames = session.library::featureNames,
             feature = f,
             units = units,
             format = format,
             layerName = layer?.takeUnless { it.kind.drawn }?.name,
-            scope = f.scope?.let { s -> ScopeChoice(s, canShowOnAll = session.canShowOnAllMaps(f), adding = f.id == addingId) { changeScope(f, it) } },
+            otherMap = otherMap?.name,
+            keepWith = if (f.movesAlone) KeepWith((keptWith ?: current).name, allMaps = keptWith == null, session.canShowOnAllMaps(f)) { keepWith(f, it) } else null,
             // Tracks (recorded, or imported with times) can be extended by recording more.
             onContinueTrack = if (canContinue(f, recording.trackId)) ({ requestRecording(f) }) else null,
             trailByLayer = Trails.byLayer(f, layer),
@@ -1742,18 +1751,18 @@ private fun MapContent(
             },
             // Not for a track being recorded: it's always where you are.
             onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
-            mapAlertsOn = entry.id !in alertsOffMaps || global.features.any { it.id == f.id },
+            alertsOffFor = keptWith?.takeIf { it.id in alertsOffMaps }?.name,
             onSave = session::edit,
             onDelete = {
                 if (f.id == selectedId) selectedId = null
                 session.delete(f.id)
             },
-            onDismiss = { editingId = null; addingId = null }, // stays highlighted until the next tap on the map
+            onDismiss = { editingId = null }, // stays highlighted until the next tap on the map
             track = trackSheetFor(
                 f, layer, recording,
-                // A track in a layer kept with this map isn't on any other.
-                maps = remember(f.points, allMaps, layer?.global) {
-                    trackMaps(f, if (layer?.global == true) allMaps else allMaps.filter { it.id == entry.id }, entry.id)
+                // One kept with a map shows on others only if they show what's nearby.
+                maps = remember(f.points, allMaps, layer?.global, keptWith?.id, nearbyShown) {
+                    trackMaps(f, if (layer?.global == true || nearbyShown) allMaps else allMaps.filter { it.id == keptWith?.id }, entry.id)
                 },
                 onPauseResume = recordingControls::pauseOrResume,
                 onStop = recordingControls::requestStop,
@@ -1763,7 +1772,7 @@ private fun MapContent(
                 },
                 onDownload = { exportingFeature = f.id },
                 onOpenMap = { m -> if (m.here) showFeature(f) else onShowTrackOn(m.id, f.id) },
-                layerHiddenHere = layer?.visible == false,
+                layerHiddenHere = layer?.let(session::shows) == false,
             ),
         )
     }
@@ -1772,6 +1781,8 @@ private fun MapContent(
         FeatureListSheet(
             features = session.features,
             layers = session.layers,
+            nearbyMaps = session.nearbyMaps,
+            nearbyShown = { session.showsNearby(it.id) },
             basemap = basemapSource,
             basemaps = basemaps,
             seeThrough = session.seeThrough,
@@ -1814,7 +1825,7 @@ private fun MapContent(
                 },
                 onShowLayer = { layer ->
                     showList = false
-                    if (!layer.visible) session.setLayerVisible(layer.id, true)
+                    session.revealLayer(layer.id)
                     showFeatures(session.features.filter { it.layerId == layer.id })
                 },
                 onRenameLayer = { layer, name -> session.renameLayer(layer.id, name) },
@@ -1828,8 +1839,8 @@ private fun MapContent(
                     val recordingInto = global.features.find { it.id == recording.trackId }?.layerId == layer.id
                     when {
                         // It would vanish from this map's list, so it couldn't be changed back here.
-                        on && session.features.none { it.layerId == layer.id && overlaps(it, session.nearbyBox) } ->
-                            showMessage("Nothing in \"${layer.name}\" is on this map, so it can't be shown on all maps from here.")
+                        on && session.features.none { it.layerId == layer.id && session.isNear(it) } ->
+                            showMessage("Nothing in \"${layer.name}\" is on or near this map, so it can't be shown on all maps from here.")
                         on -> scope.launch {
                             if (session.setLayerGlobal(layer.id, true)) showMessage("\"${layer.name}\" now shows on every map it's on or near.")
                         }
@@ -1841,6 +1852,10 @@ private fun MapContent(
                 onLayerVisible = { layer, visible ->
                     if (!visible && session.features.any { it.layerId == layer.id && it.id == selectedId }) selectedId = null
                     session.setLayerVisible(layer.id, visible)
+                },
+                onNearbyMapVisible = { map, visible ->
+                    if (!visible && session.features.any { it.id == selectedId && nearbyMapOf(it.layerId) == map.id }) selectedId = null
+                    session.setNearbyShown(map.id, visible)
                 },
                 onBasemap = { session.setBasemap(it) },
                 onSeeThrough = { session.seeThrough = it },
@@ -1882,15 +1897,18 @@ private fun MapContent(
     if (showAlerts) {
         val alerts by LiveChecks.alerts.collectAsState()
         val alertsWhen by settings.alertsWhen.collectAsState()
-        // All the global ones, not only those on this map. A global layer's features on this map are in both.
-        val all = global.features.map { it to true } + session.features.filter { f -> global.features.none { it.id == f.id } }.map { it to false }
+        fun withAlerts(features: List<Feature>, everywhere: Boolean = false) = features.mapNotNull { f -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } }
+        val byMap = session.features.filter { f -> global.features.none { it.id == f.id } }.groupBy { nearbyMapOf(it.layerId) }
         AlertsScreen(
             mapOn = entry.id !in alertsOffMaps,
             alertsWhen = alertsWhen,
-            alerts = all.mapNotNull { (f, everywhere) -> alerts[f.id]?.let { FeatureAlert(f, it, everywhere) } },
+            here = withAlerts(byMap[null].orEmpty()),
+            // All the global ones, not only those on this map.
+            everywhere = withAlerts(global.features, everywhere = true),
+            nearby = session.nearbyMaps.map { m -> MapAlerts(m, on = m.id !in alertsOffMaps, withAlerts(byMap[m.id].orEmpty())) }.filter { it.alerts.isNotEmpty() },
             recent = recent.filter { it.route == null },
             units = units,
-            onTurnMap = { LiveChecks.setMapAlertsOn(entry.id, it) },
+            onTurnMap = { map, on -> LiveChecks.setMapAlertsOn(map ?: entry.id, on) },
             onSettings = { showAlertSettings = true },
             onTurnAlert = { a, on ->
                 // One whose time is up needs a new time first.
@@ -1905,7 +1923,8 @@ private fun MapContent(
     }
     if (showAlertSettings) SettingsScreen(settings, onRequestLocationPermission, atAlerts = true, onBack = { showAlertSettings = false })
     val alertFeature = session.features.find { it.id == alertFor } ?: global.features.find { it.id == alertFor }
-    AlertEditing(alertFeature, mapId = entry.id.takeIf { global.features.none { it.id == alertFor } }, settings, recordingControls) { alertFor = null }
+    val alertMap = alertFeature?.takeIf { f -> global.features.none { it.id == f.id } }?.let { session.otherMap(it.layerId) ?: current }
+    AlertEditing(alertFeature, alertMap, settings, recordingControls) { alertFor = null }
 
     replacingWith?.let { route ->
         ReplaceLiveRouteDialog(
@@ -1917,11 +1936,12 @@ private fun MapContent(
     localizing?.let { layer ->
         LocalizeLayerDialog(
             layer = layer,
+            nearbyShown = settings.showNearby.value,
             onConfirm = {
                 localizing = null
                 scope.launch {
                     // Kept with this map from now on, so an off-map area not saved yet is saved first.
-                    if (saveArea() && session.setLayerGlobal(layer.id, false)) showMessage("\"${layer.name}\" now shows only on this map.")
+                    if (saveArea() && session.setLayerGlobal(layer.id, false)) showMessage("\"${layer.name}\" is now kept with this map.")
                 }
             },
             onDismiss = { localizing = null },
@@ -1968,14 +1988,16 @@ private fun MapContent(
         defaultName = title,
         features = session.features,
         layers = session.layers,
+        nearbyMaps = session.nearbyMaps,
         onDownload = { name, kml, chosen ->
             exporting = false
+            // A folder from another map says which, as this one may have one of the same name.
             val layers = session.layers.filter { l -> chosen.any { it.layerId == l.id } }
+                .map { l -> session.otherMap(l.id)?.let { l.copy(name = "${l.name} (${it.name})") } ?: l }
             export(name, chosen, layers, kml, "Couldn't export the features. Storage may be full.")
         },
         onDismiss = { exporting = false },
-        // Features shown on all maps are listed when nearby, but only those that reach the map are ticked.
-        tickedAtFirst = { f -> exportedByDefault(f, session.layers.any { it.id == f.layerId && it.global }, session.nearbyBox) },
+        tickedAtFirst = { f -> exportedByDefault(f, session.layers.find { it.id == f.layerId }, session.nearbyBox) },
     )
 }
 
@@ -2320,11 +2342,16 @@ private fun MainToolbar(
 }
 
 @Composable
-private fun LocalizeLayerDialog(layer: FeatureLayer, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun LocalizeLayerDialog(layer: FeatureLayer, nearbyShown: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Show only on this map?") },
-        text = { Text("All of \"${layer.name}\" will move to this map, and stop showing on other maps and in Tracks.") },
+        title = { Text("Keep with this map?") },
+        text = {
+            Text(
+                "All of \"${layer.name}\" will move to this map, and no longer be in Tracks. " +
+                    if (nearbyShown) "On other maps near it, it will be listed with this map's features, hidden at first." else "It will stop showing on other maps.",
+            )
+        },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Move here") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

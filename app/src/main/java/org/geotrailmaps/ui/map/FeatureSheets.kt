@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -130,19 +131,21 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.data.FeatureLayer
-import org.geotrailmaps.data.FeatureScope
+import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.PointNames
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.Units
-import org.geotrailmaps.data.scope
+import org.geotrailmaps.data.nearbyMapOf
+import org.geotrailmaps.data.storedLayerId
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.geo.LatLon
 import org.geotrailmaps.ui.ConfirmDeleteDialog
@@ -215,7 +218,7 @@ class TrackSheet(
 
 /** Whether more can be recorded onto [f]: a track in a layer, and not the one being recorded. */
 fun canContinue(f: Feature, recordingId: String?) =
-    f.isTrack && f.layerId != FeatureLayer.DEFAULT_ID && f.id != recordingId
+    f.isTrack && storedLayerId(f.layerId) != FeatureLayer.DEFAULT_ID && f.id != recordingId
 
 /**
  * The track part of [f]'s sheet, or null if it isn't a track. Built here for the map and the
@@ -327,49 +330,46 @@ private fun TrackMapsList(maps: List<TrackMap>, onOpen: (TrackMap) -> Unit) {
     }
 }
 
-/** Asked before deleting [f]; deleting the track being recorded ([recording]) stops it. */
-fun deleteQuestion(f: Feature, recording: Boolean) = when {
+/** Asked before deleting [f]; deleting the track being recorded ([recording]) stops it. [otherMap]: the name of the map it's kept with, if that's not the open one. */
+fun deleteQuestion(f: Feature, recording: Boolean, otherMap: String? = null) = when {
     recording -> "Delete \"${f.name}\" and stop recording it?"
-    f.scope == FeatureScope.ALL_MAPS -> "Delete \"${f.name}\" from all maps?"
+    otherMap != null -> "Delete \"${f.name}\" from \"$otherMap\"?"
+    f.layerId == FeatureLayer.DEFAULT_GLOBAL_ID -> "Delete \"${f.name}\" from all maps?"
     else -> "Delete \"${f.name}\"?"
 }
 
-/** Where a drawn feature shows, to see and change in its sheet. */
-class ScopeChoice(
-    val scope: FeatureScope,
+/** What a drawn feature is kept with, to see and change in its sheet: its map, or all maps. */
+class KeepWith(
+    /** Its map; for one on all maps, the open one, as it would come to that. */
+    val map: String,
+    val allMaps: Boolean,
     /** False if it's too far from this map: see [org.geotrailmaps.data.canShowOnAllMaps]. */
-    val canShowOnAll: Boolean,
-    /** It's just being added, so the choice is also for the next ones. */
-    val adding: Boolean,
-    val onChange: (FeatureScope) -> Unit,
-) {
-    val note: String?
-        get() = when {
-            scope == FeatureScope.THIS_MAP && !canShowOnAll -> "It's too far from this map to show on all maps."
-            adding -> "New points, lines and areas start with your last choice."
-            else -> null
-        }
-}
+    val canBeOnAllMaps: Boolean,
+    /** Gets whether it's all maps. */
+    val onChange: (Boolean) -> Unit,
+)
 
 /** One tap either way, with no confirmation: it's as easily changed back. */
 @Composable
-private fun ScopeRow(choice: ScopeChoice) {
+private fun KeepWithRow(choice: KeepWith) {
     Column {
-        Text("Show on", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Keep with", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            val options = listOf(FeatureScope.ALL_MAPS to "All maps", FeatureScope.THIS_MAP to "This map only")
-            options.forEachIndexed { i, (scope, label) ->
+            val options = listOf(false to choice.map, true to "All maps")
+            options.forEachIndexed { i, (allMaps, label) ->
                 SegmentedButton(
-                    selected = choice.scope == scope,
-                    onClick = { if (choice.scope != scope) choice.onChange(scope) },
-                    enabled = choice.scope == scope || scope == FeatureScope.THIS_MAP || choice.canShowOnAll,
+                    selected = choice.allMaps == allMaps,
+                    onClick = { if (choice.allMaps != allMaps) choice.onChange(allMaps) },
+                    enabled = choice.allMaps == allMaps || !allMaps || choice.canBeOnAllMaps,
                     shape = SegmentedButtonDefaults.itemShape(i, options.size),
                     // No check mark: the fill shows the choice, and the labels need the room.
                     icon = {},
                 ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
-        choice.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (!choice.allMaps && !choice.canBeOnAllMaps) {
+            Text("It's too far from this map to keep with all maps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -398,12 +398,14 @@ fun FeatureEditSheet(
     track: TrackSheet? = null,
     /** Opens its Alert's editor; null hides it. */
     onAlert: (() -> Unit)? = null,
-    /** False if this feature is kept with a map whose Alerts are off. */
-    mapAlertsOn: Boolean = true,
+    /** The name of the map it's kept with, if that map's Alerts are off. */
+    alertsOffFor: String? = null,
     /** Every feature's name, counted (see [org.geotrailmaps.data.MapLibrary.featureNames]), to suggest as names. */
     featureNames: suspend () -> Map<String, Int> = { emptyMap() },
-    /** For a drawn feature: whether it shows on all maps or only this one; null hides the choice. */
-    scope: ScopeChoice? = null,
+    /** For a drawn feature; null hides the choice. */
+    keepWith: KeepWith? = null,
+    /** The name of the map it's kept with, if that's not the open one. */
+    otherMap: String? = null,
 ) {
     val recentIcons by settings.recentIcons.collectAsState()
     // The names of every feature, imported ones too, less this one's own.
@@ -478,9 +480,9 @@ fun FeatureEditSheet(
                 }
             }
             if (layerName != null) {
-                Text("In layer \"$layerName\"", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("In layer \"$layerName\"" + otherMap?.let { ", kept with \"$it\"" }.orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (scope != null) ScopeRow(scope)
+            if (keepWith != null) KeepWithRow(keepWith)
             NameField(name, defaultName, existingNames) { name = it }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             if (feature.type == FeatureType.POINT) TimeRow(time) { time = it }
@@ -586,7 +588,7 @@ fun FeatureEditSheet(
             if (onAlert != null) {
                 val alerts by LiveChecks.alerts.collectAsState()
                 val alertsWhen by settings.alertsWhen.collectAsState()
-                AlertRow(alerts[feature.id], alertsWhen, mapAlertsOn) { close(); onAlert() }
+                AlertRow(alerts[feature.id], alertsWhen, alertsOffFor) { close(); onAlert() }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
@@ -613,7 +615,7 @@ fun FeatureEditSheet(
     }
     if (confirmingDelete) {
         ConfirmDeleteDialog(
-            title = deleteQuestion(feature, recording = track?.recording != null),
+            title = deleteQuestion(feature, recording = track?.recording != null, otherMap),
             onDelete = { confirmingDelete = false; onDelete(); onDismiss() },
             onDismiss = { confirmingDelete = false },
         )
@@ -635,9 +637,11 @@ class FeatureListActions(
     val onRenameLayer: (FeatureLayer, String) -> Unit,
     val onDeleteLayer: (FeatureLayer) -> Unit,
     val onLayerVisible: (FeatureLayer, Boolean) -> Unit,
+    /** Shows or hides everything from another map, here only. */
+    val onNearbyMapVisible: (MapEntry, Boolean) -> Unit,
     /** Turns trail distance on for a layer (for the lines in the given folders, or all) or off. */
     val onLayerTrails: (FeatureLayer, Boolean, Set<String>?) -> Unit,
-    /** Shows a layer on every map it reaches or comes near, or only on this one. */
+    /** Keeps a layer with all maps, showing on every one it reaches or comes near, or with this one. */
     val onLayerGlobal: (FeatureLayer, Boolean) -> Unit,
     val onBasemap: (BasemapSource?) -> Unit,
     /** Called while the slider moves; [onSeeThroughDone] when it's let go. */
@@ -650,7 +654,8 @@ class FeatureListActions(
 
 /**
  * The Layers sheet, like QField's layer list: the background map, the features drawn in the app
- * (this map's own, then those on all maps) and one collapsible group per imported file, each with its actions as icons.
+ * and one collapsible group per imported file, each with its actions as icons. What's kept with this
+ * map comes first, then with all maps, then a group for each other map with something near this one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -666,7 +671,11 @@ fun FeatureListSheet(
     myLocation: LatLon?,
     units: Units,
     format: CoordinateFormat,
-    /** Expanded groups by layer id ("mine" for this map's own drawn features), kept by the caller across openings. */
+    /** The other maps some of [layers] are kept with. */
+    nearbyMaps: List<MapEntry>,
+    /** Whether that map's features show here: they can be hidden as a whole. */
+    nearbyShown: (MapEntry) -> Boolean,
+    /** Expanded groups by layer id ("mine" for this map's own drawn features; for another map, "from-" and its id), kept by the caller across openings. */
     expanded: SnapshotStateMap<String, Boolean>,
     actions: FeatureListActions,
     /** How many features a layer has in all, as a global one can have more than are listed here. */
@@ -690,7 +699,7 @@ fun FeatureListSheet(
     val transparent = ListItemDefaults.colors(containerColor = Color.Transparent)
 
     @Composable
-    fun FeatureRow(f: Feature, layerVisible: Boolean = true) {
+    fun FeatureRow(f: Feature, layerVisible: Boolean = true, indent: Dp = 0.dp) {
         val recording = if (f.id == recordingId) recordingNow else null
         val distance = when {
             recording != null -> (if (recording) "Recording · " else "Paused · ") + Formats.distance(f.length, units)
@@ -754,7 +763,7 @@ fun FeatureListSheet(
                             DropdownMenuItem(
                                 text = { Text("Delete") },
                                 leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                onClick = { menu = false; deleting = deleteQuestion(f, f.id == recordingId) to { actions.onDelete(f) } },
+                                onClick = { menu = false; deleting = deleteQuestion(f, f.id == recordingId, nearbyMaps.find { it.id == nearbyMapOf(f.layerId) }?.name) to { actions.onDelete(f) } },
                             )
                         }
                     }
@@ -763,7 +772,7 @@ fun FeatureListSheet(
             modifier = Modifier
                 .clickable(onClickLabel = "Edit") { actions.onEdit(f) }
                 // One step in from its layer, whose checkbox lines up with every other layer's.
-                .padding(start = 24.dp),
+                .padding(start = 24.dp + indent),
         )
     }
 
@@ -785,7 +794,7 @@ fun FeatureListSheet(
         val showHint = remember { iconHint }
         var hintClosed by remember { mutableStateOf(false) }
         // Under the first layer with icons: its toggles (or "+N") are always on its line or just under it.
-        val hintFor = if (mine.any { it.icon != null }) "mine" else layers.firstOrNull { l -> byLayer[l.id].orEmpty().any { it.icon != null } }?.id
+        val hintFor = if (mine.any { it.icon != null }) "mine" else layers.firstOrNull { l -> l.map == null && byLayer[l.id].orEmpty().any { it.icon != null } }?.id
         val hinting = showHint && !hintClosed && hintFor != null
         BoxWithConstraints {
         val sheetWidth = maxWidth.px(density)
@@ -795,10 +804,10 @@ fun FeatureListSheet(
          * beside a "+N", when closed), and whether they're all on their own row just under it
          * (when open, and they don't all fit). [buttons]: the layer's own, on the line.
          */
-        fun toggleLayout(name: String, usages: List<PointIcons.Usage>, buttons: Int, open: Boolean): Pair<Int, Boolean> {
+        fun toggleLayout(name: String, usages: List<PointIcons.Usage>, buttons: Int, open: Boolean, indent: Dp = 0.dp): Pair<Int, Boolean> {
             if (usages.isEmpty()) return 0 to false
             // The list item's padding, the checkbox and the gaps either side of the text.
-            val fixed = (16.dp + 48.dp + 16.dp + 16.dp + 16.dp + 40.dp * buttons).px(density)
+            val fixed = (16.dp + 48.dp + 16.dp + 16.dp + 16.dp + 40.dp * buttons + indent).px(density)
             // The name keeps its room, up to 40% of the line.
             val nameRoom = minOf(nameMeasurer.measure(name, nameStyle).size.width.toFloat(), sheetWidth * 0.4f)
             // Each at its widest ("5/5"), so showing or hiding some doesn't move them on or off the line.
@@ -819,9 +828,9 @@ fun FeatureListSheet(
         }
 
         @Composable
-        fun TogglesRow(name: String, items: List<Feature>, usages: List<PointIcons.Usage>) {
+        fun TogglesRow(name: String, items: List<Feature>, usages: List<PointIcons.Usage>, indent: Dp = 0.dp) {
             // Under the layer's name, all of them, wrapping.
-            FlowRow(Modifier.fillMaxWidth().padding(start = 80.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(TOGGLE_GAP)) {
+            FlowRow(Modifier.fillMaxWidth().padding(start = 80.dp + indent, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(TOGGLE_GAP)) {
                 for (u in usages) IconToggle(u, name) { actions.onFeaturesVisible(items.filter { it.icon == u.icon }, !u.allShown) }
             }
         }
@@ -839,6 +848,110 @@ fun FeatureListSheet(
                     .clickable(onClickLabel = "Close", role = Role.Button) { hintClosed = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             )
+        }
+
+        /** [layer] and what's in it; [mapShown] is false if it's another map's, hidden here as a whole. */
+        fun LazyListScope.layerItems(layer: FeatureLayer, mapShown: Boolean = true) {
+            val shown = layer.visible && mapShown
+            // Another map's are one step in from that map.
+            val indent = if (layer.map == null) 0.dp else 16.dp
+            // Like this map's own, another map's drawn features have no menu.
+            val hasMenu = layer.kind != LayerKind.DEFAULT
+            // Newest first for drawn features, and for tracks, so the one being recorded is at the top.
+            val items = byLayer[layer.id].orEmpty().let { list -> if (layer.kind == LayerKind.TRACKS || layer.kind.drawn) list.sortedByDescending { it.createdAt } else list }
+            // Open by default if it holds drawn features, as this map's own are, or the track being recorded, so that's easy to find.
+            val open = expanded[layer.id] ?: (layer.kind.drawn || items.any { it.id == recordingId })
+            val lineFolders = if (hasMenu) Trails.groups(layer, items) else emptyMap()
+            val icons = PointIcons.usage(items)
+            val (inline, iconRow) = toggleLayout(layer.name, icons, buttons = listOf(lineFolders.isNotEmpty(), true, hasMenu).count { it }, open = open, indent = indent)
+            item(key = "layer-${layer.id}") {
+                ListItem(
+                    // Only the text dims for a hidden layer; its controls stay at full strength.
+                    headlineContent = {
+                        Text(
+                            layer.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.alpha(if (shown) 1f else 0.6f),
+                        )
+                    },
+                    supportingContent = {
+                        Row(Modifier.alpha(if (shown) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
+                            Text((if (layer.visible) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + countText(items.size))
+                            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
+                        }
+                    },
+                    leadingContent = {
+                        Checkbox(
+                            checked = layer.visible,
+                            onCheckedChange = { actions.onLayerVisible(layer, it) },
+                            colors = Color(layer.color).let { c ->
+                                CheckboxDefaults.colors(
+                                    checkedColor = c,
+                                    uncheckedColor = c,
+                                    checkmarkColor = contentColorOn(c),
+                                )
+                            },
+                            modifier = Modifier.semantics { contentDescription = "Show ${layer.name}" },
+                        )
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (icons.isNotEmpty() && !iconRow) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
+                            if (lineFolders.isNotEmpty()) {
+                                SmallIconButton(
+                                    Icons.Filled.Hiking, "Trail distance with ${layer.name}",
+                                    tint = if (layer.trails) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    state = if (layer.trails) "On" else "Off",
+                                ) {
+                                    // Lines in folders: choose which; otherwise it's all of them.
+                                    if (lineFolders.keys == setOf("")) actions.onLayerTrails(layer, !layer.trails, null) else choosingTrails = layer
+                                }
+                            }
+                            SmallIconButton(Icons.Filled.CenterFocusStrong, "Show ${layer.name} on map") { actions.onShowLayer(layer) }
+                            // The rest in a menu, so the name keeps its room on narrow screens.
+                            if (hasMenu) Box {
+                                var menu by remember { mutableStateOf(false) }
+                                SmallIconButton(Icons.Filled.MoreVert, "More for ${layer.name}") { menu = true }
+                                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                    // Only imported files: recorded tracks always stay on all maps (new recordings
+                                    // are saved there), trail layers stay with their map, and drawn features each have their own choice.
+                                    if (layer.kind == LayerKind.IMPORTED) DropdownMenuItem(
+                                        text = { Text("Show on all maps") },
+                                        leadingIcon = { Icon(Icons.Filled.Public, null) },
+                                        trailingIcon = { if (layer.global) Icon(Icons.Filled.Check, null) },
+                                        modifier = Modifier.semantics { stateDescription = if (layer.global) "On" else "Off" },
+                                        onClick = { menu = false; actions.onLayerGlobal(layer, !layer.global) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
+                                        onClick = { menu = false; renaming = layer },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete") },
+                                        leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                        onClick = {
+                                            menu = false
+                                            val from = if (layer.global) " from every map" else nearbyMaps.find { it.id == layer.map }?.let { " from \"${it.name}\"" }.orEmpty()
+                                            deleting = "Delete \"${layer.name}\" and its ${countText(layerSize(layer))}$from? This can't be undone." to { actions.onDeleteLayer(layer) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    colors = transparent,
+                    modifier = Modifier
+                        .clickable(onClickLabel = if (open) "Collapse" else "Expand") { expanded[layer.id] = !open }
+                        .padding(start = indent)
+                        .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+                )
+            }
+            if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(layer.name, items, icons, indent) }
+            if (hinting && hintFor == layer.id) item(key = "hint-${layer.id}") { Hint() }
+            if (open) items(items, key = { it.id }) { FeatureRow(it, layerVisible = shown, indent = indent) }
         }
 
         LazyColumn(Modifier.padding(bottom = 16.dp)) {
@@ -911,101 +1024,40 @@ fun FeatureListSheet(
             if (mineRow) item(key = "mine-icons") { TogglesRow(mineName, mine, mineIcons) }
             if (hinting && hintFor == "mine") item(key = "mine-hint") { Hint() }
             if (mineOpen) items(mine, key = { it.id }) { FeatureRow(it) }
-            for (layer in layers.filter { it.kind != LayerKind.DEFAULT }) {
-                // Newest first for drawn features, and for tracks, so the one being recorded is at the top.
-                val items = byLayer[layer.id].orEmpty().let { list -> if (layer.kind == LayerKind.TRACKS || layer.kind.drawn) list.sortedByDescending { it.createdAt } else list }
-                // Open by default if it holds drawn features, as this map's own are, or the track being recorded, so that's easy to find.
-                val open = expanded[layer.id] ?: (layer.kind.drawn || items.any { it.id == recordingId })
-                val lineFolders = Trails.groups(layer, items)
-                val icons = PointIcons.usage(items)
-                val (inline, iconRow) = toggleLayout(layer.name, icons, buttons = if (lineFolders.isNotEmpty()) 3 else 2, open = open)
-                item(key = "layer-${layer.id}") {
+            for (layer in layers.filter { it.kind != LayerKind.DEFAULT && it.map == null }) layerItems(layer)
+            for (map in nearbyMaps) {
+                val theirs = layers.filter { it.map == map.id }
+                val count = theirs.sumOf { byLayer[it.id].orEmpty().size }
+                val key = "from-${map.id}"
+                val open = expanded[key] == true
+                val shown = nearbyShown(map)
+                item(key = key) {
                     ListItem(
-                        // Only the text dims for a hidden layer; its controls stay at full strength.
                         headlineContent = {
-                            Text(
-                                layer.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.alpha(if (layer.visible) 1f else 0.6f),
-                            )
+                            Text("From ${map.name}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(if (shown) 1f else 0.6f))
                         },
                         supportingContent = {
-                            Row(Modifier.alpha(if (layer.visible) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
-                                Text((if (layer.visible) "" else "Hidden · ") + (if (layer.global && layer.name != FeatureLayer.DEFAULT_GLOBAL_NAME) "On all maps · " else "") + (if (layer.trails) "Trails · " else "") + countText(items.size))
+                            Row(Modifier.alpha(if (shown) 1f else 0.6f), verticalAlignment = Alignment.CenterVertically) {
+                                // Unlike a hidden layer's, its trails aren't used either.
+                                val hidden = if (shown) "" else if (Trails.features(theirs, theirs.flatMap { byLayer[it.id].orEmpty() }).isEmpty()) "Hidden · " else "Hidden, trails not used · "
+                                Text(hidden + (if (map.archived) "Archived · " else "") + countText(count))
                                 Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
                             }
                         },
                         leadingContent = {
                             Checkbox(
-                                checked = layer.visible,
-                                onCheckedChange = { actions.onLayerVisible(layer, it) },
-                                colors = Color(layer.color).let { c ->
-                                    CheckboxDefaults.colors(
-                                        checkedColor = c,
-                                        uncheckedColor = c,
-                                        checkmarkColor = contentColorOn(c),
-                                    )
-                                },
-                                modifier = Modifier.semantics { contentDescription = "Show ${layer.name}" },
+                                checked = shown,
+                                onCheckedChange = { actions.onNearbyMapVisible(map, it) },
+                                modifier = Modifier.semantics { contentDescription = "Show what's from ${map.name} on this map" },
                             )
-                        },
-                        trailingContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (icons.isNotEmpty() && !iconRow) Toggles(layer.name, items, icons, inline) { expanded[layer.id] = true }
-                                if (lineFolders.isNotEmpty()) {
-                                    SmallIconButton(
-                                        Icons.Filled.Hiking, "Trail distance with ${layer.name}",
-                                        tint = if (layer.trails) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        state = if (layer.trails) "On" else "Off",
-                                    ) {
-                                        // Lines in folders: choose which; otherwise it's all of them.
-                                        if (lineFolders.keys == setOf("")) actions.onLayerTrails(layer, !layer.trails, null) else choosingTrails = layer
-                                    }
-                                }
-                                SmallIconButton(Icons.Filled.CenterFocusStrong, "Show ${layer.name} on map") { actions.onShowLayer(layer) }
-                                // The rest in a menu, so the name keeps its room on narrow screens.
-                                Box {
-                                    var menu by remember { mutableStateOf(false) }
-                                    SmallIconButton(Icons.Filled.MoreVert, "More for ${layer.name}") { menu = true }
-                                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                                        // Only imported files: recorded tracks always stay on all maps (new recordings
-                                        // are saved there), trail layers stay with their map, and drawn features each have their own choice.
-                                        if (layer.kind == LayerKind.IMPORTED) DropdownMenuItem(
-                                            text = { Text("Show on all maps") },
-                                            leadingIcon = { Icon(Icons.Filled.Public, null) },
-                                            trailingIcon = { if (layer.global) Icon(Icons.Filled.Check, null) },
-                                            modifier = Modifier.semantics { stateDescription = if (layer.global) "On" else "Off" },
-                                            onClick = { menu = false; actions.onLayerGlobal(layer, !layer.global) },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Rename") },
-                                            leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
-                                            onClick = { menu = false; renaming = layer },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Delete") },
-                                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                            onClick = {
-                                                menu = false
-                                                val from = if (layer.global) " from every map" else ""
-                                                deleting = "Delete \"${layer.name}\" and its ${countText(layerSize(layer))}$from? This can't be undone." to { actions.onDeleteLayer(layer) }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
                         },
                         colors = transparent,
                         modifier = Modifier
-                            .clickable(onClickLabel = if (open) "Collapse" else "Expand") { expanded[layer.id] = !open }
+                            .clickable(onClickLabel = if (open) "Collapse" else "Expand") { expanded[key] = !open }
                             .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
                     )
                 }
-                if (iconRow) item(key = "icons-${layer.id}") { TogglesRow(layer.name, items, icons) }
-                if (hinting && hintFor == layer.id) item(key = "hint-${layer.id}") { Hint() }
-                if (open) items(items, key = { it.id }) { FeatureRow(it, layerVisible = layer.visible) }
+                if (open) theirs.forEach { layerItems(it, mapShown = shown) }
             }
         }
         }

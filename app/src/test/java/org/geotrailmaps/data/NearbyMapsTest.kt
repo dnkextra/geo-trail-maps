@@ -1,0 +1,119 @@
+package org.geotrailmaps.data
+
+import org.geotrailmaps.geo.LatLon
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NearbyMapsTest {
+    private val area = LatLonBox(south = 49.0, west = -124.0, north = 49.5, east = -123.0)
+    private fun point(id: String, lat: Double = 49.2, lon: Double = -123.5, layer: String = FeatureLayer.DEFAULT_ID) =
+        Feature(id = id, type = FeatureType.POINT, name = id, points = listOf(LatLon(lat, lon)), color = 0, layerId = layer)
+    private fun trail(id: String, layer: String) =
+        Feature(id = id, type = FeatureType.LINE, name = id, points = listOf(LatLon(49.2, -123.5), LatLon(49.3, -123.4)), color = 0, layerId = layer)
+    private val hike = FeatureLayer(id = "hike", name = "Hike", color = 0, visible = true)
+    private val trails = FeatureLayer(id = "trails", name = "My trails", color = 0, kind = LayerKind.DRAWN_TRAILS, visible = false, trails = true)
+    private fun near(f: Feature) = overlaps(f, area)
+
+    /** Another map's features, as the map "b" keeps them. */
+    private val other = MapFeatures(
+        listOf(hike, trails),
+        listOf(point("hut"), point("far", lat = 60.0), point("camp", layer = "hike"), trail("ridge", "trails")),
+    ).withDefaultLayer()
+
+    @Test fun layersOfDifferentMapsNeverShareAnId() {
+        val a = nearbyPart("a", MapFeatures(features = listOf(point("1"))).withDefaultLayer(), ::near)
+        val b = nearbyPart("b", other, ::near)
+        val ids = (listOf(FeatureLayer.default()) + a.layers + b.layers).map { it.id }
+        assertEquals(ids.distinct(), ids)
+        for (l in b.layers) {
+            assertEquals("b", nearbyMapOf(l.id))
+            assertEquals("b", l.map)
+        }
+        assertEquals(listOf("default", "hike", "trails"), b.layers.map { storedLayerId(it.id) })
+        // This map's own and the global ones are known by their own ids.
+        for (id in listOf(FeatureLayer.DEFAULT_ID, FeatureLayer.DEFAULT_GLOBAL_ID, "hike")) {
+            assertNull(nearbyMapOf(id))
+            assertEquals(id, storedLayerId(id))
+        }
+    }
+
+    @Test fun onlyWhatsNearIsListedAndOnlyLayersWithSome() {
+        val part = nearbyPart("b", other, ::near)
+        assertEquals(listOf("hut", "camp", "ridge"), part.features.map { it.id })
+        val fewer = nearbyPart("b", other) { it.id == "camp" }
+        assertEquals(listOf("Hike"), fewer.layers.map { it.name })
+        assertEquals(MapFeatures(), nearbyPart("b", other) { false })
+    }
+
+    @Test fun aNeighboursEditGoesBackInItsOwnLayer() {
+        val shown = nearbyPart("b", other, ::near).features.first { it.id == "camp" }
+        val saved = other.withEdited(shown.copy(name = "Base camp"))
+        assertEquals("Base camp" to "hike", saved.features.single { it.id == "camp" }.let { it.name to it.layerId })
+        assertEquals(other.features.size, saved.features.size)
+    }
+
+    @Test fun drawnFeaturesShowAtFirstAndTheRestOnceTicked() {
+        val layers = nearbyPart("b", other, ::near).layers
+        fun MapFeatures.shown() = withNearbyShown(layers).filter { it.visible }.map { storedLayerId(it.id) }
+        val here = MapFeatures()
+        // However they look on their own map.
+        assertEquals(listOf("default"), here.shown())
+        assertEquals(listOf("default", "hike"), here.withNearby(nearbyLayerId("b", "hike"), true).shown())
+        assertEquals(emptyList<String>(), here.withNearby(nearbyLayerId("b", "default"), false).shown())
+        // Another map's layer with the same id isn't affected.
+        assertEquals(listOf("default"), here.withNearby(nearbyLayerId("c", "default"), false).shown())
+    }
+
+    @Test fun aHiddenMapHidesAllOfItAndKeepsWhichLayersWereTicked() {
+        val part = nearbyPart("b", other, ::near)
+        val own = point("mine")
+        val ticked = MapFeatures().withNearby(nearbyLayerId("b", "hike"), true)
+        fun MapFeatures.shown() = (listOf(FeatureLayer.default()) + withNearbyShown(part.layers)).let { shownOf(it, listOf(own) + part.features) }.map { it.id }
+        assertEquals(listOf("mine", "hut", "camp"), ticked.shown())
+        val hidden = ticked.withNearby("b", false)
+        assertEquals(listOf("mine"), hidden.shown())
+        assertFalse(hidden.showsNearby("b"))
+        assertTrue(hidden.showsNearby("c"))
+        assertEquals(listOf("mine", "hut", "camp"), hidden.withNearby("b", true).shown())
+    }
+
+    @Test fun aHiddenFeatureIsHiddenOnEveryMap() {
+        val part = nearbyPart("b", other.withVisible(setOf("hut"), false), ::near)
+        assertEquals(emptyList<String>(), MapFeatures().let { it.shownOf(it.withNearbyShown(part.layers), part.features) }.map { it.id })
+    }
+
+    @Test fun nearbyTrailsCountHiddenOrNotUnlessTheirMapIsHidden() {
+        val part = nearbyPart("b", other, ::near)
+        val own = trail("own", FeatureLayer.DEFAULT_ID).copy(trail = true, visible = false)
+        fun MapFeatures.trails() = trailsOf(withNearbyShown(part.layers), part.features + own).map { it.id }
+        assertEquals(listOf("ridge", "own"), MapFeatures().trails())
+        assertEquals(listOf("ridge", "own"), MapFeatures().withNearby(nearbyLayerId("b", "trails"), false).trails())
+        assertEquals(listOf("own"), MapFeatures().withNearby("b", false).trails())
+    }
+
+    @Test fun theExtentCoversFeaturesOutsideTheirMap() {
+        assertNull(extentOf(emptyList()))
+        assertEquals(LatLonBox(49.2, -123.5, 60.0, -123.4), extentOf(other.features))
+        assertFalse(mayReach(null, area))
+        assertTrue(mayReach(extentOf(other.features), area))
+        assertFalse(mayReach(extentOf(listOf(point("far", lat = 60.0))), area))
+    }
+
+    /** What isn't read because of its extent must never be something that would show. */
+    @Test fun nothingNearIsEverSkippedAcrossTheDateLine() {
+        val lons = listOf(-179.9, -179.0, -178.0, 0.0, 178.0, 179.0, 179.9)
+        val areas = listOf(
+            LatLonBox(-17.0, 179.5, -16.0, 180.5), LatLonBox(-17.0, -180.5, -16.0, -179.5),
+            LatLonBox(-17.0, 178.9, -16.0, 179.1), LatLonBox(-17.0, -0.5, -16.0, 0.5),
+        )
+        for (a in lons) for (b in lons) for (box in areas) {
+            val list = listOf(point("a", -16.5, a), point("b", -16.5, b))
+            if (list.any { overlaps(it, box) }) assertTrue("$a $b $box", mayReach(extentOf(list), box))
+        }
+        // Either side of the date line, the box is a narrow one.
+        assertEquals(0.2, extentOf(listOf(point("a", -16.5, -179.9), point("b", -16.5, 179.9)))!!.let { it.east - it.west }, 1e-6)
+    }
+}

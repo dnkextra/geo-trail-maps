@@ -8,22 +8,23 @@ import kotlinx.coroutines.runBlocking
 import org.geotrailmaps.geo.LatLon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class FeatureScopeTest {
+class FeatureMovesTest {
     private val map = LatLonBox(south = 49.0, west = -124.0, north = 49.5, east = -123.0)
     private fun point(name: String = "Point 1", lat: Double = 49.2, lon: Double = -123.5) =
         Feature(id = name, type = FeatureType.POINT, name = name, points = listOf(LatLon(lat, lon)), color = 0, icon = "⛺", visible = false)
 
-    @Test fun drawnFeaturesHaveTheirOwnScope() {
+    @Test fun onlyDrawnFeaturesMoveByThemselves() {
         val f = point()
-        assertEquals(FeatureScope.THIS_MAP, f.scope) // as every one drawn before there was a choice
-        assertEquals(FeatureScope.ALL_MAPS, f.copy(layerId = FeatureLayer.DEFAULT_GLOBAL_ID).scope)
-        assertNull(f.copy(layerId = "imported").scope)
+        assertTrue(f.movesAlone)
+        assertTrue(f.copy(layerId = FeatureLayer.DEFAULT_GLOBAL_ID).movesAlone)
+        assertTrue(f.copy(layerId = nearbyLayerId("other", FeatureLayer.DEFAULT_ID)).movesAlone) // from another map
+        assertFalse(f.copy(layerId = "imported").movesAlone)
+        assertFalse(f.copy(layerId = nearbyLayerId("other", "imported")).movesAlone)
         val times = TrackData(times = listOf(1L, 2L), elevations = listOf(null, null))
-        assertNull(f.copy(type = FeatureType.LINE, points = f.points + f.points, track = times).scope)
+        assertFalse(f.copy(type = FeatureType.LINE, points = f.points + f.points, track = times).movesAlone)
     }
 
     @Test fun onlyFeaturesTheMapWouldShowCanGoOnAllMaps() {

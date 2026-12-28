@@ -9,6 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import org.geotrailmaps.live.LiveChecks
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
@@ -22,6 +28,16 @@ import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.canShowOnAllMaps
 import org.geotrailmaps.data.moveFeature
 import org.geotrailmaps.data.nearbyBox
+import org.geotrailmaps.data.nearbyMapOf
+import org.geotrailmaps.data.nearbyPart
+import org.geotrailmaps.data.shownOf
+import org.geotrailmaps.data.shows
+import org.geotrailmaps.data.showsNearby
+import org.geotrailmaps.data.storedLayerId
+import org.geotrailmaps.data.trailsOf
+import org.geotrailmaps.data.withNearby
+import org.geotrailmaps.data.withNearbyShown
+import org.geotrailmaps.data.LatLonBox
 import org.geotrailmaps.geo.Geodesy
 import org.geotrailmaps.data.overlaps
 import org.geotrailmaps.data.withSurroundings
@@ -109,7 +125,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
      */
     @Volatile private var paperColors: Pair<Int, Int>? = null
 
-    /** This map's own layers and features. */
+    /** This map's own layers and features; kept current by [followFeatures], as are [neighbours]. */
     private var local by mutableStateOf(library.loadFeatures(entry.id))
     /** All the global layers; kept current by [followGlobal] while the map is open. */
     private var global by mutableStateOf(library.global.value)
@@ -117,10 +133,75 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     var nearbyBox by mutableStateOf(entry.nearbyBox())
         private set
 
-    /** Global features reaching in here show, whole; it follows an off-map area as that grows. */
+    /** Global features and other maps' reaching in here show, whole; it follows an off-map area as that grows. */
     private val globalBox by derivedStateOf { nearbyBox?.withSurroundings() }
 
     suspend fun followGlobal(): Nothing = library.global.collect { global = it }
+
+    /** Another map with something near this one, and all that's kept with it. */
+    private class Neighbour(val map: MapEntry, val data: MapFeatures)
+    /** By name, archived ones last. They come in one by one after the map has opened: see [followNearby]. */
+    private var neighbours by mutableStateOf(emptyList<Neighbour>())
+    /** Whether [neighbours] is all of them by now. */
+    private var nearbyReady by mutableStateOf(false)
+    suspend fun awaitNearby() { snapshotFlow { nearbyReady }.first { it } }
+
+    /** This map and those near it may also be changed by a move that was under way when the last map closed. */
+    suspend fun followFeatures(): Nothing = library.features.collect { takeChanges() }
+
+    private fun takeChanges() {
+        val latest = library.features.value
+        latest[entry.id]?.let { local = it }
+        if (neighbours.any { n -> latest[n.map.id].let { it != null && it !== n.data } }) {
+            neighbours = neighbours.map { n -> latest[n.map.id]?.let { Neighbour(n.map, it) } ?: n }
+        }
+    }
+
+    /**
+     * Finds the features kept with other maps near this one, while [on], archived maps' too. Each
+     * map is read in the background, one at a time, and shows as soon as it's ready.
+     */
+    suspend fun followNearby(on: Flow<Boolean>) =
+        combine(on, library.maps.map { all -> all.filter { it.id != entry.id } }, snapshotFlow { globalBox }) { show, maps, box ->
+            box to if (show && box != null) maps.sortedWith(compareBy({ it.archived }, { it.name.lowercase() })) else emptyList()
+        }.distinctUntilChanged().collectLatest { (box, maps) ->
+            nearbyReady = false
+            val order = maps.withIndex().associate { (i, m) -> m.id to i }
+            neighbours = neighbours.filter { it.map.id in order }
+            lastParts.keys.retainAll(order.keys)
+            for (m in maps) {
+                if (neighbours.any { it.map.id == m.id }) continue
+                val (data, part) = withContext(Dispatchers.IO) {
+                    library.nearbyFeatures(m.id, box!!)?.let { d -> d to nearbyPart(m.id, d) { overlaps(it, box) } }?.takeIf { it.second.features.isNotEmpty() }
+                        // Projected here too, so a frame doesn't stall on long tracks.
+                        ?.also { (_, near) -> geometry?.let { g -> near.features.forEach { g.shape(it) } } }
+                } ?: continue
+                lastParts[m.id] = Triple(data, box, part)
+                neighbours = (neighbours + Neighbour(m, library.features.value[m.id] ?: data)).sortedBy { order[it.map.id] }
+            }
+            nearbyReady = true
+            withContext(Dispatchers.IO) { library.saveExtents() }
+        }
+
+    /** What each of [neighbours] had near this map, to only look through one again when it changes. */
+    private val lastParts = HashMap<String, Triple<MapFeatures, LatLonBox?, MapFeatures>>()
+    private val nearbyParts by derivedStateOf {
+        val box = globalBox
+        neighbours.map { n ->
+            val last = lastParts[n.map.id]?.takeIf { it.first === n.data && it.second == box }
+            last?.third ?: nearbyPart(n.map.id, n.data, ::isNear).also { lastParts[n.map.id] = Triple(n.data, box, it) }
+        }
+    }
+
+    /** The other maps with something listed here. */
+    val nearbyMaps: List<MapEntry> by derivedStateOf { neighbours.zip(nearbyParts).filter { (_, part) -> part.features.isNotEmpty() }.map { it.first.map } }
+
+    /** The other map [layerId] is kept with, or null if it's this one's or global. */
+    fun otherMap(layerId: String): MapEntry? = nearbyMapOf(layerId)?.let { id -> neighbours.find { it.map.id == id }?.map }
+
+    /** Whether anything from the other map [id] shows here: see [org.geotrailmaps.data.showsNearby]. */
+    fun showsNearby(id: String) = local.showsNearby(id)
+    fun setNearbyShown(id: String, shown: Boolean) { changeLocal { it.withNearby(id, shown) } }
 
     /**
      * An off-map area grows to take in its own features, and the track being recorded while
@@ -186,34 +267,43 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         MapFeatures(global.layers.filter { it.id in ids }, shown)
     }
 
-    /** What's drawn on this map: the global layers near it first, then its own. */
+    /**
+     * The layers on this map: its own first, then those on all maps, then other maps' near it. Their
+     * ids are how they're told apart here: another map's is a [org.geotrailmaps.data.nearbyLayerId].
+     */
     val layers: List<FeatureLayer> by derivedStateOf {
-        val g = globalHere.layers.map { it.copy(global = true, visible = it.id !in local.hiddenGlobal) }
-        // A layer half-way through moving between the two (the app was killed) is shown once.
-        val ids = global.layers.map { it.id }.toSet()
-        // The two layers of drawn features together, first.
-        (g + local.layers.filter { it.id !in ids }).sortedBy { !it.kind.drawn }
+        // A layer half-way through moving between two places (the app was killed) is shown once.
+        val ids = global.layers.mapTo(HashSet()) { it.id }
+        // Drawn features first.
+        val g = globalHere.layers.map { it.copy(global = true, visible = it.id !in local.hiddenGlobal) }.sortedBy { !it.kind.drawn }
+        val others = local.withNearbyShown(nearbyParts.flatMap { it.layers }.filter { storedLayerId(it.id) !in ids })
+        local.layers.filter { it.id !in ids } + g + others
     }
+    /** In [layers], drawn in this order: this map's own go over the rest. */
     val features: List<Feature> by derivedStateOf {
-        val ids = global.features.map { it.id }.toSet()
-        globalHere.features + local.features.filter { it.id !in ids }
+        // One moving between two places is in both for a moment: shown once.
+        val ids = global.features.mapTo(HashSet()) { it.id }
+        val own = local.features.filter { ids.add(it.id) }
+        nearbyParts.flatMap { it.features }.filter { ids.add(it.id) } + globalHere.features + own
     }
 
     // The library's copy, not [global]: that catches up a frame later (e.g. a track just saved).
     private fun isGlobal(layerId: String?) = layerId != null && library.global.value.layers.any { it.id == layerId }
     private fun isGlobalFeature(id: String) = library.global.value.features.any { it.id == id }
 
-    private fun changeLocal(notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> {
-        local = change(local)
-        return library.saveFeatures(entry.id, local, notify)
-    }
+    /** Changes what's kept with map [id]: this one, or one near it. Always from the library's copy, which has every change made. */
+    private fun changeMap(id: String, notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> =
+        library.updateFeatures(id, notify, change).also { takeChanges() }
+
+    private fun changeLocal(notify: Boolean = true, change: (MapFeatures) -> MapFeatures) = changeMap(entry.id, notify, change)
 
     private fun changeGlobal(notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> =
         library.updateGlobal(notify, change = change).also { global = library.global.value }
 
-    /** Changes the layer or feature list holding [global] items, or this map's. */
-    private fun change(global: Boolean, notify: Boolean = true, change: (MapFeatures) -> MapFeatures) =
-        if (global) changeGlobal(notify, change) else changeLocal(notify, change)
+    /** Changes layer [id] where it's kept; [change] gets its id there. */
+    private fun changeLayer(id: String, change: MapFeatures.(String) -> MapFeatures) {
+        if (isGlobal(id)) changeGlobal { it.change(id) } else changeMap(nearbyMapOf(id) ?: entry.id) { it.change(storedLayerId(id)) }
+    }
 
     /** Page positions of features, for fast drawing; null for maps without georeferencing. */
     val geometry = entry.geo?.let { g ->
@@ -308,22 +398,17 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         }
     }
 
-    /** Whether [f], drawn on this map, can show on all maps: see [org.geotrailmaps.data.canShowOnAllMaps]. */
+    /** Whether [f], on this map, can be kept with all maps: see [org.geotrailmaps.data.canShowOnAllMaps]. */
     fun canShowOnAllMaps(f: Feature) = canShowOnAllMaps(f, globalBox, entry.offMap)
 
-    /** Adds [f], just drawn on this map: to show on [allMaps] if it can, else kept with this map. */
-    fun addDrawn(f: Feature, allMaps: Boolean) {
-        if (!allMaps || !canShowOnAllMaps(f) || !makeRoom(f)) return run { changeLocal { it.withDrawnHere(f) } }
-        changedHere += f.id
-        changeGlobal { it.withDrawnGlobal(f, MapStyle.pointColor.toArgb()) }
-        setLayerVisible(FeatureLayer.DEFAULT_GLOBAL_ID, true) // it may be hidden here
-    }
+    /** Keeps [f], just drawn on this map, with it. */
+    fun addDrawn(f: Feature) { changeLocal { it.withDrawnHere(f) } }
 
     /**
-     * An off-map area grows from its own features (see [growArea]), so before one here goes to
+     * An off-map area grows from its own features (see [growArea]), so before one far away goes to
      * all maps, the area is grown to take it in. False if that couldn't be saved.
      */
-    private fun makeRoom(f: Feature) = !entry.offMap || growTo(f.points)
+    private fun makeRoom(f: Feature) = isNear(f) || growTo(f.points)
 
     /** Saves changes made to [feature], wherever it's kept by now. */
     fun edit(feature: Feature) {
@@ -338,15 +423,18 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Changes features [ids] where they're kept: in both places, for one that's moving between them (see [moveFeature]). */
     private fun changeFeatures(ids: Set<String>, change: (MapFeatures) -> MapFeatures) {
-        if (local.features.any { it.id in ids }) changeLocal(change = change)
+        for ((map, data) in listOf(entry.id to local) + neighbours.map { it.map.id to it.data }) {
+            if (data.features.any { it.id in ids }) changeMap(map, change = change)
+        }
         if (library.global.value.features.any { it.id in ids }) changeGlobal(change = change)
     }
 
-    private val here = object : FeatureStore {
+    private inner class MapStore(private val map: String) : FeatureStore {
         // The library's copy: a move can finish after this map is closed, and opened again.
-        override val data get() = library.loadFeatures(entry.id)
-        override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeLocal(notify) { change(data) }
+        override val data get() = library.loadFeatures(map)
+        override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeMap(map, notify, change)
     }
+    private val here = MapStore(entry.id)
     private val everywhere = object : FeatureStore {
         override val data get() = library.global.value
         override fun change(notify: Boolean, change: (MapFeatures) -> MapFeatures) = changeGlobal(notify, change)
@@ -354,7 +442,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** One move at a time, each to the end: a second waits for it. */
     private val featureMoves = Mutex()
 
-    /** Shows drawn feature [id] on all maps, or keeps it with this one (see [moveFeature]). False if it didn't move. */
+    /** Moves drawn feature [id], from whichever map it's kept with, to all maps, or from there to this one (see [moveFeature]). False if it didn't move. */
     suspend fun setFeatureGlobal(id: String, toGlobal: Boolean): Boolean = withContext(NonCancellable) {
         featureMoves.withLock {
             if (toGlobal == isGlobalFeature(id)) return@withLock true
@@ -362,7 +450,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
             if (toGlobal) {
                 if (!canShowOnAllMaps(f) || !makeRoom(f)) return@withLock false
                 changedHere += id
-                if (!moveFeature(id, here, everywhere) { withDrawnGlobal(it, MapStyle.pointColor.toArgb()) }) return@withLock false
+                if (!moveFeature(id, MapStore(nearbyMapOf(f.layerId) ?: entry.id), everywhere) { withDrawnGlobal(it, MapStyle.pointColor.toArgb()) }) return@withLock false
                 setLayerVisible(FeatureLayer.DEFAULT_GLOBAL_ID, true) // it may be hidden here
             } else if (!moveFeature(id, everywhere, here) { withDrawnHere(it) }) {
                 return@withLock false
@@ -378,14 +466,28 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     fun renameLayer(id: String, name: String) {
-        change(isGlobal(id)) { d -> d.withLayer(id) { it.copy(name = name) } }
+        changeLayer(id) { stored -> withLayer(stored) { it.copy(name = name) } }
     }
 
-    /** A global layer is shown or hidden on this map only. */
+    /** A global layer, or another map's, is shown or hidden on this map only. */
     fun setLayerVisible(id: String, visible: Boolean) {
         if (layers.find { it.id == id }?.visible == visible) return
-        if (isGlobal(id)) changeLocal { d -> d.copy(hiddenGlobal = if (visible) d.hiddenGlobal - id else d.hiddenGlobal + id) }
-        else changeLocal { d -> d.withLayer(id) { it.copy(visible = visible) } }
+        changeLocal { d ->
+            when {
+                isGlobal(id) -> d.copy(hiddenGlobal = if (visible) d.hiddenGlobal - id else d.hiddenGlobal + id)
+                nearbyMapOf(id) != null -> d.withNearby(id, visible)
+                else -> d.withLayer(id) { it.copy(visible = visible) }
+            }
+        }
+    }
+
+    /** Whether [layer] is drawn here: it's shown, and so is the other map it's kept with, if it is. */
+    fun shows(layer: FeatureLayer) = local.shows(layer)
+
+    /** Makes sure layer [id] is drawn here. */
+    fun revealLayer(id: String) {
+        nearbyMapOf(id)?.takeIf { !showsNearby(it) }?.let { setNearbyShown(it, true) }
+        setLayerVisible(id, true)
     }
 
     fun setFeatureVisible(id: String, visible: Boolean) = updateFeature(id, { it.visible == visible }) { it.copy(visible = visible) }
@@ -399,7 +501,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Uses the layer's lines (only those in [folders], if given) for trail distance, or stops. */
     fun setLayerTrails(id: String, trails: Boolean, folders: Set<String>?) {
-        change(isGlobal(id)) { d -> d.withLayer(id) { it.copy(trails = trails, trailGroups = folders.takeIf { trails }) } }
+        changeLayer(id) { stored -> withLayer(stored) { it.copy(trails = trails, trailGroups = folders.takeIf { trails }) } }
     }
 
     /** Uses line [id] for trail distance by itself, or stops. */
@@ -411,8 +513,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     }
 
     /**
-     * Moves a layer and everything in it to the global layers, so it shows on every map it
-     * reaches or comes near, or back to this map only (taking its features beyond this map with it).
+     * Moves a layer and everything in it, from this map or one near it, to the global layers, so it
+     * shows on every map it reaches or comes near, or from there to this map (taking its features beyond this map with it).
      * It's removed from where it was only once it's written where it's going, so a failed write
      * (e.g. storage full; the user is told) leaves it where it was, and dying in between leaves
      * it in both (shown once, and tidied by the next move), never lost. False if it didn't move.
@@ -431,24 +533,31 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     private suspend fun moveLayer(id: String, toGlobal: Boolean): Boolean {
         if (toGlobal == isGlobal(id)) return true
-        val from = if (toGlobal) local else library.global.value
-        val layer = from.layers.find { it.id == id } ?: return false
-        val moving = from.features.filter { it.layerId == id }
+        // Global layers and this map's own have the same id here as where they're kept.
+        val stored = storedLayerId(id)
+        val owner = nearbyMapOf(id) ?: entry.id
+        val shownHere = layers.find { it.id == id }?.let(::shows) ?: return false
+        val listedHere = features.filter { it.layerId == id }.map { it.id }
+        val from = if (toGlobal) library.loadFeatures(owner) else library.global.value
+        val layer = from.layers.find { it.id == stored } ?: return false
+        val moving = from.features.filter { it.layerId == stored }
         val ids = moving.map { it.id }.toSet()
         // Replacing any copy left in the destination by an earlier, interrupted move.
-        fun MapFeatures.add(l: FeatureLayer) = copy(layers = layers.filter { it.id != id } + l, features = features.filter { it.id !in ids } + moving)
-        fun MapFeatures.remove() = copy(layers = layers.filter { it.id != id }, features = features.filter { it.layerId != id && it.id !in ids })
+        fun MapFeatures.add(l: FeatureLayer) = copy(layers = layers.filter { it.id != stored } + l, features = features.filter { it.id !in ids } + moving)
+        fun MapFeatures.remove() = copy(layers = layers.filter { it.id != stored }, features = features.filter { it.layerId != stored && it.id !in ids })
+        fun MapFeatures.showingGlobal(shown: Boolean) = copy(hiddenGlobal = if (shown) hiddenGlobal - stored else hiddenGlobal + stored)
         if (toGlobal) {
-            changedHere += ids // first, so its far parts don't vanish from this map meanwhile
+            changedHere += listedHere // first, so its far parts don't vanish from this map meanwhile
             if (!changeGlobal { it.add(layer.copy(visible = true)) }.await()) {
                 changeGlobal(notify = false) { it.remove() }
                 return false
             }
-            changeLocal { d -> d.remove().copy(hiddenGlobal = if (layer.visible) d.hiddenGlobal else d.hiddenGlobal + id) }
+            // It stays as it was on both this map and its own.
+            changeMap(owner) { d -> d.remove().showingGlobal(layer.visible) }
+            if (owner != entry.id) changeLocal { it.showingGlobal(shownHere) }
         } else {
-            val hidden = id in local.hiddenGlobal
-            if (!changeLocal { d -> d.add(layer.copy(visible = !hidden)).copy(hiddenGlobal = d.hiddenGlobal - id) }.await()) {
-                changeLocal(notify = false) { d -> d.remove().copy(hiddenGlobal = if (hidden) d.hiddenGlobal + id else d.hiddenGlobal) }
+            if (!changeLocal { d -> d.add(layer.copy(visible = shownHere)).showingGlobal(true) }.await()) {
+                changeLocal(notify = false) { d -> d.remove().showingGlobal(shownHere) }
                 return false
             }
             changeGlobal { it.remove() }
@@ -457,8 +566,8 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         return true
     }
 
-    /** The lines used for trail distance; a new value only when they change. */
-    val trailFeatures by derivedStateOf { Trails.features(layers, features) }
+    /** The lines used for trail distance, those of maps near this one included; a new value only when they change. */
+    val trailFeatures by derivedStateOf { local.trailsOf(layers, features) }
     val trailLines by derivedStateOf { trailFeatures.flatMap { it.segments } }
 
     /**
@@ -511,7 +620,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /** The lines already picked from the map: page positions of their ends, and their sizes. */
     val pickedLineEnds by derivedStateOf {
         val geo = entry.geo
-        val layer = layers.find { it.kind == LayerKind.MAP_LINES }
+        val layer = local.layers.find { it.kind == LayerKind.MAP_LINES }
         if (geo == null || layer == null) emptyList()
         else features.filter { it.layerId == layer.id && it.points.isNotEmpty() }
             .map { f -> Triple(geo.toPage(f.points.first()), geo.toPage(f.points.last()), f.points.size) }
@@ -543,9 +652,11 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
     /**
      * The trails, joined: lines in the PDF's own trail, path or road layers, plus
      * [trailLines] and any [extra] (trails drawn but not saved yet). Built in the background,
-     * and again only when [trailLines] change (always, with extras).
+     * and again only when [trailLines] change (always, with extras). Waits for nearby maps' trails,
+     * so it isn't built, and routes found, again as each one comes in.
      */
     suspend fun trailNetwork(extra: List<List<LatLon>> = emptyList()): TrailNetwork {
+        awaitNearby()
         val imported = trailLines
         if (extra.isNotEmpty()) {
             val pdf = trailCache.lock.withLock { pdfTrails() }
@@ -553,7 +664,7 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
         }
         return trailCache.lock.withLock {
             trailCache.network?.takeIf { it.first == imported }?.second
-                ?: withContext(Dispatchers.Default) { TrailNetwork(pdfTrails() + imported) }.also { trailCache.network = imported to it }
+                ?: withContext(Dispatchers.Default) { TrailNetwork(pdfTrails() + imported) }.also { trailCache.network = imported to it; library.networkBuilt(entry.id) }
         }
     }
 
@@ -570,26 +681,24 @@ class MapSession(val entry: MapEntry, val library: MapLibrary) : Closeable {
 
     /** Makes sure [f] can be seen: unhides it and its layer. */
     fun reveal(f: Feature) {
-        setLayerVisible(f.layerId, true)
+        revealLayer(f.layerId)
         setFeatureVisible(f.id, true)
     }
 
     /** Visible features in visible layers: what's drawn and tappable. */
-    val shownFeatures: List<Feature> by derivedStateOf {
-        val hidden = layers.filter { !it.visible }.map { it.id }.toSet()
-        if (hidden.isEmpty() && features.all { it.visible }) features
-        else features.filter { it.visible && it.layerId !in hidden }
-    }
+    val shownFeatures: List<Feature> by derivedStateOf { local.shownOf(layers, features) }
 
-    /** How many features layer [id] has in all: a global one can have more than show on this map. */
-    fun layerSize(id: String) = (if (isGlobal(id)) library.global.value.features else features).count { it.layerId == id }
+    /** Everything in layer [id] where it's kept: a global one, or another map's, can have more than show on this map. */
+    private fun inLayer(id: String) = (if (isGlobal(id)) library.global.value else library.loadFeatures(nearbyMapOf(id) ?: entry.id))
+        .features.filter { it.layerId == storedLayerId(id) }
 
-    /** Removes a layer together with everything imported in it; a global one from every map. */
+    /** How many features layer [id] has in all. */
+    fun layerSize(id: String) = inLayer(id).size
+
+    /** Removes a layer together with everything imported in it, wherever it's kept. */
     fun deleteLayer(id: String) {
-        // A global layer's features aren't all on this map.
-        val all = if (isGlobal(id)) library.global.value.features else features
-        LiveChecks.featuresDeleted(all.filter { it.layerId == id }.map { it.id })
-        change(isGlobal(id)) { it.removeLayer(id) }
+        LiveChecks.featuresDeleted(inLayer(id).map { it.id })
+        changeLayer(id) { removeLayer(it) }
     }
 
     override fun close() {

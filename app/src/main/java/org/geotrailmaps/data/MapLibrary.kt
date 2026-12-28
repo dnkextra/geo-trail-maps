@@ -34,6 +34,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.ref.SoftReference
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -169,6 +170,8 @@ class ImportException(message: String) : Exception(message)
 internal const val MAX_PDF_BYTES = 1L shl 30
 /** Longer side of the stored page preview, in pixels: quick to read, sharp enough for a moment. */
 private const val PREVIEW_SIZE = 1024
+/** How many maps' trail networks are kept at a time. */
+private const val MAX_NETWORKS = 3
 
 /**
  * Copies a PDF from [input] to [out], checking it looks like a PDF before copying the rest and
@@ -345,7 +348,7 @@ class MapLibrary(private val context: Context) {
         }
         _maps.update { (it + named).sortedBy { m -> m.name.lowercase() } }
         // Anything kept before it was saved (e.g. a layer hidden here) is written now, with it.
-        features[named.id]?.let { saveFeatures(named.id, it) }
+        _features.value[named.id]?.let { saveFeatures(named.id, it) }
         return named.name
     }
 
@@ -394,7 +397,7 @@ class MapLibrary(private val context: Context) {
     fun isStored(id: String): Boolean {
         if (_global.value.features.any { it.id == id }) return true
         return _maps.value.any { m ->
-            features[m.id]?.features?.any { it.id == id }
+            loaded(m.id)?.features?.any { it.id == id }
                 ?: featuresFile(m.id).takeIf { it.exists() }?.let { f -> runCatching { f.readUnzippedText().contains("\"$id\"") }.getOrDefault(true) }
                 ?: false
         }
@@ -402,7 +405,8 @@ class MapLibrary(private val context: Context) {
 
     fun delete(id: String) {
         File(root, id).deleteRecursively()
-        features.remove(id)
+        _features.update { it - id }
+        clean.remove(id)
         featuresVersion.incrementAndGet()
         nameCounts.remove(id)
         trailCaches.remove(id)
@@ -425,9 +429,30 @@ class MapLibrary(private val context: Context) {
     /** Map [id]'s trail cache, so reopening a map doesn't read and join its trails again. */
     fun trailCache(id: String): TrailCache = trailCaches.getOrPut(id) { TrailCache() }
 
-    // Features are kept in memory once loaded, so a reopened map never sees a stale file
-    // while a write is still queued. Writes run in order on one thread.
-    private val features = ConcurrentHashMap<String, MapFeatures>()
+    private val networks = ArrayDeque<String>()
+
+    /** Map [id]'s network was built: only the last few are kept, as each can hold the trails of all the maps near it. */
+    fun networkBuilt(id: String) = synchronized(networks) {
+        networks.remove(id)
+        networks.addLast(id)
+        while (networks.size > MAX_NETWORKS) trailCaches[networks.removeFirst()]?.network = null
+    }
+
+    // Features are kept in memory once a map is opened or changed, so a reopened map never sees a
+    // stale file while a write is still queued. Writes run in order on one thread.
+    private val _features = MutableStateFlow<Map<String, MapFeatures>>(emptyMap())
+    /** The features of maps opened or changed since the app started, by map id: always the latest. */
+    val features: StateFlow<Map<String, MapFeatures>> = _features
+
+    /**
+     * Those of maps only read to show on others near them, just as in their files. Let go of when
+     * memory is short, once no open map shows them; changing or opening one keeps it in [_features].
+     */
+    private val clean = ConcurrentHashMap<String, SoftReference<MapFeatures>>()
+    private fun loaded(id: String): MapFeatures? = _features.value[id] ?: clean[id]?.get()
+
+    /** Held while a map's file is read, so it's only read once at a time: a damaged one is moved aside, and mustn't be taken for what's saved after. */
+    private val reading = ConcurrentHashMap<String, Any>()
     private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     /** Each map's feature names, counted (see [featureNames]); dropped when its features change. */
@@ -446,7 +471,7 @@ class MapLibrary(private val context: Context) {
             ensureActive()
             nameCounts[m.id]?.let { add(it); continue }
             val version = featuresVersion.get()
-            val names = features[m.id]?.features?.map { it.name } ?: readNames(featuresFile(m.id))
+            val names = loaded(m.id)?.features?.map { it.name } ?: readNames(featuresFile(m.id))
             val counts = PointNames.count(names.orEmpty().asSequence())
             add(counts)
             // Not kept if the file couldn't be read (tried again next time), or the map changed meanwhile.
@@ -475,18 +500,87 @@ class MapLibrary(private val context: Context) {
         }
     }
 
-    fun loadFeatures(id: String): MapFeatures {
-        var tidied = false
-        val data = features.getOrPut(id) {
-            // Leftovers are only looked for here, the first time a map is read since the app
-            // started: nothing can have moved to or from it yet, so a copy in both places is from
-            // before, and the global one was already on disk. Any later, a move could be under way.
-            val read = readFeatures(featuresFile(id), "This map's points, lines and tracks couldn't be read, so it opened without them.").withDefaultLayer()
-            read.withoutLeftovers(drawnGlobalAtStart).also { tidied = it !== read }
+    /** Map [id]'s features, to open or change it. Reads its file the first time, so off the main thread then. */
+    fun loadFeatures(id: String): MapFeatures = _features.value[id] ?: synchronized(reading.getOrPut(id) { Any() }) {
+        loaded(id)?.let { keep(id, it) }
+            ?: tidied(id, readFeatures(featuresFile(id), "The features kept with \"${get(id)?.name ?: "this map"}\" couldn't be read.")).let { keep(id, it) }
+    }
+
+    /** Keeps [data] as map [id]'s, unless it has changed since it was read. */
+    private fun keep(id: String, data: MapFeatures): MapFeatures {
+        _features.update { if (id in it) it else it + (id to data) }
+        clean.remove(id)
+        return _features.value[id] ?: data
+    }
+
+    /**
+     * What was [read] from map [id]'s file, ready to use, and without leftovers. Those are only
+     * looked for when a map is read: nothing can have moved to or from it yet since the app started
+     * (that keeps it in memory), so a copy in both places is from before, and the global one was
+     * already on disk. Any later, a move could be under way.
+     */
+    private fun tidied(id: String, read: MapFeatures): MapFeatures {
+        val data = read.withDefaultLayer()
+        val tidy = data.withoutLeftovers(drawnGlobalAtStart)
+        if (tidy === data) return data
+        return keep(id, tidy).also {
+            // Written as it is by then, not as read: it may have changed since.
+            writeScope.launch { _features.value[id]?.let { if (File(root, id).exists()) writeFeatures(featuresFile(id), it) } }
         }
-        // Written as it is by then, not as read: it may have changed since.
-        if (tidied) writeScope.launch { features[id]?.let { if (File(root, id).exists()) writeFeatures(featuresFile(id), it) } }
-        return data
+    }
+
+    /**
+     * Map [id]'s features, to show on another map near them: null if none can be within [area], or
+     * there are none. Its file isn't read if it's known from before that nothing in it is. One that
+     * can't be read is left as it is, for the map itself to deal with when it's opened. Reads
+     * storage, so off the main thread.
+     */
+    fun nearbyFeatures(id: String, area: LatLonBox): MapFeatures? {
+        loaded(id)?.let { return it.takeIf { d -> mayReach(extentOf(d.features), area) } }
+        val file = featuresFile(id)
+        // From before it's read: if it's written meanwhile, the extent isn't taken for the new file's.
+        val stamp = "${file.lastModified()} ${file.length()}"
+        if (!file.exists()) return null
+        extents[id]?.takeIf { it.stamp == stamp }?.let { if (!mayReach(it.box, area)) return null }
+        return synchronized(reading.getOrPut(id) { Any() }) {
+            loaded(id)?.let { return@synchronized it }
+            val data = try {
+                tidied(id, parseFeatures(file.readUnzippedText()))
+            } catch (e: Exception) {
+                return@synchronized null
+            } catch (e: OutOfMemoryError) {
+                return@synchronized null // it's only an extra: better without it than closing the app
+            }
+            val box = extentOf(data.features)
+            extents[id] = Extent(stamp, box)
+            data.takeIf { mayReach(box, area) }?.also { if (id !in _features.value) clean[id] = SoftReference(it) }
+        }
+    }
+
+    /** Where all of a map's features are ([extentOf]), and which version of its file that's of. */
+    private class Extent(val stamp: String, val box: LatLonBox?)
+
+    // In the cache, as it can always be found again.
+    private val extentsFile = File(context.cacheDir, "feature-extents.json")
+    private val extents: ConcurrentHashMap<String, Extent> by lazy {
+        ConcurrentHashMap<String, Extent>().apply {
+            runCatching {
+                val o = JSONObject(extentsFile.readText())
+                for (id in o.keys()) {
+                    val e = o.getJSONArray(id)
+                    put(id, Extent(e.getString(0), if (e.length() == 1) null else LatLonBox(e.getDouble(1), e.getDouble(2), e.getDouble(3), e.getDouble(4))))
+                }
+            }
+        }
+    }
+
+    /** Keeps what [nearbyFeatures] found out for the next time the app runs. Off the main thread. */
+    fun saveExtents() = synchronized(extentsFile) {
+        val json = JSONObject()
+        for ((id, e) in extents) if (get(id) != null) json.put(id, JSONArray(listOf(e.stamp) + (e.box?.let { listOf(it.south, it.west, it.north, it.east) }.orEmpty())))
+        val text = json.toString()
+        runCatching { if (!extentsFile.exists() || extentsFile.readText() != text) extentsFile.writeTextAtomically(text) }
+        Unit
     }
 
     private fun readFeatures(file: File, damagedMessage: String, report: (String) -> Unit = { _messages.tryEmit(it) }): MapFeatures {
@@ -585,19 +679,26 @@ class MapLibrary(private val context: Context) {
             layers = List(layers.length()) { layerFromJson(layers.getJSONObject(it)) },
             features = List(list.length()) { list.getJSONObject(it) }.mapNotNull { if (it.has(IN_OWN_FILE)) readTrack(it.getString("id")) else featureFromJson(it) },
             hiddenGlobal = hidden?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty(),
+            nearby = o.optJSONObject("nearby")?.let { n -> n.keys().asSequence().associateWith { n.optBoolean(it) } }.orEmpty(),
         )
     }
 
-    /** Updates the cache now and writes in the background; completes with true once written. */
-    /** [notify]: tell the user if the write fails (off when the caller explains it itself). */
-    fun saveFeatures(id: String, data: MapFeatures, notify: Boolean = true): Deferred<Boolean> {
-        features[id] = data
+    /**
+     * Changes map [id]'s features now, open or not, from what they are now, and writes them in the
+     * background; completes with true once written. Main thread only. [notify]: tell the user if the
+     * write fails (off when the caller explains it itself).
+     */
+    fun updateFeatures(id: String, notify: Boolean = true, change: (MapFeatures) -> MapFeatures): Deferred<Boolean> =
+        saveFeatures(id, change(loadFeatures(id)), notify)
+
+    private fun saveFeatures(id: String, data: MapFeatures, notify: Boolean = true): Deferred<Boolean> {
+        _features.update { it + (id to data) }
         featuresVersion.incrementAndGet()
         nameCounts.remove(id)
         return writeScope.async {
             if (!File(root, id).exists()) return@async false // map was deleted
             writeFeatures(featuresFile(id), data).also {
-                if (!it && notify) _messages.tryEmit("Couldn't save your changes to this map. Storage may be full.")
+                if (!it && notify) _messages.tryEmit("Couldn't save your changes. Storage may be full.")
             }
         }
     }
@@ -617,6 +718,7 @@ class MapLibrary(private val context: Context) {
             .put("layers", JSONArray().apply { data.layers.filter { it.kind != LayerKind.DEFAULT }.forEach { put(layerToJson(it)) } })
             .put("features", JSONArray().apply { data.features.forEach { put(json(it)) } })
             .apply { if (data.hiddenGlobal.isNotEmpty()) put("hiddenGlobal", JSONArray(data.hiddenGlobal.toList())) }
+            .apply { if (data.nearby.isNotEmpty()) put("nearby", JSONObject(data.nearby)) }
         file.writeBytesAtomically(gzip(json.toString().toByteArray()))
         // Deleted tracks' files. Not while the global file is kept aside as damaged: it may refer to them.
         if (global && context.filesDir.list().orEmpty().none { ".damaged-" in it }) {

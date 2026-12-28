@@ -1,0 +1,71 @@
+package org.geotrailmaps.data
+
+import kotlin.math.abs
+
+/*
+ * Features kept with other maps that come near the open one show on it too (see
+ * [Settings.showNearby]). They stay where they are: the open map only keeps which of them are
+ * shown on it ([MapFeatures.nearby]).
+ */
+
+/** How [layer] of another map, [map], is known on the open one: by both, as every map's default layer has the same id. */
+fun nearbyLayerId(map: String, layer: String) = "$map/$layer"
+
+/** The other map a layer is kept with, from its id on the open one; null for that map's own and the global layers. */
+fun nearbyMapOf(layerId: String): String? = layerId.substringBefore('/', "").ifEmpty { null }
+
+/** A layer's id where it's kept, from its id on the open map. */
+fun storedLayerId(layerId: String) = layerId.substringAfter('/')
+
+/**
+ * What [data], kept with another map [map], adds to the open one: the features that are [near]
+ * and their layers, with ids of their own there (see [nearbyLayerId]). Whether each layer is
+ * shown is the open map's to say: see [withNearbyShown].
+ */
+fun nearbyPart(map: String, data: MapFeatures, near: (Feature) -> Boolean): MapFeatures {
+    val features = data.features.filter(near)
+    val used = features.mapTo(HashSet()) { it.layerId }
+    return MapFeatures(
+        data.layers.filter { it.id in used }.map { l ->
+            l.copy(id = nearbyLayerId(map, l.id), map = map, name = if (l.kind == LayerKind.DEFAULT) FeatureLayer.NEARBY_DEFAULT_NAME else l.name)
+        },
+        features.map { it.copy(layerId = nearbyLayerId(map, it.layerId)) },
+    )
+}
+
+/** Another map's [layers], each shown or not as this map says: what was drawn on it at first, its imported files and trails not. */
+fun MapFeatures.withNearbyShown(layers: List<FeatureLayer>): List<FeatureLayer> =
+    layers.map { it.copy(visible = nearby[it.id] ?: (it.kind == LayerKind.DEFAULT)) }
+
+/** Whether anything from the other map [map] is shown on this one, and its trails used: it can be hidden here as a whole. */
+fun MapFeatures.showsNearby(map: String): Boolean = nearby[map] != false
+
+/** Shows or hides another map ([key]: its id) or a layer of it (its [nearbyLayerId]) on this map only. */
+fun MapFeatures.withNearby(key: String, shown: Boolean) = copy(nearby = nearby + (key to shown))
+
+/** Whether [layer] is drawn on this map: shown, and if it's another map's, that map too. */
+fun MapFeatures.shows(layer: FeatureLayer): Boolean = layer.visible && (layer.map == null || showsNearby(layer.map))
+
+/** What's drawn and can be tapped on this map, of all the [features] on it, in [layers]. */
+fun MapFeatures.shownOf(layers: List<FeatureLayer>, features: List<Feature>): List<Feature> {
+    val hidden = layers.filterNot(::shows).mapTo(HashSet()) { it.id }
+    return if (hidden.isEmpty() && features.all { it.visible }) features else features.filter { it.visible && it.layerId !in hidden }
+}
+
+/** The lines routes on this map can follow: hidden or not, unless the other map they're kept with is hidden here. */
+fun MapFeatures.trailsOf(layers: List<FeatureLayer>, features: List<Feature>): List<Feature> =
+    Trails.features(layers, features.filter { f -> nearbyMapOf(f.layerId)?.let(::showsNearby) != false })
+
+/**
+ * A box around everything in [features], kept so a map with nothing near needn't be read to know
+ * it: they can lie far outside the map itself. Null if there are none.
+ */
+fun extentOf(features: List<Feature>): LatLonBox? = features.mapNotNull { LatLonBox.of(it.points) }.reduceOrNull { all, box ->
+    // The same place can be 360 degrees apart in two: kept on the nearer side, so it's no wider than it has to be.
+    val b = box.shifted(listOf(0.0, -360.0, 360.0).minBy { abs(box.west + it - all.west) })
+    LatLonBox(minOf(all.south, b.south), minOf(all.west, b.west), maxOf(all.north, b.north), maxOf(all.east, b.east))
+}
+
+/** False only if nothing within [extent] (see [extentOf]) can overlap [area] (see [overlaps]). */
+fun mayReach(extent: LatLonBox?, area: LatLonBox): Boolean =
+    extent != null && listOf(0.0, -360.0, 360.0, -720.0, 720.0).any { extent.intersects(area.shifted(it)) }

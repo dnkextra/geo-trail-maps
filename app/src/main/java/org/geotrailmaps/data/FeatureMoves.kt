@@ -2,26 +2,15 @@ package org.geotrailmaps.data
 
 import kotlinx.coroutines.Deferred
 
-/** Where a Feature drawn on a Map shows. New ones get the last one chosen: see [Settings.newFeatureScope]. */
-enum class FeatureScope {
-    /** On every Map it's on or near: kept in the global default layer. */
-    ALL_MAPS,
-
-    /** Kept in the default layer of the Map it was drawn on. */
-    THIS_MAP,
-}
-
-/** Null if it isn't the Feature's own: for Tracks, and Features in a layer that has its own (imported files, Trails, saved Routes). */
-val Feature.scope: FeatureScope?
-    get() = when {
-        isTrack -> null
-        layerId == FeatureLayer.DEFAULT_ID -> FeatureScope.THIS_MAP
-        layerId == FeatureLayer.DEFAULT_GLOBAL_ID -> FeatureScope.ALL_MAPS
-        else -> null
-    }
+/**
+ * Whether it can move between its map and all maps by itself, as features drawn in the app can.
+ * For the others (tracks, trails, imported features) their layer decides.
+ */
+val Feature.movesAlone: Boolean
+    get() = !isTrack && storedLayerId(layerId).let { it == FeatureLayer.DEFAULT_ID || it == FeatureLayer.DEFAULT_GLOBAL_ID }
 
 /**
- * Whether [f] can show on all maps from a map with this [globalBox]: one outside it would vanish
+ * Whether [f] can be kept with all maps from a map with this [globalBox]: one outside it would vanish
  * from the map, and couldn't be changed back. An off-map area grows to take it in.
  */
 fun canShowOnAllMaps(f: Feature, globalBox: LatLonBox?, offMap: Boolean): Boolean = offMap || overlaps(f, globalBox)

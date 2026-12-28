@@ -97,10 +97,10 @@ data class TrackData(
 }
 
 enum class LayerKind {
-    /** Each map's own layer of the features drawn on it and shown only there ("My features on this map"); never global. */
+    /** Each map's own layer of the features drawn on it ("My features on this map"); never global. */
     DEFAULT,
 
-    /** The one global layer of features drawn on any map and shown on all of them ("My features on all maps"). */
+    /** The one global layer of drawn features moved to all maps ("My features on all maps"). */
     DEFAULT_GLOBAL,
 
     /** From a GPX/KML/KMZ file. */
@@ -116,7 +116,7 @@ enum class LayerKind {
     MAP_LINES,
     ;
 
-    /** Whether it holds features drawn in the app, each with its own [FeatureScope]. */
+    /** Whether it holds features drawn in the app, each of which can move between its map and all maps. */
     val drawn: Boolean get() = this == DEFAULT || this == DEFAULT_GLOBAL
 
     companion object {
@@ -148,6 +148,8 @@ data class FeatureLayer(
      * stored: it's set from where the layer is kept when a map's layers are put together.
      */
     val global: Boolean = false,
+    /** The other map it's kept with, when it shows on the open one because it's near (see [nearbyPart]). Not stored, like [global]. */
+    val map: String? = null,
 ) {
     companion object {
         /** The id of every map's default layer (ids only need to be unique within a map and the global layers). */
@@ -157,6 +159,9 @@ data class FeatureLayer(
         const val DEFAULT_GLOBAL_ID = "default-global"
         const val DEFAULT_GLOBAL_NAME = "My features on all maps"
 
+        /** What another map's default layer is called on the open one, always beside that map's name. */
+        const val NEARBY_DEFAULT_NAME = "My features"
+
         fun default() = FeatureLayer(id = DEFAULT_ID, name = "My features on this map", color = 0, createdAt = 0, kind = LayerKind.DEFAULT)
         fun defaultGlobal(color: Int) = FeatureLayer(id = DEFAULT_GLOBAL_ID, name = DEFAULT_GLOBAL_NAME, color = color, kind = LayerKind.DEFAULT_GLOBAL)
     }
@@ -165,11 +170,14 @@ data class FeatureLayer(
 /**
  * Everything drawn on one map, or the global layers (see [MapLibrary.global]).
  * [hiddenGlobal]: on a map, the global layers hidden there.
+ * [nearby]: on a map, which other maps' features are shown there, where that was chosen: by the
+ * other map's id for all of them, or by [nearbyLayerId] for one layer (see [showsNearby]).
  */
 data class MapFeatures(
     val layers: List<FeatureLayer> = emptyList(),
     val features: List<Feature> = emptyList(),
     val hiddenGlobal: Set<String> = emptySet(),
+    val nearby: Map<String, Boolean> = emptyMap(),
 ) {
     fun withFeature(id: String, edit: (Feature) -> Feature) = copy(features = features.map { if (it.id == id) edit(it) else it })
     /** The features with these [ids] shown or hidden; every other one kept as it is. */

@@ -9,7 +9,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 
 /**
- * A latitude/longitude box, for finding which maps a global feature shows on. One that crosses
+ * A latitude/longitude box, for finding which maps a feature shows on. One that crosses
  * the date line runs on past 180 (or -180), so the same place can be 360 degrees apart in two.
  */
 data class LatLonBox(val south: Double, val west: Double, val north: Double, val east: Double) {
@@ -51,7 +51,7 @@ fun MapEntry.nearbyBox(): LatLonBox? {
 }
 
 /**
- * The box within which a map with this [nearbyBox] shows global features: the map and
+ * The box within which a map with this [nearbyBox] shows global features and other maps': the map and
  * [SURROUNDINGS_METERS] around it, so whatever can be walked to from it is there, without
  * everything in the country on every map. The same whatever the map's size, as how far someone
  * walks doesn't depend on it.
@@ -93,12 +93,12 @@ fun overlaps(f: Feature, area: LatLonBox?): Boolean {
 }
 
 /**
- * Whether [f] starts ticked when a map's features are downloaded. Features shown on every map
- * ([global]) are listed on any map they come near, but only those that reach into [area] (the
- * map) are ticked. The map's own features, and everything on a map with no area, are too.
+ * Whether [f], in [layer], starts ticked when a map's features are downloaded. The map's own are.
+ * Those on all maps are listed on any map they come near, but only the ones that reach into [area]
+ * (the map) are ticked, or all of them on a map with no area. Other maps' are only listed.
  */
-fun exportedByDefault(f: Feature, global: Boolean, area: LatLonBox?): Boolean =
-    !global || area == null || overlaps(f, area)
+fun exportedByDefault(f: Feature, layer: FeatureLayer?, area: LatLonBox?): Boolean =
+    layer?.map == null && (layer?.global != true || area == null || overlaps(f, area))
 
 /** Whether the straight step [a]–[b] touches [area] (Liang–Barsky clipping, in degrees). */
 internal fun crosses(a: LatLon, b: LatLon, area: LatLonBox): Boolean {

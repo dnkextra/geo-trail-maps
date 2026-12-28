@@ -213,7 +213,7 @@ fun TracksScreen(
         }
     }
 
-    AlertEditing(features.find { it.id == alertFor }, mapId = null, settings, controls) { alertFor = null }
+    AlertEditing(features.find { it.id == alertFor }, map = null, settings, controls) { alertFor = null }
     features.find { it.id == editingId }?.let { f ->
         val layer = global.layers.find { it.id == f.layerId }
         FeatureEditSheet(

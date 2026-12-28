@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.LayerKind
+import org.geotrailmaps.data.MapEntry
+import org.geotrailmaps.data.nearbyMapOf
 
 /**
  * Picks a file name, a format and (when there's more than one) which features to download.
@@ -53,6 +55,8 @@ fun ExportDialog(
     defaultName: String,
     features: List<Feature>,
     layers: List<FeatureLayer>,
+    /** The other maps some of [features] are kept with. */
+    nearbyMaps: List<MapEntry> = emptyList(),
     title: String = "Download features",
     /** GPX suits a single track; KML keeps layers as folders. */
     defaultKml: Boolean = true,
@@ -73,13 +77,13 @@ fun ExportDialog(
     }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
-    // Features drawn in the app (or in a layer that's gone) first, then each layer.
-    val groups = remember(features, layers) {
-        val others = layers.filter { it.kind != LayerKind.DEFAULT }
+    // Features drawn in the app (or in a layer that's gone) first, then each layer, then each other map.
+    val groups = remember(features, layers, nearbyMaps) {
+        val others = layers.filter { it.kind != LayerKind.DEFAULT && it.map == null }
         val known = others.map { it.id }.toSet()
-        val loose = features.filter { it.layerId !in known }
-        (listOf("" to FeatureLayer.default().name) + others.map { it.id to it.name })
-            .map { (id, label) -> Triple(id, label, if (id == "") loose else features.filter { it.layerId == id }) }
+        val byGroup = features.groupBy { f -> nearbyMapOf(f.layerId) ?: f.layerId.takeIf { it in known }.orEmpty() }
+        (listOf("" to FeatureLayer.default().name) + others.map { it.id to it.name } + nearbyMaps.map { it.id to "From ${it.name}" })
+            .map { (id, label) -> Triple(id, label, byGroup[id].orEmpty()) }
             .filter { it.third.isNotEmpty() }
     }
     val picked = features.count { it.id !in unticked }

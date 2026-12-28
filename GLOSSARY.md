@@ -70,17 +70,21 @@ A named group of Features that can be shown, hidden, exported or deleted togethe
 _Avoid_: Folder, collection
 
 **Default layer**:
-The Map layer that every Map has, holding the Features drawn on that Map that show only there. Shown in the UI as "My features on this map".
+The Map layer that every Map has, holding the Features drawn on that Map, which start there. Shown in the UI as "My features on this map", and among another Map's Nearby features as "My features".
 
 **Global default layer**:
-The one Global layer holding the Features, drawn on any Map, that show on all of them. Shown in the UI as "My features on all maps".
+The one Global layer holding drawn Features that were moved to all Maps. Shown in the UI as "My features on all maps".
 
 **Scope**:
-Whether a drawn Point, Line or Area shows on all Maps or only the one it was drawn on, and so which of the two default layers it's in. Each has its own; a new one gets the last Scope chosen while adding one, at first all Maps. Shown in the UI as "Show on". Tracks, Trails, saved Routes and imported Features have none: their layer decides.
+Whether a Feature or Layer is kept with one Map or with all Maps. A drawn Point, Line or Area has its own, starting with the Map it's drawn on, and shown in the UI as "Keep with". For the rest their Layer decides: an imported one can be switched ("Show on all maps"), Tracks recorded in the app and saved Routes are on all Maps, and Trails stay with their Map.
 _Avoid_: Visibility (that's shown or hidden)
 
+**Nearby features**:
+Features kept with another Map, archived or not, that reach or come near the open one, and so show there too unless that's off in Settings. There's one of each: changing it on either Map changes it on both, but which Layers and Maps of them are shown is each Map's own choice. Shown in the UI as "From" and the Map's name.
+_Avoid_: Shared features, linked features
+
 **Map layer**:
-A Layer kept with one Map and shown only there.
+A Layer kept with one Map. On Maps near it, its Features are Nearby features.
 
 **Global layer**:
 A Layer kept with no one Map, whose Features each show on every Map they reach or come near, erring toward showing. One that does shows whole, past the Map's edge too.

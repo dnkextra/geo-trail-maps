@@ -89,6 +89,8 @@ class Settings(context: Context) {
     init {
         // Names typed were once counted here for suggestions; they now come from the features themselves.
         if (prefs.contains("nameCounts")) prefs.edit { remove("nameCounts") }
+        // Drawn features once started with the last choice made; they now start with the open map.
+        if (prefs.contains("newFeatureScope")) prefs.edit { remove("newFeatureScope") }
     }
 
     /** Whether Layers has once explained the icon toggles on its layers' lines. */
@@ -111,13 +113,13 @@ class Settings(context: Context) {
         get() = prefs.getInt("buzzLegendShown", 0)
         set(value) = prefs.edit { putInt("buzzLegendShown", value) }
 
-    private val _newFeatureScope = MutableStateFlow(enumOrDefault(prefs.getString("newFeatureScope", null), FeatureScope.ALL_MAPS))
-    /** Where the next point, line or area added shows: as last chosen while adding one. */
-    val newFeatureScope: StateFlow<FeatureScope> = _newFeatureScope
+    private val _showNearby = MutableStateFlow(prefs.getBoolean("showNearby", true))
+    /** Whether a map also shows the features kept with other maps that come near it (see [nearbyPart]), and routes there use their trails. */
+    val showNearby: StateFlow<Boolean> = _showNearby
 
-    fun setNewFeatureScope(value: FeatureScope) {
-        prefs.edit { putString("newFeatureScope", value.name) }
-        _newFeatureScope.value = value
+    fun setShowNearby(value: Boolean) {
+        prefs.edit { putBoolean("showNearby", value) }
+        _showNearby.value = value
     }
 
     private val _googleBackup = MutableStateFlow(prefs.getBoolean(GOOGLE_BACKUP, false))
