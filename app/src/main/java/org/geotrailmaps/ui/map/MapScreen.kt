@@ -490,9 +490,8 @@ private fun MapContent(
         val ahead = livePreview
         val l = live
         value = if (ahead == null || l == null) null else {
-            val from = l.progress.last?.at ?: l.route.line.pointAt(l.progress.along)
-            val trails = LiveChecks.trailsFor(l.route) // as it will be found once let go
-            withContext(Dispatchers.Default) { plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, null, trails::way) }
+            val legs = LiveChecks.trailsFor(l.route).legsFrom(l.at) // as it will be found once let go
+            withContext(Dispatchers.Default) { plannedWay(listOf(l.at) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, null, legs) }
         }
     }
     /** Highlighted on the map. */

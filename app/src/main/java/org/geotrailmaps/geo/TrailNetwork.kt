@@ -10,7 +10,7 @@ import kotlin.math.hypot
  * they cross, and where one ends within [JOIN_METERS] of another (a junction drawn or
  * recorded slightly apart).
  */
-class TrailNetwork(lines: List<List<LatLon>>) {
+class TrailNetwork(/** What it was built from. */ val lines: List<List<LatLon>>) {
     private val proj = LocalProjection(lines.firstOrNull { it.isNotEmpty() }?.first() ?: LatLon(0.0, 0.0))
 
     // Nodes in metres (local projection); edges between them, with each node's edges.

@@ -19,6 +19,7 @@ import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.MapFeatures
 import org.geotrailmaps.data.MapLibrary
 import org.geotrailmaps.data.Settings
+import org.geotrailmaps.data.Trails
 import org.geotrailmaps.data.FolderBackup
 import org.geotrailmaps.data.writeTextAtomically
 import org.geotrailmaps.geo.LatLon
@@ -42,6 +43,9 @@ data class LiveNow(
     val muted: Boolean = false,
 ) {
     val arrived: Boolean get() = progress.arrived(route)
+
+    /** Where someone is: their last Position, or without one yet, where they were along the route. */
+    val at: LatLon get() = progress.last?.at ?: route.line.pointAt(progress.along)
 }
 
 /** Something that happened, for the Recent lists; [time] is the clock's, in epoch milliseconds. [route] is the Live Route it's about, if it is. */
@@ -99,6 +103,8 @@ object LiveChecks {
      * a map is opened after a restart, new ways are straight.
      */
     private var trails = RouteTrails.NONE
+    /** Keeps [trails] to those that still are, while there are any: see [dropGoneTrails]. */
+    private var watchingTrails: Job? = null
     /** Finding a new way, or one through changed Stops. */
     private var finding: Job? = null
 
@@ -124,12 +130,37 @@ object LiveChecks {
 
     /** New ways can be found along [network], open map [map]'s trails: see [RouteTrails]. A route being followed stays as it is. */
     fun useTrails(map: String, network: TrailNetwork) {
-        val now = trails.opened(map, network) {
-            _live.value?.let { l -> listOfNotNull(l.progress.last?.at) + l.route.partsFrom(l.progress.along).flatMap { it.points } }.orEmpty()
-        }
+        // One arrived where it started can have no line left to be on.
+        val live = _live.value?.takeIf { it.route.line.points.isNotEmpty() }
+        val now = trails.opened(map, network, live?.at) { live?.route?.partsFrom(live.progress.along).orEmpty().flatMap { it.points } }
+        if (watchingTrails == null) watchingTrails = mainScope.launch { dropGoneTrails() }
         if (now === trails) return
         trails = now
         findWay()
+    }
+
+    /**
+     * A trail in a global layer can be in several maps' networks, but only the open map's is
+     * built again when it's deleted or no longer a trail: it's taken out of the others here. The
+     * rest of their trails stay, as someone may be on them.
+     */
+    private suspend fun dropGoneTrails() {
+        fun trailsIn(d: MapFeatures) = Trails.features(d.layers, d.features)
+        var before = trailsIn(library.value.global.value)
+        library.value.global.collect { data ->
+            val now = trailsIn(data)
+            val ids = now.mapTo(HashSet()) { it.id }
+            val gone = before.filter { it.id !in ids }.flatMap { it.segments }
+            before = now
+            if (gone.isEmpty()) return@collect
+            val kept = trails
+            // A layer or line moved to one map is still a trail there.
+            val own = kept.from.map { it to trailsIn(library.value.loadFeatures(it)) }
+            val rebuilt = withContext(Dispatchers.Default) {
+                kept.rebuiltWithout(gone.toHashSet(), own.associate { (map, list) -> map to list.flatMapTo(HashSet()) { it.segments } })
+            }
+            if (rebuilt.isNotEmpty()) trails = trails.replaced(rebuilt)
+        }
     }
 
     /** Starts navigating [route], in place of any Live Route there is. Any Stops already reached from [me] are skipped. */
@@ -186,6 +217,8 @@ object LiveChecks {
         lastEdit.value = null
         _live.value = null
         trails = RouteTrails.NONE // the open map's are given again for the next one
+        watchingTrails?.cancel()
+        watchingTrails = null
         stopAsked.value = false
         gps = GpsWatch(waitingSince = gps.waitingSince)
         LiveNotifications.cancelRoute(app)
@@ -300,7 +333,8 @@ object LiveChecks {
                 // most legs are the same for each, so each is found once.
                 val chosen = withContext(Dispatchers.Default) {
                     val found = HashMap<Pair<LatLon, LatLon>, TrailRoute>()
-                    val leg = { a: LatLon, b: LatLon -> found.getOrPut(a to b) { trails.way(a, b) } }
+                    val find = trails.legsFrom(live.at)
+                    val leg = { a: LatLon, b: LatLon -> found.getOrPut(a to b) { find(a, b) } }
                     shortestPlace(ahead.stops) { before -> wayFor(live, anchored(live, ahead) { add(at, name, before) }, leg).length }
                 }
                 val now = _live.value?.takeIf { it.id == live.id && !it.arrived } ?: return@launch
@@ -343,7 +377,7 @@ object LiveChecks {
         val mine = Pending(live.route, next, ahead)
         pending = mine
         finding = mainScope.launch {
-            val way = withContext(Dispatchers.Default) { wayFor(live, ahead, trails::way) }
+            val way = withContext(Dispatchers.Default) { wayFor(live, ahead, trails.legsFrom(live.at)) }
             if (pending === mine) pending = null
             val now = _live.value?.takeIf { it.id == live.id && it.route === live.route && !it.arrived } ?: return@launch
             // Stops reached meanwhile come off what's ahead, and the way is found again.
@@ -380,8 +414,7 @@ object LiveChecks {
                 listOfNotNull(TrailRoute.Piece(listOf(end, to), onTrail = false).takeIf { Geodesy.distance(end, to) >= 1 })
             return TrailRoute(pieces + rest.pieces, listOf(pieces.size) + rest.legEnds.map { it + pieces.size })
         }
-        val from = live.progress.last?.at ?: live.route.line.pointAt(live.progress.along)
-        return plannedWay(listOf(from) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, null, leg)
+        return plannedWay(listOf(live.at) + ahead.stops.map { it.at }, listOf(null) + ahead.legShapes, null, leg)
     }
 
     /** How far along the way followed now [first] is, if the way to it can stay as it is. */
@@ -423,7 +456,7 @@ object LiveChecks {
         finding = mainScope.launch {
             // Joining it to the route can take a while on a long one, as finding it can.
             val (route, progress) = withContext(Dispatchers.Default) {
-                live.route.rerouted(trails.way(me.at, to).parts(), live.progress, margin)
+                live.route.rerouted(trails.way(me.at, to, fromMe = true).parts(), live.progress, margin)
             }
             val now = following?.takeIf { it.id == live.id && it.route === live.route && it.progress.off && it.progress.next == live.progress.next }
                 ?: return@launch
