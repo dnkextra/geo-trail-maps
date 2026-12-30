@@ -100,6 +100,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -389,6 +391,23 @@ internal fun KeepWithRow(choice: KeepWith) {
     }
 }
 
+/** Pause or Resume, and Stop, for the track being recorded. Stop saves or discards (it asks), so [onStop] closes the sheet first. */
+@Composable
+private fun RecordingButtons(recording: Boolean, onPauseResume: () -> Unit, onStop: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(onClick = onPauseResume, modifier = Modifier.weight(1f)) {
+            Icon(if (recording) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text(if (recording) "Pause" else "Resume")
+        }
+        FilledTonalButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("Stop")
+        }
+    }
+}
+
 /** A feature's sheet while the phone is locked: it can be looked at and navigated to, but not changed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -410,6 +429,7 @@ fun LockedFeatureSheet(
             }
             if (track != null) TrackStatsHeader(track, units)
             else Text(feature.summary(units, format), style = MaterialTheme.typography.bodyMedium)
+            if (track?.recording != null) RecordingButtons(track.recording, track.onPauseResume) { onDismiss(); track.onStop() }
             if (feature.notes.isNotBlank()) Text(feature.notes, style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onUnlock) { Text("Unlock to edit") }
@@ -474,18 +494,29 @@ fun FeatureEditSheet(
     var icon by remember(feature.id) { mutableStateOf(feature.icon) }
     var opacity by remember(feature.id) { mutableFloatStateOf(feature.lineOpacity) }
 
-    fun close() {
+    val current by rememberUpdatedState(feature)
+    val currentOnSave by rememberUpdatedState(onSave)
+
+    fun save() {
+        val feature = current
         // Untouched, the stored name stays as it is (not trimmed, so not counted as a rename).
         val newName = if (name == feature.name) feature.name else name.trim().ifBlank { feature.name }
         val edited = feature.copy(name = newName, notes = notes, color = color, icon = icon,
             time = if (feature.type == FeatureType.POINT) time else feature.time,
             // Left unset while untouched, so it follows the default.
             opacity = if (opacity == feature.lineOpacity) feature.opacity else opacity)
-        if (edited != feature) onSave(edited)
+        if (edited != feature) currentOnSave(edited)
         // Counted only when saved, so the recent row doesn't reorder under your finger.
         icon?.takeIf { it != feature.icon }?.let(settings::iconUsed)
+    }
+
+    fun close() {
+        save()
         onDismiss()
     }
+
+    // The phone locking takes this sheet away (see LockedFeatureSheet): what's been typed is kept.
+    DisposableEffect(feature.id) { onDispose { if (lock.locked) save() } }
 
     ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // Scrolls so the buttons stay reachable with long notes or the keyboard open in landscape.
@@ -500,22 +531,7 @@ fun FeatureEditSheet(
                     IconButton(onClick = { copyCoordinates(context, feature.points.first()) }) { Icon(Icons.Filled.ContentCopy, "Copy coordinates") }
                 }
             }
-            if (track?.recording != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val recording = track.recording
-                    FilledTonalButton(onClick = track.onPauseResume, modifier = Modifier.weight(1f)) {
-                        Icon(if (recording) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text(if (recording) "Pause" else "Resume")
-                    }
-                    // Saves or discards (it asks), so it closes the sheet with what's been typed kept.
-                    FilledTonalButton(onClick = { close(); track.onStop() }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Stop")
-                    }
-                }
-            }
+            if (track?.recording != null) RecordingButtons(track.recording, track.onPauseResume) { close(); track.onStop() }
             if (track != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // A track that has only just started has nothing to write yet.
@@ -747,6 +763,7 @@ fun FeatureListSheet(
     iconHint: Boolean = false,
     onIconHintShown: () -> Unit = {},
 ) {
+    val lock = LocalScreenLock.current
     var renaming by remember { mutableStateOf<FeatureLayer?>(null) }
     var choosingTrails by remember { mutableStateOf<FeatureLayer?>(null) }
     var deleting by remember { mutableStateOf<Pair<DeleteQuestion, () -> Unit>?>(null) }
@@ -969,7 +986,7 @@ fun FeatureListSheet(
                                     state = if (layer.trails) "On" else "Off",
                                 ) {
                                     // Lines in folders: choose which; otherwise it's all of them.
-                                    if (lineFolders.keys == setOf("")) actions.onLayerTrails(layer, !layer.trails, null) else choosingTrails = layer
+                                    if (lineFolders.keys == setOf("")) actions.onLayerTrails(layer, !layer.trails, null) else lock.unlocked { choosingTrails = layer }
                                 }
                             }
                             SmallIconButton(Icons.Filled.CenterFocusStrong, "Show $spoken on map") { actions.onShowLayer(layer) }
@@ -990,7 +1007,7 @@ fun FeatureListSheet(
                                     DropdownMenuItem(
                                         text = { Text("Rename") },
                                         leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
-                                        onClick = { menu = false; renaming = layer },
+                                        onClick = { menu = false; lock.unlocked { renaming = layer } },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Delete") },

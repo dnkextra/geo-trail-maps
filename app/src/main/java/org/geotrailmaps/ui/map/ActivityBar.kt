@@ -105,7 +105,7 @@ fun LiveRouteDetails(
                         LiveChecks.removeStop(i)
                     }
                 },
-                onUndo = LiveChecks::undo,
+                onUndo = { lock.changeStops(LiveChecks::undo) },
                 // There's no map here to add one on.
                 onAddStop = null,
                 onSave = { onDismiss(); saving = details.route },

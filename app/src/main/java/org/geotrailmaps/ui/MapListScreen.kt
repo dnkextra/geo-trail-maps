@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -122,6 +123,9 @@ fun MapListScreen(
     var deleting by remember { mutableStateOf<MapEntry?>(null) }
     var moving by remember { mutableStateOf<MapEntry?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
+    val lock = LocalScreenLock.current
+    // Left open when the phone locks, they'd still change things over the lock screen.
+    LaunchedEffect(lock.locked) { if (lock.locked) { renaming = null; deleting = null; moving = null } }
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
     // Archived maps start hidden; the section is opened by tapping its header.
     var archiveOpen by rememberSaveable { mutableStateOf(false) }
@@ -443,7 +447,7 @@ private fun MapRow(
             Box {
                 // All of it changes the map, or opens another app.
                 IconButton(onClick = { lock.unlocked { menu = true } }) { Icon(Icons.Filled.MoreVert, "Options") }
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                DropdownMenu(menu && !lock.locked, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     if (!map.archived) DropdownMenuItem(text = { Text("Move to folder…") }, onClick = { menu = false; onMove() })
                     // An off-map area has no PDF; a missing one can be put back.

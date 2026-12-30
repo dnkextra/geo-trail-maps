@@ -1,6 +1,7 @@
 package org.geotrailmaps.ui.map
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -128,6 +129,8 @@ class RecordingControls(
 
     /** The notifications need this; recording, Live Routes and Alerts work without it, just without them. */
     fun askToNotify() {
+        // Android's question would be behind the lock screen, and the app with it: it's asked another time.
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

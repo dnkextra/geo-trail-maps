@@ -150,7 +150,7 @@ internal object StillReminder {
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .addAction(Notification.Action.Builder(null, "Pause", broadcast(RecordingActionReceiver.STILL_PAUSE)).build())
-                .addAction(Notification.Action.Builder(null, if (route && track) "Stop" else if (track) "Stop recording" else "Stop navigating", stop).build())
+                .addAction(Notification.Action.Builder(null, if (route && track) "Stop" else if (track) "Stop recording" else "Stop navigating", stop).setAuthenticationRequired(true).build())
                 .addAction(Notification.Action.Builder(null, "Continue", broadcast(RecordingActionReceiver.STILL_CONTINUE)).build())
                 .build(),
         )

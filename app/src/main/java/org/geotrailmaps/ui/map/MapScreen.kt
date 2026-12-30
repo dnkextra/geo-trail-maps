@@ -500,12 +500,9 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
-    /** The one of those that can be changed even while the phone is locked: just added, or already open when it locked (so nothing typed is lost). */
+    /** The one of those that can be changed even while the phone is locked: just added there. */
     var editableId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(lock.locked, editingId) {
-        if (!lock.locked) editableId = editingId
-        else if (editingId != editableId) editableId = null
-    }
+    LaunchedEffect(lock.locked, editingId) { if (!lock.locked || editingId != editableId) editableId = null }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
@@ -516,6 +513,8 @@ private fun MapContent(
     val alertsOffMaps by settings.alertsOffMaps.collectAsState()
     /** Whose Alert is being edited. */
     var alertFor by remember { mutableStateOf<String?>(null) }
+    // Left open when the phone locks, they'd still change things over the lock screen.
+    LaunchedEffect(lock.locked) { if (lock.locked) { localizing = null; alertFor = null } }
     /** Which groups are open in the Features list, kept while the map is open. */
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
     var showInfo by remember { mutableStateOf(false) }
@@ -1582,7 +1581,7 @@ private fun MapContent(
                             onStop = { LiveChecks.stopAsked.value = true },
                             onMove = { from, to -> lock.changeStops { LiveChecks.moveStop(from, to) } },
                             onRemove = { i -> lock.changeStops { LiveChecks.removeStop(i) } },
-                            onUndo = LiveChecks::undo,
+                            onUndo = { lock.changeStops(LiveChecks::undo) },
                             // Not while planning another route: taps on the map add to that one.
                             // Nor while drawing trails or a line, which keep what's drawn. Anything else open closes, so taps add the Stop.
                             onAddStop = if (geo != null && !routing && !addingTrails && tapPoints.isEmpty()) ({

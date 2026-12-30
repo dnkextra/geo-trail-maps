@@ -60,6 +60,12 @@ class ScreenLock(private val activity: Activity) {
         check()
     }
 
+    /** Opened from the ongoing notification: Android hasn't asked to unlock the phone, so that's asked here if the app can't show over the lock screen now. */
+    fun openedFromNotification() {
+        check()
+        if (locked && !showing) unlock()
+    }
+
     /** Just asks Android to unlock the phone. */
     fun unlock() = keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
         override fun onDismissSucceeded() = check()
@@ -101,7 +107,7 @@ fun HiddenWhileLocked() {
 class LockScreenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.OPEN_WHILE_LOCKED).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }
 }

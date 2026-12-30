@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
         val app = application as App
         fun wanted() = app.settings.useWhileLocked.value && (TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING || LiveChecks.navigating)
         lock.want(wanted()) // before it's first shown, as it may be opened over the lock screen
+        if (savedInstanceState == null && intent?.action == OPEN_WHILE_LOCKED) lock.openedFromNotification()
         lifecycleScope.launch {
             combine(app.settings.useWhileLocked, TrackRecorder.state, LiveChecks.live) { _, _, _ -> wanted() }.distinctUntilChanged().collect(lock::want)
         }
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+        if (intent.action == OPEN_WHILE_LOCKED) lock.openedFromNotification()
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -166,6 +168,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** From the ongoing notification, by way of [LockScreenActivity]. */
+        const val OPEN_WHILE_LOCKED = "org.geotrailmaps.OPEN_WHILE_LOCKED"
         /** From the notification: opens the app to ask about stopping the Live Route. */
         const val STOP_NAVIGATING = "org.geotrailmaps.STOP_NAVIGATING"
         const val RESUME_TRACK = "org.geotrailmaps.RESUME_TRACK"
@@ -201,12 +205,15 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
     }
     val requestLocationPermission = {
-        if (dialogBlocked) {
-            context.startActivity(
-                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-            )
-        } else {
-            permissionLauncher.launch(locationPermissions)
+        // Android's own screens for this don't show over the lock screen.
+        lock.unlocked {
+            if (dialogBlocked) {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                )
+            } else {
+                permissionLauncher.launch(locationPermissions)
+            }
         }
     }
     LaunchedEffect(Unit) { if (!hasLocationPermission) requestLocationPermission() }
