@@ -145,6 +145,15 @@ class Settings(context: Context) {
         _reopenLastMap.value = value
     }
 
+    private val _useWhileLocked = MutableStateFlow(prefs.getBoolean("useWhileLocked", false))
+    /** Whether the app shows over the lock screen while recording or navigating: see [org.geotrailmaps.ScreenLock]. */
+    val useWhileLocked: StateFlow<Boolean> = _useWhileLocked
+
+    fun setUseWhileLocked(value: Boolean) {
+        prefs.edit { putBoolean("useWhileLocked", value) }
+        _useWhileLocked.value = value
+    }
+
     /** The map open when the app was last used; null if it was left on another screen. */
     var lastOpenMap: String?
         get() = prefs.getString("lastOpenMap", null)

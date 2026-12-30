@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.geotrailmaps.LocalScreenLock
 import org.geotrailmaps.data.Formats
 import org.geotrailmaps.data.MapEntry
 import org.geotrailmaps.data.MapSort
@@ -423,6 +424,7 @@ private fun MapRow(
         value = thumbnails[path]
             ?: withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path)?.asImageBitmap() }?.also { thumbnails.put(path, it) }
     }
+    val lock = LocalScreenLock.current
     var menu by remember { mutableStateOf(false) }
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
@@ -439,7 +441,8 @@ private fun MapRow(
         supportingContent = { Text(status) },
         trailingContent = {
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Options") }
+                // All of it changes the map, or opens another app.
+                IconButton(onClick = { lock.unlocked { menu = true } }) { Icon(Icons.Filled.MoreVert, "Options") }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     if (!map.archived) DropdownMenuItem(text = { Text("Move to folder…") }, onClick = { menu = false; onMove() })

@@ -131,6 +131,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.geotrailmaps.LocalScreenLock
 import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.render.BasemapSource
 import org.geotrailmaps.data.Feature
@@ -388,6 +389,39 @@ internal fun KeepWithRow(choice: KeepWith) {
     }
 }
 
+/** A feature's sheet while the phone is locked: it can be looked at and navigated to, but not changed. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LockedFeatureSheet(
+    feature: Feature,
+    units: Units,
+    format: CoordinateFormat,
+    track: TrackSheet?,
+    onNavigate: (() -> Unit)?,
+    onUnlock: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FeatureIcon(feature.type, feature.icon, Color(feature.color), 24.dp)
+                Spacer(Modifier.size(8.dp))
+                Text(feature.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            }
+            if (track != null) TrackStatsHeader(track, units)
+            else Text(feature.summary(units, format), style = MaterialTheme.typography.bodyMedium)
+            if (feature.notes.isNotBlank()) Text(feature.notes, style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onUnlock) { Text("Unlock to edit") }
+                Spacer(Modifier.weight(1f))
+                if (onNavigate != null) OutlinedButton(onClick = { onDismiss(); onNavigate() }) {
+                    Text(if (feature.type == FeatureType.POINT) "Find route" else "Navigate")
+                }
+            }
+        }
+    }
+}
+
 /** Edit a feature's name, notes and colour. Changes are saved when the sheet closes. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -426,6 +460,7 @@ fun FeatureEditSheet(
     /** Kept with all maps. */
     onAllMaps: Boolean = false,
 ) {
+    val lock = LocalScreenLock.current
     val recentIcons by settings.recentIcons.collectAsState()
     // The names of every feature, imported ones too, less this one's own.
     val existingNames by produceState(emptyMap<String, Int>()) { value = PointNames.without(featureNames(), feature.name) }
@@ -611,7 +646,7 @@ fun FeatureEditSheet(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    onClick = { confirmingDelete = true },
+                    onClick = { lock.unlocked { confirmingDelete = true } },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Icon(Icons.Filled.Delete, null)

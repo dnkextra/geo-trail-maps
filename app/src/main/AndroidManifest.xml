@@ -52,6 +52,16 @@
             </intent-filter>
         </activity>
 
+        <!-- What tapping the ongoing notification opens with "Use while locked" on: it only opens MainActivity. -->
+        <activity
+            android:name=".LockScreenActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".track.GpsService"
             android:exported="false"

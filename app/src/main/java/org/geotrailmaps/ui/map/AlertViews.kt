@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.geotrailmaps.HiddenWhileLocked
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureType
 import org.geotrailmaps.data.Formats
@@ -374,6 +375,7 @@ fun AlertsScreen(
     onClear: () -> Unit,
     onBack: () -> Unit,
 ) {
+    HiddenWhileLocked()
     BackHandler(onBack = onBack)
     Scaffold(
         Modifier.fillMaxSize(),
@@ -426,6 +428,7 @@ fun AlertsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Settings, controls: RecordingControls, onBack: () -> Unit) {
+    HiddenWhileLocked()
     BackHandler(onBack = onBack)
     val alerts by LiveChecks.alerts.collectAsState()
     val global by library.global.collectAsState()

@@ -1,0 +1,107 @@
+package org.geotrailmaps
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+
+/**
+ * The app showing over the phone's lock screen, for [org.geotrailmaps.data.Settings.useWhileLocked].
+ * Things can be looked at and added there, but changing or deleting them needs the phone unlocked
+ * ([unlocked]), so buttons pressed by accident (in a pocket, say) can't. Main thread only.
+ */
+class ScreenLock(private val activity: Activity) {
+    private val keyguard = activity.getSystemService(KeyguardManager::class.java)
+
+    /** The phone is locked, and the app is showing over its lock screen (or will once it's opened). */
+    var locked by mutableStateOf(keyguard.isKeyguardLocked)
+        private set
+
+    /** The setting is on, and a track is recording or a route is being followed. */
+    private var wanted = false
+    private var showing = false
+    /** Screens open that are all about changing things: see [HiddenWhileLocked]. */
+    private var hidden = 0
+
+    /** Locked or unlocked, or may have been. */
+    fun check() {
+        locked = keyguard.isKeyguardLocked
+        apply()
+    }
+
+    fun want(on: Boolean) {
+        wanted = on
+        check()
+    }
+
+    /** The screen went off, or something else was opened. */
+    fun stopped() = apply(leaving = true)
+
+    /**
+     * Over the lock screen or not, from now on. What's running being paused or stopped there
+     * doesn't put it away under someone's finger: only once they've left it.
+     */
+    private fun apply(leaving: Boolean = false) {
+        val show = hidden == 0 && (wanted || showing && locked && !leaving)
+        if (show == showing) return
+        showing = show
+        activity.setShowWhenLocked(show)
+    }
+
+    fun hide(on: Boolean) {
+        hidden += if (on) 1 else -1
+        check()
+    }
+
+    /** Just asks Android to unlock the phone. */
+    fun unlock() = keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+        override fun onDismissSucceeded() = check()
+    })
+
+    /** Does [action], once the phone is unlocked if it's locked: Android asks for that. */
+    fun unlocked(action: () -> Unit) {
+        check()
+        if (!locked) return action()
+        // With no PIN or the like to give (none set, or a trusted device nearby), a press unlocks it at once.
+        val asks = keyguard.isDeviceLocked
+        keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() {
+                check()
+                // So that one isn't enough by itself.
+                if (asks) action() else Toast.makeText(activity, "Unlocked. Try that again.", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+}
+
+val LocalScreenLock = staticCompositionLocalOf<ScreenLock> { error("No ScreenLock") }
+
+/** For a screen that's all about changing things: while it's open, the app stays behind the lock screen. Open it with [ScreenLock.unlocked]. */
+@Composable
+fun HiddenWhileLocked() {
+    val lock = LocalScreenLock.current
+    DisposableEffect(lock) {
+        lock.hide(true)
+        onDispose { lock.hide(false) }
+    }
+}
+
+/**
+ * Opens [MainActivity] from the ongoing notification while [org.geotrailmaps.data.Settings.useWhileLocked]
+ * is on. Android asks to unlock the phone first unless the manifest says what's opened shows over the
+ * lock screen, which [MainActivity] only does at times.
+ */
+class LockScreenActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+}

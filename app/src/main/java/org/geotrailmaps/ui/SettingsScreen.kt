@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.data.Formats
+import org.geotrailmaps.HiddenWhileLocked
 import org.geotrailmaps.data.Settings
 import org.geotrailmaps.data.TrackAccuracy
 import org.geotrailmaps.data.Units
@@ -90,6 +91,7 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, atAlerts: Boolean = false, onBack: () -> Unit) {
+    HiddenWhileLocked()
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     if (showLicenses) {
@@ -101,6 +103,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
     val units by settings.units.collectAsState()
     val trackAccuracy by settings.trackAccuracy.collectAsState()
     val reopenLastMap by settings.reopenLastMap.collectAsState()
+    val useWhileLocked by settings.useWhileLocked.collectAsState()
     val showNearby by settings.showNearby.collectAsState()
     val googleBackup by settings.googleBackup.collectAsState()
     val defaultBasemap by settings.defaultBasemap.collectAsState()
@@ -164,6 +167,11 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
                 }
             }
             SwitchSetting("Reopen the last map", "If a map was open when you left, start on it when you're on or near it", reopenLastMap, settings::setReopenLastMap)
+            SwitchSetting(
+                "Use while locked",
+                "While recording or navigating, see the map and add to it without unlocking the phone. Anyone holding it can too. Editing and deleting still need it unlocked.",
+                useWhileLocked, settings::setUseWhileLocked,
+            )
             SwitchSetting("Show nearby features from other maps", "A map also shows features kept with maps close to it, archived ones too, and routes can follow their trails. Layers has a tick to hide each map's.", showNearby, settings::setShowNearby)
 
             SectionTitle("Background maps")

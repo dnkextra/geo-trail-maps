@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.geotrailmaps.live.LiveChecks
+import org.geotrailmaps.HiddenWhileLocked
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureLayer
 import org.geotrailmaps.data.Formats
@@ -105,6 +106,7 @@ fun TracksScreen(
     onShowOn: (String, String) -> Unit,
     onBack: () -> Unit,
 ) {
+    HiddenWhileLocked()
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

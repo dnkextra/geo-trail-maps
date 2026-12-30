@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.geotrailmaps.LockScreenActivity
 import org.geotrailmaps.MainActivity
 import org.geotrailmaps.R
 import org.geotrailmaps.data.AlertsWhen
@@ -45,6 +46,10 @@ internal fun Context.openAppIntent(action: String? = null): PendingIntent = Pend
     Intent(this, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
     PendingIntent.FLAG_IMMUTABLE,
 )
+
+/** The same, over the lock screen if the phone is locked. */
+private fun Context.openWhileLockedIntent(): PendingIntent =
+    PendingIntent.getActivity(this, 0, Intent(this, LockScreenActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
 private fun trackText(units: Units) = TrackRecorder.state.value.let { Formats.distance(it.distance, units) + " · " + Formats.duration(it.elapsedMillis()) }
 
@@ -81,7 +86,9 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
         .setSmallIcon(R.drawable.ic_notification_track)
         .setContentTitle(title)
         .setContentText(text)
-        .setContentIntent(openAppIntent())
+        .setContentIntent(if (Settings(this).useWhileLocked.value) openWhileLockedIntent() else openAppIntent())
+        // In full on the lock screen, even where the phone hides what's private there: it's only distances and times.
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
         .setOngoing(ongoing)
         // It's updated every few seconds: if the user gives the channel a sound or vibration, only when first shown.
         .setOnlyAlertOnce(true)
@@ -105,7 +112,9 @@ private fun Context.gpsNotification(title: String, text: String?, ongoing: Boole
                     RecordingActionReceiver.ALERTS_OFF -> "Alerts off"
                     else -> "Stop navigating"
                 }
-                addAction(Notification.Action.Builder(null, label, intent).build())
+                // These can't be taken back, so on the lock screen they need the phone unlocked: it could be a pocket pressing them.
+                val unlock = action == RecordingActionReceiver.STOP || action == RecordingActionReceiver.ALERTS_OFF || inApp
+                addAction(Notification.Action.Builder(null, label, intent).setAuthenticationRequired(unlock).build())
             }
         }
         .build()

@@ -182,6 +182,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.CoordinateFormat
+import org.geotrailmaps.LocalScreenLock
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureImport
 import org.geotrailmaps.data.FeatureImportException
@@ -288,6 +289,7 @@ private fun MapContent(
     // A local, so DrawScope.density inside the map can't shadow it.
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val lock = LocalScreenLock.current
     val snackbar = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current
@@ -301,7 +303,7 @@ private fun MapContent(
     // Read only in effects and drawing, so the screen doesn't recompose with every turn.
     val heading by tracker.heading.collectAsState()
     val locationOn by tracker.enabled.collectAsState()
-    val openLocationSettings = { context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+    val openLocationSettings = { lock.unlocked { context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }
     val format by settings.coordinateFormat.collectAsState()
     val units by settings.units.collectAsState()
     // Each map keeps its own background; one opened before it had a choice gets the default from Settings.
@@ -498,6 +500,12 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
+    /** The one of those that can be changed even while the phone is locked: just added, or already open when it locked (so nothing typed is lost). */
+    var editableId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lock.locked, editingId) {
+        if (!lock.locked) editableId = editingId
+        else if (editingId != editableId) editableId = null
+    }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
@@ -643,6 +651,7 @@ private fun MapContent(
     /** Keeps [f] with this map, and opens it in the editor, where that can be changed. */
     fun addDrawn(f: Feature) {
         session.addDrawn(f)
+        editableId = f.id
         openEditor(f.id)
     }
 
@@ -1299,7 +1308,7 @@ private fun MapContent(
                     changePlan(plan.moveStopTo(i, at, name))
                 },
                 onCancel = { planPreview = null; draggedStop = null },
-            ) else if (showLive && !addingTrails && proj != null && live?.arrived == false) PinDrag(
+            ) else if (showLive && !addingTrails && proj != null && live?.arrived == false && !lock.locked) PinDrag(
                 // With the Live Route's Stops open, those ahead can be moved on the map, as when planning.
                 hit = ::liveStopAt,
                 onStart = { i, pos ->
@@ -1327,7 +1336,7 @@ private fun MapContent(
             ) else null,
             onLongPress = if (canPress) { pos ->
                 // That's a pin being picked up to drag.
-                if (showLive && liveStopAt(pos) != null) return@MapView
+                if (showLive && !lock.locked && liveStopAt(pos) != null) return@MapView
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 press(proj.toLatLon(pos))
             } else null,
@@ -1432,11 +1441,11 @@ private fun MapContent(
                         },
                         canExport = session.features.isNotEmpty(),
                         canImport = geo != null,
-                        onImport = { importLauncher.launch(IMPORT_TYPES) },
-                        onSavePdf = { savePdfLauncher.launch(title.replace('/', '_') + ".pdf") },
+                        onImport = { lock.unlocked { importLauncher.launch(IMPORT_TYPES) } },
+                        onSavePdf = { lock.unlocked { savePdfLauncher.launch(title.replace('/', '_') + ".pdf") } },
                         onZoomToMap = { following = false; viewport.fit() },
-                        onExport = { exporting = true },
-                        onAlerts = { showAlerts = true },
+                        onExport = { lock.unlocked { exporting = true } },
+                        onAlerts = { lock.unlocked { showAlerts = true } },
                     )
                 },
                 modifier = Modifier.onSizeChanged {
@@ -1571,8 +1580,8 @@ private fun MapContent(
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
-                            onMove = LiveChecks::moveStop,
-                            onRemove = LiveChecks::removeStop,
+                            onMove = { from, to -> lock.changeStops { LiveChecks.moveStop(from, to) } },
+                            onRemove = { i -> lock.changeStops { LiveChecks.removeStop(i) } },
                             onUndo = LiveChecks::undo,
                             // Not while planning another route: taps on the map add to that one.
                             // Nor while drawing trails or a line, which keep what's drawn. Anything else open closes, so taps add the Stop.
@@ -1761,7 +1770,33 @@ private fun MapContent(
         // Where it was when the sheet opened, so trying All maps and changing back returns it there; null if that was all maps.
         val home = remember(f.id) { keptWith }
         val nearbyShown by settings.showNearby.collectAsState()
-        FeatureEditSheet(
+        val onNavigate: (() -> Unit)? = when {
+            geo == null -> null
+            f.type == FeatureType.POINT -> ({ openNavigationPanel(f.points.first(), f.name) })
+            // Not a track being recorded, as it's still growing.
+            f.type == FeatureType.LINE && f.segments.any { it.size >= 2 } && f.id != recording.trackId -> ({ openNavigationPanel(f) })
+            else -> null
+        }
+        val track = trackSheetFor(
+            f, layer, recording,
+            onPauseResume = recordingControls::pauseOrResume,
+            onStop = recordingControls::requestStop,
+            onVisible = { visible ->
+                if (!visible && f.id == selectedId) selectedId = null
+                session.setFeatureVisible(f.id, visible)
+            },
+            onDownload = { lock.unlocked { exportingFeature = f.id } },
+            layerHiddenHere = itsLayer?.let(session::shows) == false,
+        )
+        if (lock.locked && editableId != f.id) LockedFeatureSheet(
+            feature = f,
+            units = units,
+            format = format,
+            track = track,
+            onNavigate = onNavigate,
+            onUnlock = lock::unlock,
+            onDismiss = { editingId = null },
+        ) else FeatureEditSheet(
             featureNames = session.library::featureNames,
             feature = f,
             units = units,
@@ -1781,13 +1816,7 @@ private fun MapContent(
             trailByLayer = Trails.byLayer(f, layer),
             onTrail = if (f.type == FeatureType.LINE) ({ on -> session.setFeatureTrail(f.id, on) }) else null,
             settings = settings,
-            onNavigate = when {
-                geo == null -> null
-                f.type == FeatureType.POINT -> ({ openNavigationPanel(f.points.first(), f.name) })
-                // Not a track being recorded, as it's still growing.
-                f.type == FeatureType.LINE && f.segments.any { it.size >= 2 } && f.id != recording.trackId -> ({ openNavigationPanel(f) })
-                else -> null
-            },
+            onNavigate = onNavigate,
             // Not for a track being recorded: it's always where you are.
             onAlert = if (f.id != recording.trackId || recording.status == TrackRecorder.Status.PAUSED) ({ alertFor = f.id }) else null,
             alertsOffFor = keptWith?.takeIf { it.id in alertsOffMaps }?.name,
@@ -1797,17 +1826,7 @@ private fun MapContent(
                 session.delete(f.id)
             },
             onDismiss = { editingId = null }, // stays highlighted until the next tap on the map
-            track = trackSheetFor(
-                f, layer, recording,
-                onPauseResume = recordingControls::pauseOrResume,
-                onStop = recordingControls::requestStop,
-                onVisible = { visible ->
-                    if (!visible && f.id == selectedId) selectedId = null
-                    session.setFeatureVisible(f.id, visible)
-                },
-                onDownload = { exportingFeature = f.id },
-                layerHiddenHere = itsLayer?.let(session::shows) == false,
-            ),
+            track = track,
             viewOn = if (f.isTrack) ViewOn(
                 // One kept with a map shows on others only if they show what's nearby.
                 maps = remember(f.points, allMaps, layer?.global, keptWith?.id, nearbyShown) {
@@ -1838,7 +1857,7 @@ private fun MapContent(
             actions = FeatureListActions(
                 onImport = {
                     if (geo == null) showMessage("This PDF has no location information, so files can't be placed on it.")
-                    else importLauncher.launch(IMPORT_TYPES)
+                    else lock.unlocked { importLauncher.launch(IMPORT_TYPES) }
                 },
                 onAddTrails = {
                     if (geo == null) showMessage("This PDF has no location information, so trails can't be added to it.")
@@ -1855,28 +1874,32 @@ private fun MapContent(
                     showList = false
                     openEditor(f.id)
                 },
-                onDownload = { f -> exportingFeature = f.id },
+                onDownload = { f -> lock.unlocked { exportingFeature = f.id } },
                 onContinue = { f ->
                     showList = false
                     requestRecording(f)
                 },
                 onDelete = { f ->
-                    if (f.id == editingId) editingId = null
-                    if (f.id == selectedId) selectedId = null
-                    session.delete(f.id)
+                    lock.unlocked {
+                        if (f.id == editingId) editingId = null
+                        if (f.id == selectedId) selectedId = null
+                        session.delete(f.id)
+                    }
                 },
                 onShowLayer = { layer ->
                     showList = false
                     showFeatures(session.showLayer(layer.id))
                 },
-                onRenameLayer = { layer, name -> session.renameLayer(layer.id, name) },
+                onRenameLayer = { layer, name -> lock.unlocked { session.renameLayer(layer.id, name) } },
                 onDeleteLayer = { layer ->
-                    if (session.features.any { it.layerId == layer.id && it.id == editingId }) editingId = null
-                    if (session.features.any { it.layerId == layer.id && it.id == selectedId }) selectedId = null
-                    session.deleteLayer(layer.id)
+                    lock.unlocked {
+                        if (session.features.any { it.layerId == layer.id && it.id == editingId }) editingId = null
+                        if (session.features.any { it.layerId == layer.id && it.id == selectedId }) selectedId = null
+                        session.deleteLayer(layer.id)
+                    }
                 },
-                onLayerTrails = { layer, on, folders -> session.setLayerTrails(layer.id, on, folders) },
-                onLayerGlobal = { layer, on ->
+                onLayerTrails = { layer, on, folders -> lock.unlocked { session.setLayerTrails(layer.id, on, folders) } },
+                onLayerGlobal = { layer, on -> lock.unlocked {
                     val recordingInto = global.features.find { it.id == recording.trackId }?.layerId == layer.id
                     when {
                         // It would vanish from this map's list, so it couldn't be changed back here.
@@ -1889,7 +1912,7 @@ private fun MapContent(
                         // Other maps may show it too, so this always asks.
                         else -> localizing = layer
                     }
-                },
+                } },
                 onLayerVisible = { layer, visible ->
                     if (!visible && session.features.any { it.layerId == layer.id && it.id == selectedId }) selectedId = null
                     // Never to nothing: another map's layer needs that map shown too.

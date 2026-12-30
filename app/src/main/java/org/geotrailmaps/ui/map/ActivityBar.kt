@@ -4,6 +4,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import org.geotrailmaps.LocalScreenLock
+import org.geotrailmaps.ScreenLock
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
@@ -75,6 +77,7 @@ fun LiveRouteDetails(
     onDismiss: () -> Unit,
     beforeSave: () -> Boolean = { true },
 ) {
+    val lock = LocalScreenLock.current
     val live by LiveChecks.live.collectAsState()
     val recent by LiveChecks.recent.collectAsState()
     val canUndo by LiveChecks.canUndo.collectAsState()
@@ -94,11 +97,13 @@ fun LiveRouteDetails(
                 onPauseResume = { onDismiss(); controls.pauseOrResumeRoute() },
                 onMute = LiveChecks::setMuted,
                 onStop = { onDismiss(); LiveChecks.stopAsked.value = true },
-                onMove = LiveChecks::moveStop,
+                onMove = { from, to -> lock.changeStops { LiveChecks.moveStop(from, to) } },
                 onRemove = { i ->
-                    // The last one left asks to stop navigating: closed first, so the question isn't behind it.
-                    if (details.route.stops.size - details.progress.next == 1) onDismiss()
-                    LiveChecks.removeStop(i)
+                    lock.changeStops {
+                        // The last one left asks to stop navigating: closed first, so the question isn't behind it.
+                        if (details.route.stops.size - details.progress.next == 1) onDismiss()
+                        LiveChecks.removeStop(i)
+                    }
                 },
                 onUndo = LiveChecks::undo,
                 // There's no map here to add one on.
@@ -111,6 +116,12 @@ fun LiveRouteDetails(
         }
     }
     saving?.let { route -> SaveRouteDialog(route, library, controls, beforeSave) { saving = null } }
+}
+
+/** Does [change] to the Live Route's Stops, by their places in it, once the phone is unlocked; not if the route has changed by then. */
+internal fun ScreenLock.changeStops(change: () -> Unit) {
+    val route = LiveChecks.live.value?.route
+    unlocked { if (LiveChecks.live.value?.route === route) change() }
 }
 
 /** Names [route], then saves it in Saved routes: before Start or after. Nothing is saved if [beforeSave] is false. [showsHere]: whether the open map will show it; if not, the user is told where it is. */

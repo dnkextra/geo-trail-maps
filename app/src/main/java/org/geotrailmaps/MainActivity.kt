@@ -2,7 +2,10 @@ package org.geotrailmaps
 
 import android.Manifest
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -19,6 +22,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,8 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -97,12 +104,45 @@ class MainActivity : ComponentActivity() {
     /** A file handed to us by another app ("Open with" / "Share"). */
     private val incoming = MutableStateFlow<Uri?>(null)
 
+    private lateinit var lock: ScreenLock
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = lock.check()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         // The root Surface gives every screen the theme's background and text colours.
-        setContent { AppTheme { Surface { AppRoot(application as App, incoming) } } }
+        lock = ScreenLock(this)
+        val app = application as App
+        fun wanted() = app.settings.useWhileLocked.value && (TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING || LiveChecks.navigating)
+        lock.want(wanted()) // before it's first shown, as it may be opened over the lock screen
+        lifecycleScope.launch {
+            combine(app.settings.useWhileLocked, TrackRecorder.state, LiveChecks.live) { _, _, _ -> wanted() }.distinctUntilChanged().collect(lock::want)
+        }
+        registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        setContent { CompositionLocalProvider(LocalScreenLock provides lock) { AppTheme { Surface { AppRoot(app, incoming) } } } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lock.check()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lock.check()
+    }
+
+    override fun onStop() {
+        lock.stopped()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(unlockReceiver)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -142,6 +182,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val lock = LocalScreenLock.current
 
     val basemaps by app.settings.basemaps.collectAsState()
     LaunchedEffect(basemaps) { app.basemap.pruneCaches(basemaps) }
@@ -380,14 +421,14 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             focusFeatureId = focus?.takeIf { it.first == openEntry.id }?.second,
             onFocused = { focus = null },
         ) }
-        else -> MapListWithActivity(app, maps, snackbar, requestLocationPermission, units, onTracks = { showTracks = true }) { activity, onAlerts -> MapListScreen(
+        else -> MapListWithActivity(app, maps, snackbar, requestLocationPermission, units, onTracks = { lock.unlocked { showTracks = true } }) { activity, onAlerts -> MapListScreen(
             maps = maps,
             thumbnail = app.library::thumbnailFile,
             myLocation = location?.let { LatLon(it.latitude, it.longitude) },
             units = units,
             importing = importing,
             snackbar = snackbar,
-            onImport = { picker.launch(arrayOf("application/pdf", "application/octet-stream")) },
+            onImport = { lock.unlocked { picker.launch(arrayOf("application/pdf", "application/octet-stream")) } },
             onOffMap = {
                 // An old fix would put the area somewhere you were, not where you are.
                 val fix = location?.takeIf { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1e9 <= STALE_FIX_SECONDS }
@@ -398,7 +439,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
                 }
             },
             onOpen = { openMapId = it },
-            onTracks = { showTracks = true },
+            onTracks = { lock.unlocked { showTracks = true } },
             deleteQuestion = { m -> withContext(Dispatchers.IO) { deleteMapQuestion(m, app.library.countFeatures(m.id), app.library.hasSetAside(m.id)) } },
             onRename = app.library::rename,
             onDelete = { id, keepFeatures ->
@@ -421,7 +462,7 @@ private fun AppRoot(app: App, incoming: MutableStateFlow<Uri?>) {
             onSetArchived = app.library::setArchived,
             sort = mapSort,
             onSortChange = app.settings::setMapSort,
-            onSettings = { showSettings = true },
+            onSettings = { lock.unlocked { showSettings = true } },
             activity = activity,
             onAlerts = onAlerts,
         ) }
@@ -444,10 +485,11 @@ private fun MapListWithActivity(
         showMessage = { text, duration -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text, duration = duration) } },
         onRequestLocationPermission = requestLocationPermission,
     )
+    val lock = LocalScreenLock.current
     var showLive by remember { mutableStateOf(false) }
     var showAlerts by rememberSaveable { mutableStateOf(false) }
     if (showAlerts) AllAlertsScreen(app.library, maps, app.settings, controls, onBack = { showAlerts = false })
-    else content({ ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = onTracks) }, { showAlerts = true })
+    else content({ ActivityBar(controls, units, onOpenRoute = { showLive = true }, onOpenTrack = onTracks) }, { lock.unlocked { showAlerts = true } })
     controls.Dialogs()
     val format by app.settings.coordinateFormat.collectAsState()
     LiveRouteDetails(showLive, app.library, controls, units, format, onShow = null, onDismiss = { showLive = false })
