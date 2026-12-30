@@ -106,7 +106,7 @@ fun TracksScreen(
     onShowOn: (String, String) -> Unit,
     onBack: () -> Unit,
 ) {
-    HiddenWhileLocked()
+    HiddenWhileLocked(onBack)
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

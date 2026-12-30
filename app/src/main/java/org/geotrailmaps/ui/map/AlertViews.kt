@@ -375,7 +375,7 @@ fun AlertsScreen(
     onClear: () -> Unit,
     onBack: () -> Unit,
 ) {
-    HiddenWhileLocked()
+    HiddenWhileLocked(onBack)
     BackHandler(onBack = onBack)
     Scaffold(
         Modifier.fillMaxSize(),
@@ -428,7 +428,7 @@ fun AlertsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AllAlertsScreen(library: MapLibrary, maps: List<MapEntry>, settings: Settings, controls: RecordingControls, onBack: () -> Unit) {
-    HiddenWhileLocked()
+    HiddenWhileLocked(onBack)
     BackHandler(onBack = onBack)
     val alerts by LiveChecks.alerts.collectAsState()
     val global by library.global.collectAsState()

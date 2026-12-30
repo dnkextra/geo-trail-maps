@@ -91,7 +91,7 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, atAlerts: Boolean = false, onBack: () -> Unit) {
-    HiddenWhileLocked()
+    HiddenWhileLocked(onBack)
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     if (showLicenses) {
@@ -169,7 +169,7 @@ fun SettingsScreen(settings: Settings, onRequestLocationPermission: () -> Unit, 
             SwitchSetting("Reopen the last map", "If a map was open when you left, start on it when you're on or near it", reopenLastMap, settings::setReopenLastMap)
             SwitchSetting(
                 "Use while locked",
-                "While recording or navigating, see the map and add to it without unlocking the phone. Anyone holding it can too. Editing and deleting still need it unlocked.",
+                "While recording or navigating, use the map without unlocking: lock the phone with the map open, or tap the notification. You can add things; editing and deleting need it unlocked. Anyone holding the phone can use it.",
                 useWhileLocked, settings::setUseWhileLocked,
             )
             SwitchSetting("Show nearby features from other maps", "A map also shows features kept with maps close to it, archived ones too, and routes can follow their trails. Layers has a tick to hide each map's.", showNearby, settings::setShowNearby)

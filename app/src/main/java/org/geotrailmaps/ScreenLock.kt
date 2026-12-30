@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
@@ -24,11 +25,11 @@ class ScreenLock(private val activity: Activity) {
     var locked by mutableStateOf(keyguard.isKeyguardLocked)
         private set
 
-    /** The setting is on, and a track is recording or a route is being followed. */
+    /** The setting is on, and there's a track or route to go on with. */
     private var wanted = false
     private var showing = false
-    /** Screens open that are all about changing things: see [HiddenWhileLocked]. */
-    private var hidden = 0
+    /** How to close each screen open that's all about changing things: see [HiddenWhileLocked]. */
+    private val hidden = mutableListOf<() -> Unit>()
 
     /** Locked or unlocked, or may have been. */
     fun check() {
@@ -45,24 +46,36 @@ class ScreenLock(private val activity: Activity) {
     fun stopped() = apply(leaving = true)
 
     /**
-     * Over the lock screen or not, from now on. What's running being paused or stopped there
+     * Over the lock screen or not, from now on. What's running being stopped there
      * doesn't put it away under someone's finger: only once they've left it.
      */
     private fun apply(leaving: Boolean = false) {
-        val show = hidden == 0 && (wanted || showing && locked && !leaving)
+        val show = hidden.isEmpty() && (wanted || showing && locked && !leaving)
         if (show == showing) return
         showing = show
         activity.setShowWhenLocked(show)
     }
 
-    fun hide(on: Boolean) {
-        hidden += if (on) 1 else -1
+    fun hide(close: () -> Unit) {
+        hidden += close
+        check()
+    }
+
+    fun unhide(close: () -> Unit) {
+        hidden -= close
         check()
     }
 
     /** Opened from the ongoing notification: Android hasn't asked to unlock the phone, so that's asked here if the app can't show over the lock screen now. */
     fun openedFromNotification() {
         check()
+        if (locked && wanted && hidden.isNotEmpty()) {
+            // Back to the map (or My Maps), which can. Not left to their being disposed of, as that waits until the app is on screen.
+            val open = hidden.toList()
+            hidden.clear()
+            open.forEach { it() }
+            check()
+        }
         if (locked && !showing) unlock()
     }
 
@@ -77,6 +90,7 @@ class ScreenLock(private val activity: Activity) {
         if (!locked) return action()
         // With no PIN or the like to give (none set, or a trusted device nearby), a press unlocks it at once.
         val asks = keyguard.isDeviceLocked
+        if (asks) Toast.makeText(activity, "Unlock your phone to do that.", Toast.LENGTH_SHORT).show()
         keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
                 check()
@@ -89,13 +103,15 @@ class ScreenLock(private val activity: Activity) {
 
 val LocalScreenLock = staticCompositionLocalOf<ScreenLock> { error("No ScreenLock") }
 
-/** For a screen that's all about changing things: while it's open, the app stays behind the lock screen. Open it with [ScreenLock.unlocked]. */
+/** For a screen that's all about changing things: while it's open, the app stays behind the lock screen. Open it with [ScreenLock.unlocked]. [onClose] closes it. */
 @Composable
-fun HiddenWhileLocked() {
+fun HiddenWhileLocked(onClose: () -> Unit) {
     val lock = LocalScreenLock.current
+    val currentOnClose by rememberUpdatedState(onClose)
     DisposableEffect(lock) {
-        lock.hide(true)
-        onDispose { lock.hide(false) }
+        val close = { currentOnClose() }
+        lock.hide(close)
+        onDispose { lock.unhide(close) }
     }
 }
 

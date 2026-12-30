@@ -116,7 +116,9 @@ class MainActivity : ComponentActivity() {
         // The root Surface gives every screen the theme's background and text colours.
         lock = ScreenLock(this)
         val app = application as App
-        fun wanted() = app.settings.useWhileLocked.value && (TrackRecorder.state.value.status == TrackRecorder.Status.RECORDING || LiveChecks.navigating)
+        // Paused too, so they can be resumed there.
+        fun wanted() = app.settings.useWhileLocked.value &&
+            (TrackRecorder.state.value.status != TrackRecorder.Status.IDLE || LiveChecks.live.value?.arrived == false)
         lock.want(wanted()) // before it's first shown, as it may be opened over the lock screen
         if (savedInstanceState == null && intent?.action == OPEN_WHILE_LOCKED) lock.openedFromNotification()
         lifecycleScope.launch {
