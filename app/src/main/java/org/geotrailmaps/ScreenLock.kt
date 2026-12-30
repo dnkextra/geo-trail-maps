@@ -93,7 +93,6 @@ class ScreenLock(private val activity: Activity) {
         if (!locked) return action()
         // With no PIN or the like to give (none set, or a trusted device nearby), a press unlocks it at once.
         val asks = keyguard.isDeviceLocked
-        if (asks) Toast.makeText(activity, "Unlock your phone to do that.", Toast.LENGTH_SHORT).show()
         keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() {
                 check()

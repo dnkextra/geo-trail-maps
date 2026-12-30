@@ -100,8 +100,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -362,7 +361,7 @@ class KeepWith(
 
 /** One tap either way, with no confirmation: it's as easily changed back. */
 @Composable
-internal fun KeepWithRow(choice: KeepWith) {
+internal fun KeepWithRow(choice: KeepWith, change: (() -> Unit) -> Unit = { it() }) {
     Column {
         choice.otherMap?.let {
             Text(
@@ -377,7 +376,7 @@ internal fun KeepWithRow(choice: KeepWith) {
             options.forEachIndexed { i, (allMaps, label) ->
                 SegmentedButton(
                     selected = choice.allMaps == allMaps,
-                    onClick = { if (choice.allMaps != allMaps) choice.onChange(allMaps) },
+                    onClick = { if (choice.allMaps != allMaps) change { choice.onChange(allMaps) } },
                     enabled = choice.allMaps == allMaps || !allMaps || choice.canBeOnAllMaps,
                     shape = SegmentedButtonDefaults.itemShape(i, options.size),
                     // No check mark: the fill shows the choice, and the labels need the room.
@@ -391,58 +390,7 @@ internal fun KeepWithRow(choice: KeepWith) {
     }
 }
 
-/** Pause or Resume, and Stop, for the track being recorded. Stop saves or discards (it asks), so [onStop] closes the sheet first. */
-@Composable
-private fun RecordingButtons(recording: Boolean, onPauseResume: () -> Unit, onStop: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = onPauseResume, modifier = Modifier.weight(1f)) {
-            Icon(if (recording) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
-            Spacer(Modifier.size(6.dp))
-            Text(if (recording) "Pause" else "Resume")
-        }
-        FilledTonalButton(onClick = onStop, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
-            Spacer(Modifier.size(6.dp))
-            Text("Stop")
-        }
-    }
-}
-
-/** A feature's sheet while the phone is locked: it can be looked at and navigated to, but not changed until it's unlocked, which [onEdit] asks for. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LockedFeatureSheet(
-    feature: Feature,
-    units: Units,
-    format: CoordinateFormat,
-    track: TrackSheet?,
-    onNavigate: (() -> Unit)?,
-    onEdit: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FeatureIcon(feature.type, feature.icon, Color(feature.color), 24.dp)
-                Spacer(Modifier.size(8.dp))
-                Text(feature.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            }
-            if (track != null) TrackStatsHeader(track, units)
-            else Text(feature.summary(units, format), style = MaterialTheme.typography.bodyMedium)
-            if (track?.recording != null) RecordingButtons(track.recording, track.onPauseResume) { onDismiss(); track.onStop() }
-            if (feature.notes.isNotBlank()) Text(feature.notes, style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onEdit) { Text("Edit") }
-                Spacer(Modifier.weight(1f))
-                if (onNavigate != null) OutlinedButton(onClick = { onDismiss(); onNavigate() }) {
-                    Text(if (feature.type == FeatureType.POINT) "Find route" else "Navigate")
-                }
-            }
-        }
-    }
-}
-
-/** Edit a feature's name, notes and colour. Changes are saved when the sheet closes. */
+/** Edit a feature's name, notes and colour. Changes are saved when the sheet closes. While the phone is locked it looks the same, but changing anything asks to unlock it. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FeatureEditSheet(
@@ -479,6 +427,8 @@ fun FeatureEditSheet(
     otherMap: String? = null,
     /** Kept with all maps. */
     onAllMaps: Boolean = false,
+    /** It can be changed even while the phone is locked, as it was just added. */
+    editableWhileLocked: Boolean = false,
 ) {
     val lock = LocalScreenLock.current
     val recentIcons by settings.recentIcons.collectAsState()
@@ -494,29 +444,24 @@ fun FeatureEditSheet(
     var icon by remember(feature.id) { mutableStateOf(feature.icon) }
     var opacity by remember(feature.id) { mutableFloatStateOf(feature.lineOpacity) }
 
-    val current by rememberUpdatedState(feature)
-    val currentOnSave by rememberUpdatedState(onSave)
+    val locked = lock.locked && !editableWhileLocked
+    /** Makes a change, once the phone is unlocked if it has to be. */
+    fun change(action: () -> Unit) = if (locked) lock.unlockedUnlessNew(feature.createdAt, action) else action()
+    // Left open when the phone locks, it would still delete over the lock screen.
+    LaunchedEffect(locked) { if (locked) confirmingDelete = false }
 
-    fun save() {
-        val feature = current
+    fun close() {
         // Untouched, the stored name stays as it is (not trimmed, so not counted as a rename).
         val newName = if (name == feature.name) feature.name else name.trim().ifBlank { feature.name }
         val edited = feature.copy(name = newName, notes = notes, color = color, icon = icon,
             time = if (feature.type == FeatureType.POINT) time else feature.time,
             // Left unset while untouched, so it follows the default.
             opacity = if (opacity == feature.lineOpacity) feature.opacity else opacity)
-        if (edited != feature) currentOnSave(edited)
+        if (edited != feature) onSave(edited)
         // Counted only when saved, so the recent row doesn't reorder under your finger.
         icon?.takeIf { it != feature.icon }?.let(settings::iconUsed)
-    }
-
-    fun close() {
-        save()
         onDismiss()
     }
-
-    // The phone locking takes this sheet away (see LockedFeatureSheet): what's been typed is kept.
-    DisposableEffect(feature.id) { onDispose { if (lock.locked) save() } }
 
     ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // Scrolls so the buttons stay reachable with long notes or the keyboard open in landscape.
@@ -531,7 +476,22 @@ fun FeatureEditSheet(
                     IconButton(onClick = { copyCoordinates(context, feature.points.first()) }) { Icon(Icons.Filled.ContentCopy, "Copy coordinates") }
                 }
             }
-            if (track?.recording != null) RecordingButtons(track.recording, track.onPauseResume) { close(); track.onStop() }
+            if (track?.recording != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val recording = track.recording
+                    FilledTonalButton(onClick = track.onPauseResume, modifier = Modifier.weight(1f)) {
+                        Icon(if (recording) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (recording) "Pause" else "Resume")
+                    }
+                    // Saves or discards (it asks), so it closes the sheet with what's been typed kept.
+                    FilledTonalButton(onClick = { close(); track.onStop() }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Stop")
+                    }
+                }
+            }
             if (track != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // A track that has only just started has nothing to write yet.
@@ -552,16 +512,19 @@ fun FeatureEditSheet(
             if (layerName != null) {
                 Text("In layer \"$layerName\"" + otherMap?.let { ", kept with \"$it\"" }.orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (keepWith != null) KeepWithRow(keepWith)
-            NameField(name, defaultName, existingNames) { name = it }
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-            if (feature.type == FeatureType.POINT) TimeRow(time) { time = it }
+            if (keepWith != null) KeepWithRow(keepWith) { change(it) }
+            NameField(name, defaultName, existingNames, locked, onUnlock = { change {} }) { name = it }
+            OutlinedTextField(
+                notes, { notes = it }, label = { Text("Notes") }, minLines = 2, readOnly = locked,
+                interactionSource = pressesToUnlock(locked) { change {} }, modifier = Modifier.fillMaxWidth(),
+            )
+            if (feature.type == FeatureType.POINT) TimeRow(time) { change { time = it } }
             // Keyed so a different feature gets its own row state, like the fields above.
             key(feature.id) {
                 if (feature.type != FeatureType.POINT) {
                     Text("Icon · shown in Layers, not on the map", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconRow(icon, recentIcons) { icon = it }
+                IconRow(icon, recentIcons) { change { icon = it } }
             }
             Row(Modifier.fillMaxWidth()) {
                 for ((colorName, c) in MapStyle.featureColors) {
@@ -571,7 +534,7 @@ fun FeatureEditSheet(
                         Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .selectable(selected, role = Role.RadioButton) { color = argb }
+                            .selectable(selected, role = Role.RadioButton) { change { color = argb } }
                             .semantics { contentDescription = colorName },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -596,7 +559,9 @@ fun FeatureEditSheet(
                 }
                 Slider(
                     value = opacity,
-                    onValueChange = { opacity = (it * 10).roundToInt() / 10f },
+                    onValueChange = { if (!locked) opacity = (it * 10).roundToInt() / 10f },
+                    // It stays put while locked, and asks once let go.
+                    onValueChangeFinished = { if (locked) change {} },
                     valueRange = Feature.MIN_OPACITY..1f,
                     // 10% steps, without the tick dots they'd draw.
                     steps = 8,
@@ -635,7 +600,7 @@ fun FeatureEditSheet(
             if (onTrail != null) {
                 val on = trailByLayer || feature.trail
                 Row(
-                    Modifier.fillMaxWidth().toggleable(on, enabled = !trailByLayer, role = Role.Switch, onValueChange = onTrail),
+                    Modifier.fillMaxWidth().toggleable(on, enabled = !trailByLayer, role = Role.Switch) { change { onTrail(it) } },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.Hiking, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -658,11 +623,11 @@ fun FeatureEditSheet(
             if (onAlert != null) {
                 val alerts by LiveChecks.alerts.collectAsState()
                 val alertsWhen by settings.alertsWhen.collectAsState()
-                AlertRow(alerts[feature.id], alertsWhen, alertsOffFor) { close(); onAlert() }
+                AlertRow(alerts[feature.id], alertsWhen, alertsOffFor) { change { close(); onAlert() } }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    onClick = { lock.unlockedUnlessNew(feature.createdAt) { confirmingDelete = true } },
+                    onClick = { change { confirmingDelete = true } },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Icon(Icons.Filled.Delete, null)

@@ -1,6 +1,8 @@
 package org.geotrailmaps.ui.map
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -30,9 +32,11 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,17 +54,18 @@ import java.time.ZoneId
  * The name, with other features' names offered below it as you type, the most common first
  * ([counts]: how many features have each; before anything's typed, those more than one has).
  * A default name ([placeholder], e.g. "Point 3") isn't in the field but shown greyed in
- * it, so one tap and typing gives your own; left empty, the default is kept.
+ * it, so one tap and typing gives your own; left empty, the default is kept. While [locked],
+ * tapping it asks to unlock the phone instead ([onUnlock]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NameField(name: String, placeholder: String?, counts: Map<String, Int>, onChange: (String) -> Unit) {
+fun NameField(name: String, placeholder: String?, counts: Map<String, Int>, locked: Boolean = false, onUnlock: () -> Unit = {}, onChange: (String) -> Unit) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     // Closed by picking one; opens again on typing.
     var dismissed by remember { mutableStateOf(false) }
     val suggestions = remember(counts, name) { PointNames.suggestions(counts, name) }
-    val expanded = focused && !dismissed && suggestions.isNotEmpty()
+    val expanded = focused && !dismissed && !locked && suggestions.isNotEmpty()
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { dismissed = !it }) {
         OutlinedTextField(
             name,
@@ -69,6 +74,8 @@ fun NameField(name: String, placeholder: String?, counts: Map<String, Int>, onCh
             label = { Text(if (placeholder != null && name.isEmpty() && !focused) "Name: $placeholder" else "Name") },
             placeholder = placeholder?.let { { Text(it) } },
             singleLine = true,
+            readOnly = locked,
+            interactionSource = pressesToUnlock(locked, onUnlock),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { dismissed = true; focusManager.clearFocus() }),
             modifier = Modifier
@@ -82,6 +89,17 @@ fun NameField(name: String, placeholder: String?, counts: Map<String, Int>, onCh
             }
         }
     }
+}
+
+/** For a text field that's read-only while [locked]: tapping it then calls [onUnlock]. */
+@Composable
+internal fun pressesToUnlock(locked: Boolean, onUnlock: () -> Unit): MutableInteractionSource {
+    val source = remember { MutableInteractionSource() }
+    val currentOnUnlock by rememberUpdatedState(onUnlock)
+    LaunchedEffect(source, locked) {
+        if (locked) source.interactions.collect { if (it is PressInteraction.Release) currentOnUnlock() }
+    }
+    return source
 }
 
 /** The point's time, as a date and a time that each open a picker. Starts as when it was placed. */

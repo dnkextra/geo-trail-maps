@@ -505,9 +505,13 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
-    /** The one of those that can be changed even while the phone is locked: [justAdded], when it was opened. */
+    /** The one of those that can be changed even while the phone is locked: [justAdded], when it was opened or the phone locked. */
     var editableId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(lock.locked, editingId) { if (!lock.locked || editingId != editableId) editableId = null }
+    LaunchedEffect(lock.locked, editingId) {
+        // Again as the phone locks, for one still open then.
+        if (session.features.any { it.id == editingId && justAdded(it.createdAt) }) editableId = editingId
+        else if (!lock.locked || editingId != editableId) editableId = null
+    }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
     var exportingFeature by remember { mutableStateOf<String?>(null) }
     var showList by remember { mutableStateOf(false) }
@@ -1348,6 +1352,7 @@ private fun MapContent(
             onLongPress = if (canPress) { pos ->
                 // That's a pin being picked up to drag.
                 if (showLive && movableStopAt(pos) != null) return@MapView
+                if (showLive && liveStopAt(pos) != null) return@MapView lock.unlock()
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 press(proj.toLatLon(pos))
             } else null,
@@ -1800,15 +1805,8 @@ private fun MapContent(
             onDownload = { lock.unlocked { exportingFeature = f.id } },
             layerHiddenHere = itsLayer?.let(session::shows) == false,
         )
-        if (lock.locked && editableId != f.id) LockedFeatureSheet(
-            feature = f,
-            units = units,
-            format = format,
-            track = track,
-            onNavigate = onNavigate,
-            onEdit = { if (justAdded(f.createdAt)) editableId = f.id else lock.unlock() },
-            onDismiss = { editingId = null },
-        ) else FeatureEditSheet(
+        FeatureEditSheet(
+            editableWhileLocked = editableId == f.id,
             featureNames = session.library::featureNames,
             feature = f,
             units = units,
