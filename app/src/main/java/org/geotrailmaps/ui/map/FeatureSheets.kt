@@ -408,7 +408,7 @@ private fun RecordingButtons(recording: Boolean, onPauseResume: () -> Unit, onSt
     }
 }
 
-/** A feature's sheet while the phone is locked: it can be looked at and navigated to, but not changed. */
+/** A feature's sheet while the phone is locked: it can be looked at and navigated to, but not changed until it's unlocked, which [onEdit] asks for. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LockedFeatureSheet(
@@ -417,7 +417,7 @@ fun LockedFeatureSheet(
     format: CoordinateFormat,
     track: TrackSheet?,
     onNavigate: (() -> Unit)?,
-    onUnlock: () -> Unit,
+    onEdit: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -432,7 +432,7 @@ fun LockedFeatureSheet(
             if (track?.recording != null) RecordingButtons(track.recording, track.onPauseResume) { onDismiss(); track.onStop() }
             if (feature.notes.isNotBlank()) Text(feature.notes, style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onUnlock) { Text("Unlock to edit") }
+                TextButton(onClick = onEdit) { Text("Edit") }
                 Spacer(Modifier.weight(1f))
                 if (onNavigate != null) OutlinedButton(onClick = { onDismiss(); onNavigate() }) {
                     Text(if (feature.type == FeatureType.POINT) "Find route" else "Navigate")
@@ -662,7 +662,7 @@ fun FeatureEditSheet(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    onClick = { lock.unlocked { confirmingDelete = true } },
+                    onClick = { lock.unlockedUnlessNew(feature.createdAt) { confirmingDelete = true } },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Icon(Icons.Filled.Delete, null)

@@ -183,6 +183,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.geotrailmaps.data.CoordinateFormat
 import org.geotrailmaps.LocalScreenLock
+import org.geotrailmaps.justAdded
 import org.geotrailmaps.data.Feature
 import org.geotrailmaps.data.FeatureImport
 import org.geotrailmaps.data.FeatureImportException
@@ -419,6 +420,10 @@ private fun MapContent(
     var addingLiveStop by remember { mutableStateOf(false) }
     /** The id of the Stop just added, marked in the list and on the map until the list closes. */
     var newStop by remember { mutableStateOf<Int?>(null) }
+    /** The last Stop added while navigating (its id), and when. */
+    var addedStop by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    /** When the Live Route's Stop [i] was added, if it was the last. */
+    fun stopAdded(i: Int) = addedStop?.takeIf { (id, _) -> LiveChecks.live.value?.route?.stops?.getOrNull(i)?.id == id }?.second
     /** While one of the Live Route's Stops is dragged in its list: where it would go. */
     var livePreview by remember { mutableStateOf<RoutePlan?>(null) }
     /** The id of that Stop. */
@@ -500,7 +505,7 @@ private fun MapContent(
     var selectedId by remember { mutableStateOf<String?>(null) }
     /** Open in the editor sheet. */
     var editingId by remember { mutableStateOf<String?>(null) }
-    /** The one of those that can be changed even while the phone is locked: just added there. */
+    /** The one of those that can be changed even while the phone is locked: [justAdded], when it was opened. */
     var editableId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(lock.locked, editingId) { if (!lock.locked || editingId != editableId) editableId = null }
     /** A feature whose Download was pressed, in its sheet or its row in Layers. */
@@ -594,6 +599,7 @@ private fun MapContent(
     /** Highlights feature [id], if it's drawn here, and opens it in the editor sheet. */
     fun openEditor(id: String) {
         selectedId = id.takeIf { session.shownFeatures.any { it.id == id } }
+        if (session.features.any { it.id == id && justAdded(it.createdAt) }) editableId = id
         editingId = id
     }
 
@@ -679,6 +685,9 @@ private fun MapContent(
         val p = proj ?: return null
         return stopAt(l.route.stops.drop(l.progress.next), pos, p, density.density, viewport.rotation)?.plus(l.progress.next)
     }
+
+    /** The same, if it can be dragged: while the phone is locked, only one just added. */
+    fun movableStopAt(pos: Offset): Int? = liveStopAt(pos)?.takeIf { i -> !lock.locked || stopAdded(i)?.let { justAdded(it) } == true }
 
     /**
      * Where a Stop tapped at [pos] goes, and its name: on a Point's pin, that Point; close to a
@@ -1262,7 +1271,10 @@ private fun MapContent(
                     } else {
                         // Back to the Stops, with the new one marked, to move it if it's not where it should be.
                         addingLiveStop = false
-                        LiveChecks.addStop(at, name) { if (showLive) newStop = it }
+                        LiveChecks.addStop(at, name) {
+                            addedStop = it to System.currentTimeMillis()
+                            if (showLive) newStop = it
+                        }
                         showLive = true
                     }
                 } else if (tapping) {
@@ -1307,9 +1319,9 @@ private fun MapContent(
                     changePlan(plan.moveStopTo(i, at, name))
                 },
                 onCancel = { planPreview = null; draggedStop = null },
-            ) else if (showLive && !addingTrails && proj != null && live?.arrived == false && !lock.locked) PinDrag(
+            ) else if (showLive && !addingTrails && proj != null && live?.arrived == false) PinDrag(
                 // With the Live Route's Stops open, those ahead can be moved on the map, as when planning.
-                hit = ::liveStopAt,
+                hit = ::movableStopAt,
                 onStart = { i, pos ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     val stop = live?.route?.stops?.getOrNull(i)
@@ -1335,7 +1347,7 @@ private fun MapContent(
             ) else null,
             onLongPress = if (canPress) { pos ->
                 // That's a pin being picked up to drag.
-                if (showLive && !lock.locked && liveStopAt(pos) != null) return@MapView
+                if (showLive && movableStopAt(pos) != null) return@MapView
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 press(proj.toLatLon(pos))
             } else null,
@@ -1579,9 +1591,10 @@ private fun MapContent(
                             onPauseResume = recordingControls::pauseOrResumeRoute,
                             onMute = LiveChecks::setMuted,
                             onStop = { LiveChecks.stopAsked.value = true },
-                            onMove = { from, to -> lock.changeStops { LiveChecks.moveStop(from, to) } },
-                            onRemove = { i -> lock.changeStops { LiveChecks.removeStop(i) } },
-                            onUndo = { lock.changeStops(LiveChecks::undo) },
+                            onMove = { from, to -> lock.changeStops(stopAdded(from)) { LiveChecks.moveStop(from, to) } },
+                            onRemove = { i -> lock.changeStops(stopAdded(i)) { LiveChecks.removeStop(i) } },
+                            // While locked, adding that Stop is what this undoes: any other change needed it unlocked.
+                            onUndo = { lock.changeStops(addedStop?.second) { LiveChecks.undo() } },
                             // Not while planning another route: taps on the map add to that one.
                             // Nor while drawing trails or a line, which keep what's drawn. Anything else open closes, so taps add the Stop.
                             onAddStop = if (geo != null && !routing && !addingTrails && tapPoints.isEmpty()) ({
@@ -1793,7 +1806,7 @@ private fun MapContent(
             format = format,
             track = track,
             onNavigate = onNavigate,
-            onUnlock = lock::unlock,
+            onEdit = { if (justAdded(f.createdAt)) editableId = f.id else lock.unlock() },
             onDismiss = { editingId = null },
         ) else FeatureEditSheet(
             featureNames = session.library::featureNames,
@@ -1879,7 +1892,7 @@ private fun MapContent(
                     requestRecording(f)
                 },
                 onDelete = { f ->
-                    lock.unlocked {
+                    lock.unlockedUnlessNew(f.createdAt) {
                         if (f.id == editingId) editingId = null
                         if (f.id == selectedId) selectedId = null
                         session.delete(f.id)

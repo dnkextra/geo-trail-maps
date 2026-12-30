@@ -16,7 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 /**
  * The app showing over the phone's lock screen, for [org.geotrailmaps.data.Settings.useWhileLocked].
  * Things can be looked at and added there, but changing or deleting them needs the phone unlocked
- * ([unlocked]), so buttons pressed by accident (in a pocket, say) can't. Main thread only.
+ * ([unlocked]), so buttons pressed by accident (in a pocket, say) can't; except what was only [justAdded]. Main thread only.
  */
 class ScreenLock(private val activity: Activity) {
     private val keyguard = activity.getSystemService(KeyguardManager::class.java)
@@ -84,6 +84,9 @@ class ScreenLock(private val activity: Activity) {
         override fun onDismissSucceeded() = check()
     })
 
+    /** The same, but at once if [added] is the time something [justAdded] was. */
+    fun unlockedUnlessNew(added: Long?, action: () -> Unit) = if (added != null && justAdded(added)) action() else unlocked(action)
+
     /** Does [action], once the phone is unlocked if it's locked: Android asks for that. */
     fun unlocked(action: () -> Unit) {
         check()
@@ -100,6 +103,11 @@ class ScreenLock(private val activity: Activity) {
         })
     }
 }
+
+/** Whether something added at [time] (epoch milliseconds) is new enough to be changed or deleted while the phone is locked, to put a mistake right. */
+fun justAdded(time: Long, now: Long = System.currentTimeMillis()) = now - time in 0..JUST_ADDED_MS
+
+private const val JUST_ADDED_MS = 30_000L
 
 val LocalScreenLock = staticCompositionLocalOf<ScreenLock> { error("No ScreenLock") }
 

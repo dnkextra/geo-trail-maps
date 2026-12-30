@@ -105,7 +105,7 @@ fun LiveRouteDetails(
                         LiveChecks.removeStop(i)
                     }
                 },
-                onUndo = { lock.changeStops(LiveChecks::undo) },
+                onUndo = { lock.changeStops { LiveChecks.undo() } },
                 // There's no map here to add one on.
                 onAddStop = null,
                 onSave = { onDismiss(); saving = details.route },
@@ -118,10 +118,10 @@ fun LiveRouteDetails(
     saving?.let { route -> SaveRouteDialog(route, library, controls, beforeSave) { saving = null } }
 }
 
-/** Does [change] to the Live Route's Stops, by their places in it, once the phone is unlocked; not if the route has changed by then. */
-internal fun ScreenLock.changeStops(change: () -> Unit) {
+/** Does [change] to the Live Route's Stops, by their places in it, once the phone is unlocked (or at once, for one just [added]); not if the route has changed by then. */
+internal fun ScreenLock.changeStops(added: Long? = null, change: () -> Unit) {
     val route = LiveChecks.live.value?.route
-    unlocked { if (LiveChecks.live.value?.route === route) change() }
+    unlockedUnlessNew(added) { if (LiveChecks.live.value?.route === route) change() }
 }
 
 /** Names [route], then saves it in Saved routes: before Start or after. Nothing is saved if [beforeSave] is false. [showsHere]: whether the open map will show it; if not, the user is told where it is. */
